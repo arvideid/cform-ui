@@ -56,6 +56,9 @@ add_library(cf_layout STATIC
     src/layout/flex_item.c
     src/layout/flex_line.c
     src/layout/flex_align.c
+    src/layout/grid.c
+    src/layout/grid_place.c
+    src/layout/grid_track.c
 )
 
 target_link_libraries(cf_layout PUBLIC cf_style cf_base)
@@ -111,4 +114,13 @@ option(CFORM_BUILD_TESTS "Build the cform-ui test suite" OFF)
 if(CFORM_BUILD_TESTS AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# Off by default so a project that adds these layers as a subdirectory never
+# builds a program it did not ask for; on in the developer preset and in CI,
+# where the standalone-engine claim has to keep compiling.
+option(CFORM_BUILD_EXAMPLES "Build the cform-ui examples" OFF)
+
+if(CFORM_BUILD_EXAMPLES AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    add_subdirectory(examples)
 endif()
