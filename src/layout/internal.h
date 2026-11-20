@@ -15,11 +15,18 @@ typedef struct layout_ctx {
     cf_arena *scratch;
     const cf_tree *tree;
     cf_rect *rects;
+    uint32_t root;
 } layout_ctx;
 
+/*
+ * What a pass over a container's children is for, seen from the container.
+ * `origin` and `containing` belong to arranging, the only pass that places
+ * anything: a measured container has no box for a child to land in.
+ */
 typedef struct flex_pass {
     cf_available constraint;
     cf_point origin;
+    cf_rect containing;
     cf_intrinsic intrinsic;
     flex_mode mode;
 } flex_pass;
@@ -27,7 +34,8 @@ typedef struct flex_pass {
 /*
  * One container seen from its own axes. `main` and `cross` are the layout
  * axes, `row` says which of width and height each is, and `reverse` says which
- * physical edge main-start is.
+ * physical edge main-start is. `cross_reverse` says the same for cross-start,
+ * which a reversed wrap - and nothing else - moves to the far edge.
  */
 typedef struct flex_context {
     const layout_ctx *ctx;
@@ -35,6 +43,7 @@ typedef struct flex_context {
     uint32_t slot;
     cf_available constraint;
     cf_point origin;
+    cf_rect containing;
     cf_length main_offer;
     cf_length cross_offer;
     cf_intrinsic intrinsic;
@@ -47,6 +56,7 @@ typedef struct flex_context {
     bool cross_definite;
     bool row;
     bool reverse;
+    bool cross_reverse;
     bool measuring;
 } flex_context;
 
@@ -115,9 +125,13 @@ uint32_t child_count(const layout_ctx *ctx, uint32_t slot);
  * content box - and `verdict` is what the parent already decided about each
  * axis. A verdict wins over the node's own declaration; an auto verdict lets
  * the node settle its axis from its declaration or its content.
+ *
+ * `containing` is the box the node's absolutely positioned descendants measure
+ * against, the padding box of the nearest ancestor that is positioned. A
+ * static node passes it along unchanged; the root frames its own box.
  */
 void layout_subtree(const layout_ctx *ctx, uint32_t slot, cf_available constraint,
-                    cf_available verdict, cf_point origin);
+                    cf_available verdict, cf_point origin, cf_rect containing);
 
 /*
  * The content box of a node: its measure callback's answer when it has one and
@@ -179,12 +193,43 @@ void arrange_items(const layout_ctx *ctx, const flex_context *f, flex_item *item
                    uint32_t line_count);
 
 /*
- * The children of `slot` that leave the flow: measured against the content box
- * `box` and placed from its `origin` by their insets, in declaration order.
- * Out-of-flow children add nothing to the container's own extent, which is why
- * a box holding only them measures as empty.
+ * The container's `align-content` as its own keywords state it: `auto` means
+ * whatever the wrap does, and a container that cannot wrap has no cross space
+ * to distribute between lines. The line growth §9.6.1 asks for and the packing
+ * §9.6.2 does are both decided from this, so it is read in one place.
  */
-void place_absolute(const layout_ctx *ctx, uint32_t slot, cf_available box, cf_point origin);
+cf_align_content content_mode(const flex_context *f);
+
+/*
+ * The flow an out-of-flow child would have taken had it stayed in the flow: the
+ * container that owns it, its content box, and how that container packs a
+ * single box. `main` is the container's `justify_content` and `cross` its
+ * `align_items`; `row` says which physical axis is the main one, and the two
+ * reversals say which edge each axis counts from - the main axis reverses with
+ * the direction, the cross axis with the wrap. A grid has no line for a child
+ * to sit in and so packs nothing: it hands over the content corner.
+ */
+typedef struct absolute_flow {
+    cf_point origin;
+    cf_available content;
+    cf_justify main;
+    cf_align cross;
+    bool row;
+    bool main_reverse;
+    bool cross_reverse;
+} absolute_flow;
+
+/*
+ * The children of `slot` that leave the flow: measured against `containing`,
+ * their containing block, and placed from its edges by their insets. A child
+ * whose insets are all `auto` takes the static position, where `flow` says the
+ * flow would have put it - the container that owns the child, which is not the
+ * container that owns the block. Out-of-flow children add nothing to the
+ * container's own extent, which is why a box holding only them measures as
+ * empty.
+ */
+void place_absolute(const layout_ctx *ctx, uint32_t slot, cf_rect containing,
+                    const absolute_flow *flow);
 
 /*
  * One in-flow grid item and the cells it holds. Starts are 0-based line
@@ -212,6 +257,7 @@ typedef struct grid_ctx {
     cf_available constraint;
     cf_intrinsic intrinsic;
     cf_point origin;
+    cf_rect containing;
     float percent_base;
     float column_gap;
     float row_gap;
@@ -260,6 +306,7 @@ bool grid_size_tracks(grid_ctx *g, bool settled_box);
  */
 cf_size grid_extent_of(const layout_ctx *ctx, uint32_t slot, cf_available constraint,
                        cf_intrinsic mode);
-void grid_arrange(const layout_ctx *ctx, uint32_t slot, cf_available constraint, cf_point origin);
+void grid_arrange(const layout_ctx *ctx, uint32_t slot, cf_available constraint, cf_point origin,
+                  cf_rect containing);
 
 #endif

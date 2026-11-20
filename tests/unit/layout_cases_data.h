@@ -215,6 +215,19 @@
                {STYLE(.width = CF_PX(30.0f)), 0u, RECT(90.0f, 0.0f, 30.0f, 100.0f)},
                {STYLE(.width = CF_PX(30.0f)), 0u, RECT(150.0f, 0.0f, 30.0f, 100.0f)}}},
 
+    {.name = "justify-content centres a line wider than the box",
+     .available = AVAILABLE(CF_PX(102.0f), CF_PX(102.0f)),
+     .node_count = 4u,
+     .nodes = {{STYLE(.width = CF_PX(102.0f), .height = CF_PX(102.0f),
+                      .justify_content = CF_JUSTIFY_CENTER),
+                ROOT, RECT(0.0f, 0.0f, 102.0f, 102.0f)},
+               {STYLE(.width = CF_PX(40.0f), .min_width = CF_PX(40.0f)), 0u,
+                RECT(-9.0f, 0.0f, 40.0f, 102.0f)},
+               {STYLE(.width = CF_PX(40.0f), .min_width = CF_PX(40.0f)), 0u,
+                RECT(31.0f, 0.0f, 40.0f, 102.0f)},
+               {STYLE(.width = CF_PX(40.0f), .min_width = CF_PX(40.0f)), 0u,
+                RECT(71.0f, 0.0f, 40.0f, 102.0f)}}},
+
     {.name = "a grown child leaves justify-content nothing to distribute",
      .available = AVAILABLE(CF_PX(200.0f), CF_PX(100.0f)),
      .node_count = 2u,
@@ -323,6 +336,57 @@
                {SIZE(40.0f, 20.0f), 0u, RECT(40.0f, 0.0f, 40.0f, 20.0f)},
                {SIZE(40.0f, 20.0f), 0u, RECT(0.0f, 25.0f, 40.0f, 20.0f)}}},
 
+    /* A container that declared its width breaks its lines at that width even
+     * while it is being measured, so the height it hugs is the stack of lines
+     * it will really have rather than one overflowing row. */
+    {.name = "a declared width stacks the lines it wraps into",
+     .available = AVAILABLE(CF_PX(200.0f), CF_AUTO),
+     .node_count = 4u,
+     .nodes = {{STYLE(.width = CF_PX(100.0f), .wrap = CF_WRAP), ROOT,
+                RECT(0.0f, 0.0f, 100.0f, 40.0f)},
+               {SIZE(40.0f, 20.0f), 0u, RECT(0.0f, 0.0f, 40.0f, 20.0f)},
+               {SIZE(40.0f, 20.0f), 0u, RECT(40.0f, 0.0f, 40.0f, 20.0f)},
+               {SIZE(40.0f, 20.0f), 0u, RECT(0.0f, 20.0f, 40.0f, 20.0f)}}},
+
+    /* Max-content asks what the items want side by side, so the width an auto
+     * wrapped container claims is the offer it shrink-fits into, not the
+     * widest line its own wrapping produced. */
+    {.name = "a wrapped container takes the width it was offered",
+     .available = AVAILABLE(CF_PX(100.0f), CF_AUTO),
+     .node_count = 4u,
+     .nodes = {{STYLE(.wrap = CF_WRAP), ROOT, RECT(0.0f, 0.0f, 100.0f, 40.0f)},
+               {SIZE(40.0f, 20.0f), 0u, RECT(0.0f, 0.0f, 40.0f, 20.0f)},
+               {SIZE(40.0f, 20.0f), 0u, RECT(40.0f, 0.0f, 40.0f, 20.0f)},
+               {SIZE(40.0f, 20.0f), 0u, RECT(0.0f, 20.0f, 40.0f, 20.0f)}}},
+
+    /* A reversed wrap moves cross-start to the far edge, so items of different
+     * heights hug the bottom of the line rather than the top. */
+    {.name = "a reversed wrap stacks its line against the far edge",
+     .available = AVAILABLE(CF_AUTO, CF_AUTO),
+     .node_count = 5u,
+     .nodes = {{STYLE(.width = CF_PX(300.0f), .wrap = CF_WRAP_REVERSE), ROOT,
+                RECT(0.0f, 0.0f, 300.0f, 40.0f)},
+               {STYLE(.width = CF_PX(30.0f), .height = CF_PX(10.0f)), 0u,
+                RECT(0.0f, 30.0f, 30.0f, 10.0f)},
+               {STYLE(.width = CF_PX(30.0f), .height = CF_PX(20.0f)), 0u,
+                RECT(30.0f, 20.0f, 30.0f, 20.0f)},
+               {STYLE(.width = CF_PX(30.0f), .height = CF_PX(30.0f)), 0u,
+                RECT(60.0f, 10.0f, 30.0f, 30.0f)},
+               {STYLE(.width = CF_PX(30.0f), .height = CF_PX(40.0f)), 0u,
+                RECT(90.0f, 0.0f, 30.0f, 40.0f)}}},
+
+    /* A wrapping container packs even a single line by its align-content, so
+     * the line keeps its content height and the keyword centres that band in
+     * the tall box instead of growing the line to fill it. */
+    {.name = "align-content centres a single wrapped line",
+     .available = AVAILABLE(CF_PX(140.0f), CF_PX(120.0f)),
+     .node_count = 3u,
+     .nodes = {{STYLE(.width = CF_PX(140.0f), .height = CF_PX(120.0f), .wrap = CF_WRAP,
+                      .align_content = CF_ALIGN_CONTENT_CENTER),
+                ROOT, RECT(0.0f, 0.0f, 140.0f, 120.0f)},
+               {SIZE(50.0f, 10.0f), 0u, RECT(0.0f, 55.0f, 50.0f, 10.0f)},
+               {SIZE(50.0f, 10.0f), 0u, RECT(50.0f, 55.0f, 50.0f, 10.0f)}}},
+
     {.name = "order moves an item without moving it in the tree",
      .available = AVAILABLE(CF_PX(100.0f), CF_PX(50.0f)),
      .node_count = 3u,
@@ -350,20 +414,41 @@
                        .width = CF_PX(20.0f), .height = CF_PX(20.0f)),
                 0u, RECT(13.0f, 8.0f, 20.0f, 20.0f)}}},
 
-    {.name = "two definite insets stretch an absolute child across the box",
+    {.name = "two definite insets stretch an absolute child across its containing block",
      .available = AVAILABLE(CF_PX(200.0f), CF_PX(100.0f)),
      .node_count = 2u,
      .nodes = {{STYLE(.width = CF_PX(200.0f), .height = CF_PX(100.0f), .padding = BOX(10.0f)), ROOT,
                 RECT(0.0f, 0.0f, 200.0f, 100.0f)},
-               {ABSOLUTE(.inset = BOX(0.0f)), 0u, RECT(10.0f, 10.0f, 180.0f, 80.0f)}}},
+               {ABSOLUTE(.inset = BOX(0.0f)), 0u, RECT(0.0f, 0.0f, 200.0f, 100.0f)}}},
 
-    {.name = "absolute percentages resolve against the content box",
+    {.name = "absolute percentages resolve against the containing block",
      .available = AVAILABLE(CF_PX(200.0f), CF_PX(200.0f)),
      .node_count = 2u,
      .nodes = {{STYLE(.width = CF_PX(200.0f), .height = CF_PX(200.0f), .padding = BOX(10.0f)), ROOT,
                 RECT(0.0f, 0.0f, 200.0f, 200.0f)},
                {ABSOLUTE(.width = CF_PERCENT(50.0f), .height = CF_PERCENT(25.0f)), 0u,
-                RECT(10.0f, 10.0f, 90.0f, 45.0f)}}},
+                RECT(10.0f, 10.0f, 100.0f, 50.0f)}}},
+
+    {.name = "an absolute grandchild measures against its positioned ancestor",
+     .available = AVAILABLE(CF_PX(400.0f), CF_PX(400.0f)),
+     .node_count = 3u,
+     .nodes = {{RELATIVE(.width = CF_PX(400.0f), .height = CF_PX(400.0f), .padding = BOX(100.0f)),
+                ROOT, RECT(0.0f, 0.0f, 400.0f, 400.0f)},
+               {SIZE(100.0f, 100.0f), 0u, RECT(100.0f, 100.0f, 100.0f, 100.0f)},
+               {ABSOLUTE(.width = CF_PERCENT(50.0f), .height = CF_PX(50.0f)), 1u,
+                RECT(100.0f, 100.0f, 200.0f, 50.0f)}}},
+
+    {.name = "an absolute grandchild keeps the static position its parent gave it",
+     .available = AVAILABLE(CF_PX(200.0f), CF_PX(200.0f)),
+     .node_count = 4u,
+     .nodes = {{RELATIVE(.width = CF_PX(200.0f), .height = CF_PX(200.0f)), ROOT,
+                RECT(0.0f, 0.0f, 200.0f, 200.0f)},
+               {SIZE(100.0f, 100.0f), 0u, RECT(0.0f, 0.0f, 100.0f, 100.0f)},
+               {ABSOLUTE(.width = CF_PX(20.0f), .height = CF_PX(20.0f)), 1u,
+                RECT(0.0f, 0.0f, 20.0f, 20.0f)},
+               {ABSOLUTE(.width = CF_PX(20.0f), .height = CF_PX(20.0f),
+                         .inset = SIDES(CF_PX(50.0f), CF_PX(60.0f), CF_AUTO, CF_AUTO)),
+                1u, RECT(50.0f, 60.0f, 20.0f, 20.0f)}}},
 
     {.name = "the far insets place a child from the trailing edge",
      .available = AVAILABLE(CF_PX(100.0f), CF_PX(100.0f)),
@@ -384,7 +469,7 @@
     {.name = "an absolute child does not size its container",
      .available = AVAILABLE(CF_AUTO, CF_AUTO),
      .node_count = 2u,
-     .nodes = {{cf_style_default(), ROOT, RECT(0.0f, 0.0f, 0.0f, 0.0f)},
+     .nodes = {{STYLE(), ROOT, RECT(0.0f, 0.0f, 0.0f, 0.0f)},
                {ABSOLUTE(.width = CF_PX(50.0f), .height = CF_PX(50.0f)), 0u,
                 RECT(0.0f, 0.0f, 50.0f, 50.0f)}}},
 
@@ -395,6 +480,52 @@
                {GROWN(.height = CF_PX(50.0f)), 0u, RECT(0.0f, 0.0f, 100.0f, 50.0f)},
                {ABSOLUTE(.width = CF_PX(20.0f), .height = CF_PX(20.0f)), 0u,
                 RECT(0.0f, 0.0f, 20.0f, 20.0f)}}},
+
+    /* The static position: Flexible Box Layout §4 puts an inset-less child
+     * where its container's packing would have put it as the only box. */
+    {.name = "the container's justify-content centres an absolute child without insets",
+     .available = AVAILABLE(CF_PX(200.0f), CF_PX(100.0f)),
+     .node_count = 2u,
+     .nodes = {{STYLE(.width = CF_PX(200.0f), .height = CF_PX(100.0f),
+                      .justify_content = CF_JUSTIFY_CENTER),
+                ROOT, RECT(0.0f, 0.0f, 200.0f, 100.0f)},
+               {ABSOLUTE(.width = CF_PX(40.0f), .height = CF_PX(20.0f)), 0u,
+                RECT(80.0f, 0.0f, 40.0f, 20.0f)}}},
+
+    {.name = "the container's align-items centres an absolute child across the line",
+     .available = AVAILABLE(CF_PX(200.0f), CF_PX(100.0f)),
+     .node_count = 2u,
+     .nodes = {{COLUMN(.width = CF_PX(200.0f), .height = CF_PX(100.0f),
+                       .align_items = CF_ALIGN_CENTER),
+                ROOT, RECT(0.0f, 0.0f, 200.0f, 100.0f)},
+               {ABSOLUTE(.width = CF_PX(40.0f), .height = CF_PX(20.0f)), 0u,
+                RECT(80.0f, 0.0f, 40.0f, 20.0f)}}},
+
+    {.name = "an absolute child's own alignment beats the container's",
+     .available = AVAILABLE(CF_PX(200.0f), CF_PX(100.0f)),
+     .node_count = 2u,
+     .nodes = {{COLUMN(.width = CF_PX(200.0f), .height = CF_PX(100.0f),
+                       .align_items = CF_ALIGN_CENTER),
+                ROOT, RECT(0.0f, 0.0f, 200.0f, 100.0f)},
+               {ABSOLUTE(.width = CF_PX(40.0f), .height = CF_PX(20.0f), .align_self = CF_ALIGN_END),
+                0u, RECT(160.0f, 0.0f, 40.0f, 20.0f)}}},
+
+    /* A root has no container to place it, so its own outer edges move it in
+     * the space the caller offered. */
+    {.name = "the root's margin moves it and its children with it",
+     .available = AVAILABLE(CF_PX(200.0f), CF_PX(200.0f)),
+     .node_count = 2u,
+     .nodes = {{MARGIN(EDGES(10.0f, 20.0f, 0.0f, 0.0f), .width = CF_PX(100.0f),
+                       .height = CF_PX(50.0f)),
+                ROOT, RECT(10.0f, 20.0f, 100.0f, 50.0f)},
+               {SIZE(40.0f, 20.0f), 0u, RECT(10.0f, 20.0f, 40.0f, 20.0f)}}},
+
+    {.name = "the root's inset places it in the space the caller offered",
+     .available = AVAILABLE(CF_PX(200.0f), CF_PX(200.0f)),
+     .node_count = 1u,
+     .nodes = {{ABSOLUTE(.width = CF_PX(50.0f), .height = CF_PX(50.0f),
+                         .inset = SIDES(CF_PX(30.0f), CF_PX(40.0f), CF_AUTO, CF_AUTO)),
+                ROOT, RECT(30.0f, 40.0f, 50.0f, 50.0f)}}},
 
     /* Grid tracks and cells. */
     {.name = "fixed columns give each cell its width",
@@ -504,6 +635,19 @@
                {STYLE(.column_start = 1u, .column_span = 2u), 0u, RECT(0.0f, 0.0f, 200.0f, 50.0f)},
                {STYLE(), 0u, RECT(0.0f, 50.0f, 100.0f, 50.0f)}}},
 
+    /* The wide item leaves a hole in the first row. A placement cursor that only
+     * ever moved forward would put the next item in the third row instead. */
+    {.name = "dense placement fills the hole a wide item left behind",
+     .available = AVAILABLE(CF_AUTO, CF_AUTO),
+     .node_count = 4u,
+     .nodes = {{GRID(.width = CF_PX(180.0f), .height = CF_PX(100.0f),
+                     .column_tracks = TRACKS(FIXED(60.0f), FIXED(60.0f), FIXED(60.0f)),
+                     .column_count = 3u),
+                ROOT, RECT(0.0f, 0.0f, 180.0f, 100.0f)},
+               {STYLE(), 0u, RECT(0.0f, 0.0f, 60.0f, 50.0f)},
+               {STYLE(.column_span = 3u), 0u, RECT(0.0f, 50.0f, 180.0f, 50.0f)},
+               {STYLE(), 0u, RECT(60.0f, 0.0f, 60.0f, 50.0f)}}},
+
     {.name = "an absolute child floats over the grid",
      .available = AVAILABLE(CF_AUTO, CF_AUTO),
      .node_count = 3u,
@@ -530,3 +674,42 @@
                {SIZE(40.0f, 30.0f), 1u, RECT(68.0f, 0.0f, 40.0f, 30.0f)},
                {STYLE(.height = CF_PX(30.0f)), 1u, RECT(0.0f, 38.0f, 60.0f, 30.0f)},
                {STYLE(.height = CF_PX(16.0f)), 0u, RECT(0.0f, 76.0f, 240.0f, 16.0f)}}},
+
+    /* A relative offset moves the box and its content, and leaves the slot the
+     * line gave it: the next sibling packs against where the box would have
+     * been, not where it went. */
+    {.name = "a relative box moves by its insets and takes its content along",
+     .available = AVAILABLE(CF_PX(100.0f), CF_PX(100.0f)),
+     .node_count = 4u,
+     .nodes = {{SIZE(100.0f, 100.0f), ROOT, RECT(0.0f, 0.0f, 100.0f, 100.0f)},
+               {RELATIVE(.width = CF_PX(40.0f), .height = CF_PX(40.0f),
+                         .inset = SIDES(CF_PX(10.0f), CF_PX(10.0f), CF_AUTO, CF_AUTO)),
+                0u, RECT(10.0f, 10.0f, 40.0f, 40.0f)},
+               {SIZE(20.0f, 20.0f), 1u, RECT(10.0f, 10.0f, 20.0f, 20.0f)},
+               {SIZE(30.0f, 40.0f), 0u, RECT(40.0f, 0.0f, 30.0f, 40.0f)}}},
+
+    {.name = "a relative box with only the end insets named moves back",
+     .available = AVAILABLE(CF_PX(100.0f), CF_PX(100.0f)),
+     .node_count = 2u,
+     .nodes = {{SIZE(100.0f, 100.0f), ROOT, RECT(0.0f, 0.0f, 100.0f, 100.0f)},
+               {RELATIVE(.width = CF_PX(40.0f), .height = CF_PX(40.0f),
+                         .inset = SIDES(CF_AUTO, CF_AUTO, CF_PX(10.0f), CF_PX(10.0f))),
+                0u, RECT(-10.0f, -10.0f, 40.0f, 40.0f)}}},
+
+    /* An inset written as a percentage is measured against the box the parent
+     * offered, so the axis an edge names decides which extent it divides. */
+    {.name = "a relative percentage inset measures the box the parent offered",
+     .available = AVAILABLE(CF_PX(100.0f), CF_PX(200.0f)),
+     .node_count = 2u,
+     .nodes = {{SIZE(100.0f, 200.0f), ROOT, RECT(0.0f, 0.0f, 100.0f, 200.0f)},
+               {RELATIVE(.width = CF_PX(40.0f), .height = CF_PX(40.0f),
+                         .inset = SIDES(CF_PERCENT(50), CF_PERCENT(25), CF_AUTO, CF_AUTO)),
+                0u, RECT(50.0f, 50.0f, 40.0f, 40.0f)}}},
+
+    {.name = "a static box ignores its insets",
+     .available = AVAILABLE(CF_PX(100.0f), CF_PX(100.0f)),
+     .node_count = 2u,
+     .nodes = {{SIZE(100.0f, 100.0f), ROOT, RECT(0.0f, 0.0f, 100.0f, 100.0f)},
+               {STYLE(.width = CF_PX(40.0f), .height = CF_PX(40.0f),
+                      .inset = SIDES(CF_PX(10.0f), CF_PX(10.0f), CF_AUTO, CF_AUTO)),
+                0u, RECT(0.0f, 0.0f, 40.0f, 40.0f)}}},

@@ -1,0 +1,181 @@
+/*
+ * Layout throughput at the size the budget names. The rigs assert nothing about
+ * time - a shared CI runner cannot be trusted for a wall-clock number - and
+ * print what the machine managed, so the published baseline has a measurement
+ * behind it and a regression shows up in a review rather than as a flaky build.
+ */
+#include <stdio.h>
+#include <time.h>
+
+#include "cf/layout.h"
+#include "cform_test.h"
+
+#define MAX_NODES 10000u
+#define DEEP_FIRST_NODES (MAX_NODES / 8u)
+#define COLUMNS 100u
+#define LAYOUTS 50u
+#define CELL_HEIGHT 20.0f
+#define NS_PER_S 1000000000.0
+#define NS_PER_MS 1000000.0
+#define SCRATCH_CAPACITY 1048576u
+
+static cf_style styles[MAX_NODES];
+static uint32_t child_start[MAX_NODES + 1u];
+static uint32_t child_slots[MAX_NODES];
+static cf_track columns[COLUMNS];
+static cf_rect rects[MAX_NODES];
+static cf_arena scratch;
+
+static cf_tree tree_of(uint32_t node_count) {
+    return (cf_tree){
+        .styles = styles,
+        .child_start = child_start,
+        .child_slots = child_slots,
+        .node_count = node_count,
+    };
+}
+
+/*
+ * A complete binary tree of alternating rows and columns, a third of the
+ * branches growing into the leftover space and a seventh claiming half the
+ * width: the shape a widget tree is close to, and the deep case.
+ */
+static void build_deep_tree(uint32_t node_count) {
+    uint32_t edge = 0u;
+
+    for (uint32_t slot = 0u; slot < node_count; ++slot) {
+        cf_style style = cf_style_default();
+        style.direction = slot % 2u == 0u ? CF_DIRECTION_ROW : CF_DIRECTION_COLUMN;
+        style.column_gap = CF_PX(4.0f);
+        style.row_gap = CF_PX(4.0f);
+
+        if (slot > 0u && slot % 3u == 0u) {
+            style.flex_grow = 1.0f;
+        }
+
+        if (slot > 0u && slot % 7u == 0u) {
+            style.width = CF_PERCENT(50.0f);
+        }
+
+        styles[slot] = style;
+        child_start[slot] = edge;
+
+        for (uint32_t child = 2u * slot + 1u; child <= 2u * slot + 2u; ++child) {
+            if (child < node_count) {
+                child_slots[edge++] = child;
+            }
+        }
+    }
+
+    child_start[node_count] = edge;
+}
+
+/*
+ * One grid container and as many cells as fit: the wide, flat case a table of
+ * widgets makes, where placement and track sizing see the whole child list at
+ * once. Fractional columns and content rows mean every cell is sized from the
+ * tracks and every track is sized from the cells.
+ */
+static void build_flat_grid(void) {
+    for (uint32_t column = 0u; column < COLUMNS; ++column) {
+        columns[column] = (cf_track){.min = CF_AUTO, .max = CF_FR(1.0f)};
+    }
+
+    cf_style grid = cf_style_default();
+    grid.display = CF_DISPLAY_GRID;
+    grid.column_tracks = columns;
+    grid.column_count = COLUMNS;
+    grid.column_gap = CF_PX(4.0f);
+    grid.row_gap = CF_PX(4.0f);
+    styles[0] = grid;
+
+    for (uint32_t slot = 1u; slot < MAX_NODES; ++slot) {
+        cf_style cell = cf_style_default();
+        cell.height = CF_PX(CELL_HEIGHT);
+
+        if (slot % 5u == 0u) {
+            cell.width = CF_PX(60.0f);
+        }
+
+        styles[slot] = cell;
+        child_start[slot] = MAX_NODES - 1u;
+        child_slots[slot - 1u] = slot;
+    }
+
+    child_start[0] = 0u;
+    child_start[MAX_NODES] = MAX_NODES - 1u;
+}
+
+static double elapsed_ms(const struct timespec *started, const struct timespec *finished) {
+    const double seconds = (double)finished->tv_sec - (double)started->tv_sec;
+    const double nanos = (double)finished->tv_nsec - (double)started->tv_nsec;
+
+    return (seconds * NS_PER_S + nanos) / NS_PER_MS;
+}
+
+/*
+ * The fastest pass rather than the average. A shared runner spends its wall
+ * time on somebody else's process, and only an uncontended pass says what the
+ * engine did; clock() would also round a small tree to whole milliseconds.
+ */
+static double layout_fastest_ms(const cf_tree *tree, cf_available offer, uint32_t layouts) {
+    double best = -1.0;
+
+    for (uint32_t i = 0u; i < layouts; ++i) {
+        struct timespec started;
+        struct timespec finished;
+        timespec_get(&started, TIME_UTC);
+
+        cf_arena_clear(&scratch);
+        cf_layout(&scratch, tree, 0u, offer, (cf_point){0.0f, 0.0f}, rects);
+
+        timespec_get(&finished, TIME_UTC);
+        const double ms = elapsed_ms(&started, &finished);
+
+        if (best < 0.0 || ms < best) {
+            best = ms;
+        }
+    }
+
+    return best;
+}
+
+/*
+ * A published baseline is one number, but cost per node is what shows a subtree
+ * being measured once for every level above it: with nothing caching a
+ * measurement, the total grows faster than the tree does.
+ */
+static void bench_deep_tree(cf_available offer) {
+    for (uint32_t nodes = DEEP_FIRST_NODES; nodes <= MAX_NODES; nodes *= 2u) {
+        build_deep_tree(nodes);
+        const cf_tree tree = tree_of(nodes);
+        const double ms = layout_fastest_ms(&tree, offer, LAYOUTS);
+
+        CF_NEAR(rects[0].width, 1280.0f);
+        printf("  deep flex tree, %5u nodes: %8.3f ms per layout, %7.1f ns per node\n", nodes, ms,
+               ms * NS_PER_MS / (double)nodes);
+    }
+}
+
+static void bench_flat_grid(cf_available offer) {
+    build_flat_grid();
+    const cf_tree tree = tree_of(MAX_NODES);
+    const double ms = layout_fastest_ms(&tree, offer, LAYOUTS);
+
+    CF_CHECK(rects[2u].x > 0.0f, "the second cell sits past the first column");
+    printf("  flat grid, %5u cells: %8.3f ms per layout, %7.1f ns per cell\n", MAX_NODES, ms,
+           ms * NS_PER_MS / (double)MAX_NODES);
+}
+
+int main(void) {
+    const cf_available offer = {.width = CF_PX(1280.0f), .height = CF_PX(720.0f)};
+
+    CF_CHECK(cf_arena_init(&scratch, SCRATCH_CAPACITY), "the rigs need scratch");
+
+    bench_deep_tree(offer);
+    bench_flat_grid(offer);
+
+    cf_arena_free(&scratch);
+
+    return CF_REPORT();
+}

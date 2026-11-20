@@ -28,13 +28,16 @@ static float line_flexing_outer_main(const flex_context *f, const flex_item *ite
  * §9.2.2: wrapping happens between items, never inside one. An intrinsic
  * measure is content-driven and has no main size to break against: max-content
  * keeps every item on one line and min-content gives each a line of its own,
- * which is how the narrowest a wrapped container can go is found.
+ * which is how the narrowest a wrapped container can go is found. A measure of
+ * a container that declared its own main size does have one to break against,
+ * and it breaks there like the arrangement pass does - that is the width the
+ * lines will really be packed into.
  */
 void collect_lines(const flex_context *f, const flex_item *items, uint32_t count, flex_line *lines,
                    uint32_t *line_count) {
     const bool wraps = f->style->wrap != CF_NO_WRAP;
     const bool one_per_line = wraps && f->measuring && f->intrinsic == CF_INTRINSIC_MIN_CONTENT;
-    const bool may_break = one_per_line || (wraps && !f->measuring);
+    const bool may_break = one_per_line || (wraps && f->main_definite);
 
     lines[0] = (flex_line){.first = 0u, .count = 0u, .outer_main = 0.0f};
     *line_count = 1u;
@@ -44,7 +47,7 @@ void collect_lines(const flex_context *f, const flex_item *items, uint32_t count
         const float gap = line->count > 0u ? f->gap_main : 0.0f;
         const float outer = item_outer_main(&items[i]);
         const bool overflow =
-            one_per_line || (!f->measuring && f->main_definite &&
+            one_per_line || (f->main_definite &&
                              line->outer_main + gap + outer - f->main_size > MAIN_FIT_TOLERANCE);
 
         if (may_break && line->count > 0u && overflow) {
@@ -212,9 +215,14 @@ void collect_line_cross(const flex_context *f, const flex_item *items, flex_line
     }
 
     /* §9.6.1: a single line in a container whose cross size is settled takes
-     * that size, which is what lets align-items centre one item in a tall box.
-     * An intrinsic measure has no settled cross size to take. */
-    if (line_count == 1u && !f->measuring && f->cross_definite && lines[0].cross < f->cross_size) {
+     * that size, which is what lets align-items centre or stretch an item in a
+     * tall box. A wrapping container packed by any other align-content keyword
+     * keeps the line at its content size and moves the whole line instead. An
+     * intrinsic measure has no settled cross size to take. */
+    const bool packed_apart =
+        f->style->wrap != CF_NO_WRAP && content_mode(f) != CF_ALIGN_CONTENT_STRETCH;
+    if (line_count == 1u && !packed_apart && !f->measuring && f->cross_definite &&
+        lines[0].cross < f->cross_size) {
         lines[0].cross = f->cross_size;
     }
 }

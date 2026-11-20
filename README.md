@@ -8,9 +8,10 @@ nodes; systems sweep parallel arrays to resolve styles, lay the tree out and
 emit draw commands. No DSL, no C++, no per-node vtables.
 
 > **Status:** `1.0.0` in development. The arena, the style vocabulary and the
-> layout engine are built and conformance-tested; text, paint, the node tree,
-> widgets and the backend do not exist yet. The 0.2 frame API on `main` is not
-> compatible and has no aliases — `cf_` names are the contract from here.
+> layout engine are built and scored against a published conformance number;
+> text, paint, the node tree, widgets and the backend do not exist yet. The 0.2
+> frame API on `main` is not compatible and has no aliases — `cf_` names are the
+> contract from here.
 
 ## What is usable today
 
@@ -20,6 +21,15 @@ clamps, percent resolution, cross alignment, align-content, and children placed
 out of the flow with `position: absolute`. Content the engine cannot see into —
 text, an image, a foreign subtree — arrives through a `cf_measure_fn` callback,
 so the library links nothing but libc.
+
+Grid is a subset, and the subset is the contract: explicit tracks written as
+`px`, `%`, `fr`, `auto`, `minmax()` and `repeat()`, items placed by a 1-based
+start line and a span on either axis, and dense auto-placement for the items
+that name no lines. A container with no column tracks gets one content-sized
+column, and a row an item overflows into becomes a content-sized track of its
+own. The grid reads none of the alignment enums: leftover space in a settled box
+always goes to the tracks that named no ceiling, which is CSS's `normal` on both
+axes. Named lines, `span all` and `grid-auto-flow: column` are out of scope.
 
 ```c
 #include "cf/layout.h"
@@ -62,6 +72,11 @@ arrays, so a subtree can be moved, serialized or replayed without chasing
 pointers. Scratch is a caller-owned arena that each node hands back before
 descending, which keeps layout allocation-free across a frame.
 
+[`examples/layout_only.c`](examples/layout_only.c) is the same idea as a
+program: it links `cf_layout` and nothing else, lays a grid inside a column that
+hugs it, and measures a label through a callback. Building it is the check that
+the engine still stands alone.
+
 ## Requirements
 
 - CMake **3.25**+, a **C17** compiler (GCC, Clang or MSVC) and
@@ -92,8 +107,11 @@ src/base/       Arena, pool, handle, intern, hash, log (libc only)
 src/style/      Length and box resolution, style defaults
 src/layout/     Flex, grid, absolute, intrinsic measurement, measure callback
 src/*/internal.h  Types shared across src/ but not published
+examples/       Standalone programs, off unless CFORM_BUILD_EXAMPLES is on
 tests/unit/     One file per layer, scenario-named cases
-tools/          The include-graph check CI runs
+tests/conformance/  Yoga's fixtures as data, scored against a published number
+tests/bench/    Throughput rigs at the size the budget names
+tools/          The include-graph check CI runs, and the corpus generator
 ```
 
 Dependency direction is enforced by one CMake target per layer and by
@@ -107,15 +125,41 @@ you can use today.
 Layout math is testable without a window, so it is tested that way.
 [`tests/unit/layout_cases.c`](tests/unit/layout_cases.c) runs a corpus of
 scenarios kept as data — a tree of styles, the offer the pass starts from, and
-the border box every node must land in — and prints one line per case, so a
-failure names the node and shows both rects. Add a row to
+the border box every node must land in — and prints only what missed: the node,
+the rect it got, the rect it was owed. Add a row to
 [`tests/unit/layout_cases_data.h`](tests/unit/layout_cases_data.h) rather than
 a function when a rule needs covering. Assertions come from the tiny,
 dependency-free [`tests/cform_test.h`](tests/cform_test.h); the harness is
 small on purpose.
 
-Renderer behaviour is verified by running the example and looking at it, never
-by mocking the backend or asserting pixels.
+[`tests/conformance/yoga_cases.c`](tests/conformance/yoga_cases.c) runs the
+other tier: the same row format filled with 485 of Yoga's flexbox fixtures,
+which are HTML as a reference browser measured it, ported to this engine's
+style by [`tools/gentest.py`](tools/gentest.py). It reports a score and asserts
+a floor that only moves up, so a fixture that regresses goes red while the ones
+that have never passed stay counted rather than deleted.
+
+[`tests/bench/bench_layout.c`](tests/bench/bench_layout.c) is the bench tier:
+two 10,000-node rigs that print milliseconds per layout and assert only that the
+tree still lands where it should. A shared runner cannot be trusted for a
+wall-clock number, so a regression is a diff in a published baseline a reviewer
+reads rather than a build that goes red on a busy machine. They carry the
+`bench` label, which keeps them out of an everyday run:
+
+```sh
+ctest --preset dev           # unit and conformance cases
+ctest --preset dev -L bench  # the throughput rigs, printing the baseline
+```
+
+When the renderer returns it will be verified by running the example and looking
+at it, never by mocking the backend or asserting pixels.
+
+[`docs/bench.md`](docs/bench.md) publishes the layout baseline: what the rigs
+cost, how the cost grows with the tree, and why no number is asserted in CI.
+
+[`docs/conformance.md`](docs/conformance.md) publishes the flexbox score: which
+fixtures were ported and why the rest were not, how many match per suite, and
+the behaviour each miss needs.
 
 ## Editor and developer experience
 

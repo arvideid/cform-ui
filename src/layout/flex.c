@@ -41,8 +41,10 @@ static flex_context context_of(const layout_ctx *ctx, uint32_t slot, const flex_
         .slot = slot,
         .constraint = pass->constraint,
         .origin = pass->origin,
+        .containing = pass->containing,
         .row = cf_direction_is_row(style->direction),
         .reverse = cf_direction_is_reverse(style->direction),
+        .cross_reverse = style->wrap == CF_WRAP_REVERSE,
         .measuring = pass->mode == FLEX_MEASURE,
         .intrinsic = pass->mode == FLEX_MEASURE ? pass->intrinsic : CF_INTRINSIC_MAX_CONTENT,
     };
@@ -60,6 +62,23 @@ static flex_context context_of(const layout_ctx *ctx, uint32_t slot, const flex_
     f.gap_cross = cf_length_resolve(f.row ? style->row_gap : style->column_gap, f.percent_base);
 
     return f;
+}
+
+/*
+ * The line an out-of-flow child of this container would have filled had it
+ * stayed in the flow: one box, packed by the container's own keywords across
+ * the content box it was given.
+ */
+static absolute_flow sole_line(const flex_context *f) {
+    return (absolute_flow){
+        .origin = f->origin,
+        .content = f->constraint,
+        .main = f->style->justify_content,
+        .cross = f->style->align_items,
+        .row = f->row,
+        .main_reverse = f->reverse,
+        .cross_reverse = f->cross_reverse,
+    };
 }
 
 /*
@@ -114,11 +133,21 @@ static cf_size flex_resolve(const flex_context *f) {
             cross_extent += lines[l].cross;
         }
 
+        /* Max-content asks what the items want together, not what the widest
+         * line of a wrapped container becomes: a container that breaks its line
+         * at the width it was offered still claims the whole main axis for its
+         * own size, and packs that width's worth of lines across it. */
+        if (f->intrinsic == CF_INTRINSIC_MAX_CONTENT) {
+            const flex_line unbroken = {.first = 0u, .count = count};
+            main_extent = line_outer_main(f, items, &unbroken);
+        }
+
         cross_extent += f->gap_cross * (float)(line_count > 1u ? line_count - 1u : 0u);
         extents = size_from_extents(f, main_extent, cross_extent);
     } else {
+        const absolute_flow flow = sole_line(f);
         arrange_items(ctx, f, items, lines, line_count);
-        place_absolute(ctx, f->slot, f->constraint, f->origin);
+        place_absolute(ctx, f->slot, f->containing, &flow);
     }
 
     cf_arena_rewind(ctx->scratch, mark);
