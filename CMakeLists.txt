@@ -64,7 +64,72 @@ add_library(cf_layout STATIC
 
 target_link_libraries(cf_layout PUBLIC cf_style cf_base)
 
-set(CFORM_LAYER_TARGETS cf_base cf_style cf_layout)
+# cf_text turns borrowed text into measured extents: line breaking, min and
+# max content, the ellipsis cap. It reads fonts through a table of pen
+# distances and never rasterizes - a real font backend answers the same
+# table, which is what keeps this layer headless.
+add_library(cf_text STATIC
+    src/text/measure.c
+    src/text/utf8.c
+)
+
+target_link_libraries(cf_text PUBLIC cf_base)
+
+# cf_paint turns placed boxes into the flat command stream backends read: no
+# window, no device pixels, no backend - the stream is the whole contract.
+add_library(cf_paint STATIC
+    src/paint/emit.c
+)
+
+target_link_libraries(cf_paint PUBLIC cf_layout)
+
+# cf_backend_headless is the reference backend: it copies the submitted stream
+# into its arena so tests read what a device would have drawn. It opens no
+# window and touches no device pixels - the draw is everywhere else.
+add_library(cf_backend_headless STATIC
+    src/backend/headless/record.c
+)
+
+target_link_libraries(cf_backend_headless PUBLIC cf_paint)
+
+# The SDL renderer backend is off by default so a headless configure never
+# fetches or builds SDL; the machine that wants to see a frame turns it on.
+option(CFORM_WITH_SDL_BACKEND "Build the SDL renderer backend" OFF)
+
+if(CFORM_WITH_SDL_BACKEND)
+    include(FetchContent)
+    FetchContent_Declare(sdl3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG release-3.2.20
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(sdl3)
+
+    # Text metrics come from the same family: the font file is read for its
+    # numbers alone, and a glyph is priced, never rasterized, until the
+    # widgets draw one.
+    FetchContent_Declare(sdl3_ttf
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
+        GIT_TAG release-3.2.2
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(sdl3_ttf)
+
+    # The stream's first real draw path: it owns the window until the app shell
+    # exists, and every layer above it stays window-free.
+    add_library(cf_backend_sdl STATIC
+        src/backend/sdl/gpu.c
+        src/backend/sdl/font.c
+    )
+
+    target_link_libraries(cf_backend_sdl PUBLIC cf_paint cf_text SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+endif()
+
+set(CFORM_LAYER_TARGETS cf_base cf_style cf_layout cf_text cf_paint cf_backend_headless)
+
+if(CFORM_WITH_SDL_BACKEND)
+    list(APPEND CFORM_LAYER_TARGETS cf_backend_sdl)
+endif()
 
 foreach(layer IN LISTS CFORM_LAYER_TARGETS)
     target_include_directories(${layer}

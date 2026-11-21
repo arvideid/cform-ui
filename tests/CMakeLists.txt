@@ -23,12 +23,47 @@ cf_add_layer_test(base_log unit/base_log.c cf_base)
 cf_add_layer_test(style_resolve unit/style_resolve.c cf_style)
 cf_add_layer_test(layout_flex unit/layout_flex.c cf_layout)
 cf_add_layer_test(layout_cases unit/layout_cases.c cf_layout)
+cf_add_layer_test(text_measure unit/text_measure.c cf_text)
+
+# The measure slot is the seam layout and text share: this one links both
+# layers and asserts the height a wrapped label contributes to its parent.
+cf_add_layer_test(text_layout unit/text_layout.c cf_layout cf_text)
+cf_add_layer_test(paint_emit unit/paint_emit.c cf_paint)
+cf_add_layer_test(backend_record unit/backend_record.c cf_backend_headless)
+
+# The golden tier snapshots the command stream the recorder backend receives:
+# each scene lays out, paints and submits, and the text one command per line is
+# the diff surface a paint change is judged on. A plain run compares against
+# the snapshots; `golden_cases --update` rewrites them after an intentional
+# change.
+cf_add_layer_test(golden_cases golden/golden_cases.c cf_backend_headless)
+target_compile_definitions(golden_cases PRIVATE
+    CFORM_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/snapshots")
 
 # Yoga's fixtures, ported by tools/gentest: the flexbox suite as data, with the
 # box a reference browser measured beside it. This is the tier the ≥95%
 # conformance claim is checked against, so it runs with the unit tests rather
 # than behind a label.
 cf_add_layer_test(yoga_cases conformance/yoga_cases.c cf_layout)
+
+# The real font answers the same table the fakes do, measured without
+# rasterizing; it needs the backend's fetch, so it builds only where the
+# backend does. The repo carries no font binary: the one the adapter reads
+# is fetched once into the build, and a machine offline or without the
+# backend skips the test rather than pretends.
+if(CFORM_WITH_SDL_BACKEND)
+    set(CFORM_FONT_FILE "${CMAKE_BINARY_DIR}/fonts/Lato-Regular.ttf")
+
+    if(NOT EXISTS "${CFORM_FONT_FILE}")
+        file(DOWNLOAD
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf"
+            "${CFORM_FONT_FILE}"
+            STATUS CFORM_FONT_STATUS)
+    endif()
+
+    cf_add_layer_test(text_sdl_font unit/text_sdl_font.c cf_backend_sdl)
+    target_compile_definitions(text_sdl_font PRIVATE CFORM_FONT_PATH="${CFORM_FONT_FILE}")
+endif()
 
 # The bench tier reports throughput rather than asserting it: a shared runner
 # cannot be trusted for a wall-clock number, so the rig checks that the tree
