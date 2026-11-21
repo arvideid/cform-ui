@@ -54,8 +54,8 @@ denominator stays the whole suite rather than the convenient part of it.
 
 ## Score
 
-420 of the 485 ported fixtures match, 87% of what was ported and 77% of the
-whole corpus. Measured at `f792789`. The table is the tier's own output, so a
+473 of the 485 ported fixtures match, 97% of what was ported and 87% of the
+whole corpus. Measured at `4bae6fc`. The table is the tier's own output, so a
 run is the check and this page is the record of it.
 
 The grade is half a pixel. The reference snapped every fixture edge to the
@@ -67,69 +67,48 @@ the rules.
 | suite | ported | match | miss |
 |-------|--------|-------|------|
 | absoluteposition | 33 | 33 | 0 |
-| aligncontent | 64 | 63 | 1 |
-| alignitems | 29 | 13 | 16 |
-| alignself | 5 | 4 | 1 |
+| aligncontent | 64 | 64 | 0 |
+| alignitems | 29 | 29 | 0 |
+| alignself | 5 | 5 | 0 |
 | androidnewsfeed | 1 | 1 | 0 |
 | auto | 5 | 5 | 0 |
 | border | 5 | 5 | 0 |
-| boxsizing | 23 | 16 | 7 |
+| boxsizing | 23 | 23 | 0 |
 | dimension | 2 | 2 | 0 |
-| flex | 10 | 9 | 1 |
-| flexbasisfitcontent | 5 | 4 | 1 |
+| flex | 10 | 10 | 0 |
+| flexbasisfitcontent | 5 | 5 | 0 |
 | flexdirection | 53 | 53 | 0 |
-| flexwrap | 23 | 22 | 1 |
-| gap | 32 | 24 | 8 |
+| flexwrap | 23 | 23 | 0 |
+| gap | 32 | 31 | 1 |
 | justifycontent | 28 | 28 | 0 |
-| margin | 34 | 33 | 1 |
+| margin | 34 | 34 | 0 |
 | minmaxdimension | 24 | 24 | 0 |
 | padding | 7 | 7 | 0 |
-| percentage | 24 | 20 | 4 |
+| percentage | 24 | 24 | 0 |
 | rounding | 13 | 3 | 10 |
 | sizeoverflow | 3 | 3 | 0 |
-| staticposition | 62 | 48 | 14 |
-| **total** | **485** | **420** | **65** |
+| staticposition | 62 | 61 | 1 |
+| **total** | **485** | **473** | **12** |
 
-155 node assertions fail across those 65 cases. Only 12 of them differ from
-the reference by two pixels or less everywhere; 43 differ by more than eight.
-The grade is not what is missing - the rules are.
+22 node assertions fail across those 12 cases, and every one of them is the
+grade, not a rule the engine is missing.
 
 ## What the misses need
 
-- **`align-items: baseline`** and the self variant, which need a baseline the
-  engine can only get from a measure callback. 16 of `alignitems` and the one
-  `alignself` miss: a row whose items sit on the text baseline the fixtures
-  recorded but the ported tree never carries.
-- **A percentage measured against a box that is not sized yet.** CSS treats the
-  percentage as `auto` while its containing block still depends on the element
-  and resolves it once the layout has settled that block; the engine resolves it
-  against the space the box was measured in. `percentage`'s
-  `percent_within_flex_grow` wants a 100% child to fill the 150 its grown parent
-  settles at rather than the 350 the root offered, and 11 `staticposition`
-  amalgamations want the settled answer for a 21% or 10% width - `133` from the
-  content where the first pass measured `44`, `20` where it measured `14.6`. The
-  other two `percentage` misses are the same shape, and the 8 `gap` cases are a
-  percentage row gap resolving against a wrapped line box that has to settle
-  before the gap divides.
-- **A box smaller than its own padding and border.** A border-box size cannot
-  shrink below the padding and border it has to hold, and the engine lets it:
-  7 of `boxsizing` want `40` where the declared `25` is what came out, and
-  `staticposition`'s 3 `*_child_padding_percentage` want the same floor under a
-  padding percentage of the containing block's width.
-- **Edge rounding.** Rounding a box means rounding both its edges, so its size
-  can land a whole pixel from the exact one - `33.333` wide starting at `33.333`
-  becomes `34` when the far edge snaps to `67`. That is more than the grade
-  forgives, and it is why 10 of the 13 `rounding` cases still miss: the snap is
-  a renderer decision that `cf_layout` deliberately does not make, so this gap
-  stays a published divergence rather than a rule to implement.
-- **Scattered single misses.** Line breaking, `align-content` packing and
-  negative free space land, so `flexwrap`, `aligncontent`, `margin`, `flex` and
-  `flexbasisfitcontent` each keep one case the suites above do not account for -
-  the outer corner of each rule rather than a cluster left to size.
+One class: the reference snapped every recorded edge to the device grid, and
+`cf_layout` returns exact fractions for whoever paints to round. Rounding a
+box means rounding both its edges, so its size can land a whole pixel from
+the exact one - `33.333` wide starting at `33.333` becomes `34` when the far
+edge snaps to `67` - which is more than the half-pixel grade forgives. The
+10 `rounding` cases are that divergence stated outright; the surviving `gap`
+stretch and `staticposition` centre cases meet it the same way, a share of
+fractional space the reference rounded before recording. The snap is a
+renderer decision `cf_layout` deliberately does not make, so this gap stays
+a published divergence rather than a rule to implement.
 
 ## The floor
 
-`CONFORMANCE_FLOOR` in `tests/conformance/yoga_cases.c` is 420 and only moves
+`CONFORMANCE_FLOOR` in `tests/conformance/yoga_cases.c` is 473 and only moves
 up. The tier prints every mismatch and asserts the floor rather than a verdict,
 so a fixture that regresses fails `ctest` while the ones that have never passed
 stay visible here instead of being deleted to make the run green. Closing a gap

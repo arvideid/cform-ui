@@ -22,6 +22,21 @@ static void axes_of_size(const flex_context *f, cf_size box, float *main, float 
 }
 
 /*
+ * A declared size the item can use as-is. A percentage measured while the
+ * pass is still looking for the item's extent is a percentage of the answer
+ * the pass exists to find, so it reads as auto here; the arranging pass that
+ * follows resolves it against the settled box.
+ */
+static bool declared_size(const flex_context *f, cf_length declaration, cf_length offer,
+                          float *out) {
+    if (f->measuring && declaration.kind == CF_LENGTH_PERCENT) {
+        return false;
+    }
+
+    return cf_length_of(declaration, offer, out);
+}
+
+/*
  * §9.3: reversing a direction moves which physical edge is main-start. §9.4
  * does the same for cross-start when the wrap is reversed, and only then -
  * reversing the main axis leaves the block and inline directions alone.
@@ -68,33 +83,58 @@ static void measure_item(const flex_context *f, flex_item *item) {
     item->grow = child->flex_grow;
     item->shrink = child->flex_shrink;
 
+    /* §9.2.1 steps 1-2: padding and border are part of the border box the
+     * item reserves, so no base size is booked smaller than the frame it
+     * carries. The line that books the item advances by the box the child is
+     * really painted at, not the raw number. */
+    const cf_edges inset = content_insets(f->ctx, item->slot, f->percent_base);
+    const float main_frame = f->row ? inset.left + inset.right : inset.top + inset.bottom;
+    const float cross_frame = f->row ? inset.top + inset.bottom : inset.left + inset.right;
+
     /* §9.2.1 steps 3-5: flex-basis, then the declared main size, then the
      * content. Nothing declared means nothing measured yet either. */
     float declared;
-    if (cf_length_of(child->flex_basis, f->main_offer, &declared) ||
-        cf_length_of(main_declared, f->main_offer, &declared)) {
+    const bool main_is_declared = declared_size(f, child->flex_basis, f->main_offer, &declared) ||
+                                  declared_size(f, main_declared, f->main_offer, &declared);
+
+    float cross_settled;
+    item->cross_is_auto = !declared_size(f, cross_declared, f->cross_offer, &cross_settled);
+
+    if (main_is_declared) {
         item->basis = clamp_non_negative(declared);
     } else {
         float content_main;
         float content_cross;
         axes_of_size(f,
                      border_size_of(f->ctx, item->slot, f->intrinsic, f->constraint,
-                                    verdict_for(f, CF_AUTO, CF_AUTO)),
+                                    verdict_for(f, CF_AUTO, CF_AUTO), f->measuring),
                      &content_main, &content_cross);
         item->basis = content_main;
         item->cross = content_cross;
     }
 
+    item->basis = larger(item->basis, main_frame);
+
     /* The automatic minimum size cannot exceed the base size it is compared
      * against, so clamping here without resolving it loses nothing. */
-    item->hypothetical_main = clamp_range(item->basis, item->min_main, item->max_main);
+    item->hypothetical_main =
+        larger(clamp_range(item->basis, item->min_main, item->max_main), main_frame);
     item->main = item->hypothetical_main;
 
-    float cross_settled;
-    item->cross_is_auto = !cf_length_of(cross_declared, f->cross_offer, &cross_settled);
+    /* §9.2.1 steps 16-18: an item whose main size a declaration settled has
+     * never been measured across it, and the line it joins needs the extent its
+     * content asks for at the size the item will have. */
+    if (main_is_declared && item->cross_is_auto) {
+        float content_main;
+        axes_of_size(f,
+                     border_size_of(f->ctx, item->slot, f->intrinsic, f->constraint,
+                                    verdict_for(f, CF_PX(item->main), CF_AUTO), f->measuring),
+                     &content_main, &item->cross);
+    }
 
     if (!item->cross_is_auto) {
-        item->cross = clamp_range(cross_settled, item->min_cross, item->max_cross);
+        item->cross =
+            larger(clamp_range(cross_settled, item->min_cross, item->max_cross), cross_frame);
     }
 }
 
@@ -107,7 +147,7 @@ static void measure_item_cross(const flex_context *f, flex_item *item) {
     float main;
     axes_of_size(f,
                  border_size_of(f->ctx, item->slot, CF_INTRINSIC_MAX_CONTENT, f->constraint,
-                                verdict_for(f, CF_PX(item->main), CF_AUTO)),
+                                verdict_for(f, CF_PX(item->main), CF_AUTO), false),
                  &main, &item->cross);
 
     item->cross = clamp_range(item->cross, item->min_cross, item->max_cross);

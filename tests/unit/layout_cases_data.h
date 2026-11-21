@@ -74,6 +74,14 @@
                 ROOT, RECT(0.0f, 0.0f, 100.0f, 100.0f)},
                {FILL, 0u, RECT(18.0f, 18.0f, 64.0f, 64.0f)}}},
 
+    {.name = "a box smaller than its padding and border grows to the frame",
+     .available = AVAILABLE(CF_PX(100.0f), CF_PX(100.0f)),
+     .node_count = 2u,
+     .nodes = {{SIZE(100.0f, 100.0f), ROOT, RECT(0.0f, 0.0f, 100.0f, 100.0f)},
+               {STYLE(.width = CF_PX(25.0f), .height = CF_PX(25.0f), .padding = BOX(5.0f),
+                      .border = BOX(15.0f)),
+                0u, RECT(0.0f, 0.0f, 40.0f, 40.0f)}}},
+
     {
         .name = "a nested tree resolves recursively",
         .available = AVAILABLE(CF_PX(200.0f), CF_PX(100.0f)),
@@ -111,7 +119,8 @@
      .available = AVAILABLE(CF_PX(220.0f), CF_PX(40.0f)),
      .node_count = 3u,
      .nodes = {{SIZE(220.0f, 40.0f), ROOT, RECT(0.0f, 0.0f, 220.0f, 40.0f)},
-               {SIZE(200.0f, 40.0f), 0u, RECT(0.0f, 0.0f, 160.0f, 40.0f)},
+               {STYLE(.width = CF_PX(200.0f), .height = CF_PX(40.0f), .flex_shrink = 1.0f), 0u,
+                RECT(0.0f, 0.0f, 160.0f, 40.0f)},
                {GROWN(.height = CF_PX(40.0f), .min_width = CF_PX(60.0f)), 0u,
                 RECT(160.0f, 0.0f, 60.0f, 40.0f)}}},
 
@@ -221,12 +230,9 @@
      .nodes = {{STYLE(.width = CF_PX(102.0f), .height = CF_PX(102.0f),
                       .justify_content = CF_JUSTIFY_CENTER),
                 ROOT, RECT(0.0f, 0.0f, 102.0f, 102.0f)},
-               {STYLE(.width = CF_PX(40.0f), .min_width = CF_PX(40.0f)), 0u,
-                RECT(-9.0f, 0.0f, 40.0f, 102.0f)},
-               {STYLE(.width = CF_PX(40.0f), .min_width = CF_PX(40.0f)), 0u,
-                RECT(31.0f, 0.0f, 40.0f, 102.0f)},
-               {STYLE(.width = CF_PX(40.0f), .min_width = CF_PX(40.0f)), 0u,
-                RECT(71.0f, 0.0f, 40.0f, 102.0f)}}},
+               {STYLE(.width = CF_PX(40.0f)), 0u, RECT(-9.0f, 0.0f, 40.0f, 102.0f)},
+               {STYLE(.width = CF_PX(40.0f)), 0u, RECT(31.0f, 0.0f, 40.0f, 102.0f)},
+               {STYLE(.width = CF_PX(40.0f)), 0u, RECT(71.0f, 0.0f, 40.0f, 102.0f)}}},
 
     {.name = "a grown child leaves justify-content nothing to distribute",
      .available = AVAILABLE(CF_PX(200.0f), CF_PX(100.0f)),
@@ -325,6 +331,23 @@
                 RECT(0.0f, 0.0f, 100.0f, 140.0f)},
                {MARGIN(BOX(10.0f), .height = CF_PX(40.0f)), 0u, RECT(16.0f, 16.0f, 68.0f, 40.0f)},
                {MARGIN(BOX(10.0f), .height = CF_PX(40.0f)), 0u, RECT(16.0f, 84.0f, 68.0f, 40.0f)}}},
+
+    {.name = "a row gap written as a percentage resolves against the height",
+     .available = AVAILABLE(CF_PX(100.0f), CF_PX(200.0f)),
+     .node_count = 3u,
+     .nodes = {{COLUMN(.width = CF_PX(100.0f), .height = CF_PX(200.0f),
+                       .row_gap = CF_PERCENT(10.0f)),
+                ROOT, RECT(0.0f, 0.0f, 100.0f, 200.0f)},
+               {SIZE(100.0f, 40.0f), 0u, RECT(0.0f, 0.0f, 100.0f, 40.0f)},
+               {SIZE(100.0f, 40.0f), 0u, RECT(0.0f, 60.0f, 100.0f, 40.0f)}}},
+
+    {.name = "a row gap percentage against an auto height reads as zero",
+     .available = AVAILABLE(CF_PX(100.0f), CF_AUTO),
+     .node_count = 3u,
+     .nodes = {{COLUMN(.width = CF_PX(100.0f), .row_gap = CF_PERCENT(10.0f)), ROOT,
+                RECT(0.0f, 0.0f, 100.0f, 80.0f)},
+               {SIZE(100.0f, 40.0f), 0u, RECT(0.0f, 0.0f, 100.0f, 40.0f)},
+               {SIZE(100.0f, 40.0f), 0u, RECT(0.0f, 40.0f, 100.0f, 40.0f)}}},
 
     /* Lines and the order items reach them in. */
     {.name = "wrap breaks between items at the container edge",

@@ -3,10 +3,16 @@
 /*
  * The length an axis has without measuring: the parent's verdict, then the
  * node's own declaration. False means the axis is content-based and has to be
- * measured before it exists.
+ * measured before it exists. A percentage declared inside a measuring pass is
+ * a percentage of the extent that pass exists to find, so it waits for the
+ * arranging pass, where the offer is the settled containing box.
  */
 static bool settled_length(cf_length verdict, cf_length declaration, cf_length constraint,
-                           float *out) {
+                           bool measuring, float *out) {
+    if (measuring && declaration.kind == CF_LENGTH_PERCENT) {
+        return definite_offer(verdict, out);
+    }
+
     return definite_offer(verdict, out) || cf_length_of(declaration, constraint, out);
 }
 
@@ -76,7 +82,7 @@ cf_size content_extent_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mod
 }
 
 cf_size border_size_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mode,
-                       cf_available constraint, cf_available verdict) {
+                       cf_available constraint, cf_available verdict, bool measuring) {
     const cf_style *style = &ctx->tree->styles[slot];
 
     float percent_base = 0.0f;
@@ -86,19 +92,24 @@ cf_size border_size_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mode,
 
     float width = 0.0f;
     float height = 0.0f;
-    const bool has_width = settled_length(verdict.width, style->width, constraint.width, &width);
+    const bool has_width =
+        settled_length(verdict.width, style->width, constraint.width, measuring, &width);
     const bool has_height =
-        settled_length(verdict.height, style->height, constraint.height, &height);
+        settled_length(verdict.height, style->height, constraint.height, measuring, &height);
 
     /* An axis that is already settled bounds the box the other axis measures
-     * itself into, so a wrapped callback gets the width the node will have. */
-    const cf_available measuring = {
-        .width = has_width ? CF_PX(width) : constraint.width,
-        .height = has_height ? CF_PX(height) : constraint.height,
+     * itself into. The measure below sizes content, so the settled border box
+     * is offered taken inside the frame: a child's percentages read the box
+     * its content fills, not the one the frame wraps. */
+    const cf_available content_offer = {
+        .width = has_width ? CF_PX(clamp_non_negative(width - inset.left - inset.right))
+                           : constraint.width,
+        .height = has_height ? CF_PX(clamp_non_negative(height - inset.top - inset.bottom))
+                             : constraint.height,
     };
 
     if (!has_width || !has_height) {
-        const cf_size content = content_extent_of(ctx, slot, mode, measuring);
+        const cf_size content = content_extent_of(ctx, slot, mode, content_offer);
 
         if (!has_width) {
             width = content.width + inset.left + inset.right;
@@ -108,20 +119,28 @@ cf_size border_size_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mode,
         }
 
         /* Shrink-to-fit, and only on the inline axis: content with no verdict
-         * takes the width it was offered rather than pushing past it. CSS caps
-         * no auto height against an offered height, so overflowing vertically
-         * stays legal. */
+         * takes the width it was offered rather than pushing past it, but never
+         * the width below what the content cannot break. CSS caps no auto height
+         * against an offered height, so overflowing vertically stays legal. */
         float offered_width;
         if (!has_width && mode == CF_INTRINSIC_MAX_CONTENT &&
             definite_offer(constraint.width, &offered_width) && width > offered_width) {
-            width = offered_width;
+            const cf_size unbreakable =
+                border_size_of(ctx, slot, CF_INTRINSIC_MIN_CONTENT, constraint, verdict, measuring);
+            width = larger(offered_width, unbreakable.width);
         }
     }
 
     /* min and max clamp the border box, and min keeps the last word when the
      * pair contradicts, so a misconfigured node still lands somewhere. */
-    return (cf_size){
-        .width = cf_size_clamp(width, style->min_width, style->max_width, constraint.width),
-        .height = cf_size_clamp(height, style->min_height, style->max_height, constraint.height),
-    };
+    const float clamped_width =
+        cf_size_clamp(width, style->min_width, style->max_width, constraint.width);
+    const float clamped_height =
+        cf_size_clamp(height, style->min_height, style->max_height, constraint.height);
+
+    /* A border box is drawn no smaller than the padding and border it has to
+     * hold: the frame has the last word, the way min does when min and max
+     * contradict. A declared or clamped size below it is impossible to paint. */
+    return (cf_size){.width = larger(clamped_width, inset.left + inset.right),
+                     .height = larger(clamped_height, inset.top + inset.bottom)};
 }
