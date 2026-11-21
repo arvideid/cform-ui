@@ -59,11 +59,11 @@ void cf_store_free(cf_store *store);
 void *cf_store_add(cf_store *store, cf_id *out_id);
 
 /* NULL for a slot that is free, recycled or never was. */
-void *cf_store_get(cf_store *store, cf_id id);
+void *cf_store_get(const cf_store *store, cf_id id);
 void cf_store_remove(cf_store *store, cf_id id);
 
 /* Iteration walks live slots in index order; live[] is the predicate. */
-void *cf_store_at(cf_store *store, size_t slot);
+void *cf_store_at(const cf_store *store, size_t slot);
 cf_id cf_store_id(const cf_store *store, size_t slot);
 
 uint32_t cf_hash_bytes(const void *bytes, size_t length);
@@ -72,10 +72,13 @@ uint32_t cf_hash_bytes(const void *bytes, size_t length);
  * Text identity by value. Keys are stable indices into the interned table, so
  * a cache keyed on cf_name survives the caller rebuilding its string — the
  * pointer-identity key it replaces silently missed on every rebuild.
+ *
+ * Zero names nothing and issued names start at one, so a zeroed structure
+ * holds no name and the interner never hands out the zero it begins with.
  */
 typedef uint32_t cf_name;
 
-#define CF_NO_NAME UINT32_MAX
+#define CF_NO_NAME 0u
 
 /*
  * buckets[] and chains[] both hold name + 1, and 0 ends a chain. A name is an
