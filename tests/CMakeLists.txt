@@ -16,6 +16,28 @@ function(cf_add_layer_test name source)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
+# The bench tier reports throughput rather than asserting it: a shared runner
+# cannot be trusted for a wall-clock number, so the rig checks that the tree
+# still lands where the spec says and prints what the machine managed.
+# Labelled `bench` so a default run can skip it and a dedicated step can ask
+# for it by name. No sanitizer flags: the sanitize job skips the label, and
+# instrumentation in a timed rig measures the instrumentation.
+function(cf_add_bench name source)
+    add_executable(${name} ${source})
+
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(${name} PRIVATE ${ARGN})
+
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${name} PRIVATE -Wall -Wextra)
+    elseif(MSVC)
+        target_compile_options(${name} PRIVATE /W4)
+    endif()
+
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES LABELS bench)
+endfunction()
+
 cf_add_layer_test(base_arena unit/base_arena.c cf_base)
 cf_add_layer_test(base_store unit/base_store.c cf_base)
 cf_add_layer_test(base_intern unit/base_intern.c cf_base)
@@ -23,6 +45,17 @@ cf_add_layer_test(base_log unit/base_log.c cf_base)
 cf_add_layer_test(style_resolve unit/style_resolve.c cf_style)
 cf_add_layer_test(layout_flex unit/layout_flex.c cf_layout)
 cf_add_layer_test(layout_cases unit/layout_cases.c cf_layout)
+
+# The standalone engine as a consumer takes it: one generated header, no include
+# directory consulted. The case is built only where the packer ran, and depends
+# on the target so the pack happens before the compile.
+if(TARGET cf_amalgamate)
+    cf_add_layer_test(layout_amalgamated unit/layout_amalgamated.c cf_layout)
+
+    target_include_directories(layout_amalgamated PRIVATE "${CMAKE_BINARY_DIR}/amalgam")
+    add_dependencies(layout_amalgamated cf_amalgamate)
+endif()
+
 cf_add_layer_test(text_measure unit/text_measure.c cf_text)
 
 # The measure slot is the seam layout and text share: this one links both
@@ -85,6 +118,10 @@ cf_add_layer_test(node_dirty unit/node_dirty.c cf_node)
 # this case runs it once and reads the stream the whole pass leaves.
 cf_add_layer_test(node_frame_run unit/node_frame_run.c cf_node)
 
+# The declaration sugar is what a build spells its tree with: these cases read
+# the children it counted, the direction it stated and the refusals it records.
+cf_add_layer_test(node_build unit/node_build.c cf_node)
+
 # The semantic export is the retained tree read as roles and text: this case
 # declares one page and reads the dump a screen reader would walk.
 cf_add_layer_test(semantics unit/semantics.c cf_node)
@@ -110,53 +147,21 @@ cf_add_layer_test(yoga_cases conformance/yoga_cases.c cf_layout)
 
 # The real font answers the same table the fakes do, measured without
 # rasterizing; it needs the backend's fetch, so it builds only where the
-# backend does. The repo carries no font binary: the one the adapter reads
-# is fetched once into the build, and a machine offline or without the
-# backend skips the test rather than pretends.
+# backend does. The font itself is downloaded where the path is settled, in the
+# root's SDL block, and a machine offline or without the backend skips this test
+# rather than pretends.
 if(CFORM_WITH_SDL_BACKEND)
-    set(CFORM_FONT_FILE "${CMAKE_BINARY_DIR}/fonts/Lato-Regular.ttf")
-
-    if(NOT EXISTS "${CFORM_FONT_FILE}")
-        file(DOWNLOAD
-            "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf"
-            "${CFORM_FONT_FILE}"
-            STATUS CFORM_FONT_STATUS)
-    endif()
-
     cf_add_layer_test(text_sdl_font unit/text_sdl_font.c cf_backend_sdl)
     target_compile_definitions(text_sdl_font PRIVATE CFORM_FONT_PATH="${CFORM_FONT_FILE}")
 endif()
 
-# The bench tier reports throughput rather than asserting it: a shared runner
-# cannot be trusted for a wall-clock number, so the rig checks that the tree
-# still lays out and prints what the machine managed. Labelled `bench` so a
-# default run can skip it and a dedicated step can ask for it by name.
-add_executable(bench_layout bench/bench_layout.c)
-
-target_include_directories(bench_layout PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(bench_layout PRIVATE cf_layout)
-
-if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(bench_layout PRIVATE -Wall -Wextra)
-elseif(MSVC)
-    target_compile_options(bench_layout PRIVATE /W4)
-endif()
-
-add_test(NAME bench_layout COMMAND bench_layout)
-set_tests_properties(bench_layout PROPERTIES LABELS bench)
+cf_add_bench(bench_layout bench/bench_layout.c cf_layout)
 
 # The node layer's own budget: a 10k-node declaration reconciled frame
 # after frame, cold and idle, beside the layout pass it feeds.
-add_executable(bench_node bench/bench_node.c)
+cf_add_bench(bench_node bench/bench_node.c cf_node)
 
-target_include_directories(bench_node PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(bench_node PRIVATE cf_node)
-
-if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(bench_node PRIVATE -Wall -Wextra)
-elseif(MSVC)
-    target_compile_options(bench_node PRIVATE /W4)
-endif()
-
-add_test(NAME bench_node COMMAND bench_node)
-set_tests_properties(bench_node PROPERTIES LABELS bench)
+# The paint rig's budget is the stream a 10k page hands a device: the command
+# count is what the rig asserts, and the scratch it costs is what a host sizes
+# an arena against.
+cf_add_bench(bench_paint bench/bench_paint.c cf_node)

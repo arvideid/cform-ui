@@ -40,7 +40,11 @@ jobs:
 
       - name: Static analysis
         run: |
-          mapfile -t sources < <(git ls-files 'src/*/*.c' 'tests/*/*.c')
+          # The amalgamated case includes a header the build generates, which a
+          # run without a compile database cannot find; the same declarations are
+          # analysed through every other translation unit that includes cf/.
+          mapfile -t sources < <(git ls-files 'src/*/*.c' 'tests/*/*.c' \
+            | grep -v '^tests/unit/layout_amalgamated\.c$')
           # No compile database: cf_base includes nothing outside libc, so the
           # include paths below are the ones the target actually gets.
           clang-tidy --quiet --warnings-as-errors='*' "${sources[@]}" \
@@ -60,13 +64,24 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCFORM_BUILD_TESTS=ON -DCFORM_BUILD_EXAMPLES=ON
+        # The SDL backend and the examples compile on all three operating
+        # systems: the backend is where the draw path lives, and an example is
+        # a build-time proof a layer stays standalone. Only the compile is
+        # checked - a window is what a human looks at.
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCFORM_BUILD_TESTS=ON -DCFORM_BUILD_EXAMPLES=ON -DCFORM_WITH_SDL_BACKEND=ON
 
       - name: Build
         run: cmake --build build --config ${{ matrix.type }} --parallel
 
       - name: Test
         run: ctest --test-dir build --build-config ${{ matrix.type }} --output-on-failure -LE bench
+
+      # The floors a project outside this repository consumes: the archives,
+      # the headers and both discovery files have to land, and an interface that
+      # named a build-tree target would fail here rather than on the
+      # consumer's machine.
+      - name: Install
+        run: cmake --install build --prefix stage --config ${{ matrix.type }}
 
       # The rigs print the numbers a reviewer reads and only fail on a geometry
       # assertion, so they get a step of their own: a passing Test step hides
@@ -101,3 +116,31 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build-san --output-on-failure -LE bench
+
+  # The browser is part of the reach claim, and the gallery in a tab is the same
+  # source through the same backend, so the WebAssembly compile is a gate and not
+  # a local step. The SDK is pinned because an ABI change mid-air would fail the
+  # build for reasons nobody in the diff caused.
+  wasm:
+    name: WebAssembly gallery
+    runs-on: ubuntu-latest
+    env:
+      EMSDK_VERSION: "7.0.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Configure
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCFORM_WITH_SDL_BACKEND=ON -DCFORM_BUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build-wasm --parallel

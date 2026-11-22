@@ -33,19 +33,15 @@ static int fake_font_handle;
 static const cf_font fake_font = {.handle = &fake_font_handle, .ops = &fake_ops};
 static const cf_text_stack fake_fonts = {.fonts = &fake_font, .count = 1u};
 
-static const cf_node *counting_box(cf_ctx *ctx) {
+static cf_node counting_box(cf_ctx *ctx) {
     frames_built++;
-    cf_node *root = cf_alloc(&ctx->frame, sizeof *root);
+    (void)ctx;
 
-    if (root == NULL) {
-        return NULL;
-    }
-
-    *root = (cf_node){.key = CF_NO_NAME};
-    root->style = cf_style_default();
-    root->style.width = CF_PX(40.0f);
-    root->style.height = CF_PX(20.0f);
-    root->style.background = (cf_opt_color){.present = true, .value = CF_COLOR(9, 9, 9)};
+    cf_node root = {0};
+    root.style = cf_style_default();
+    root.style.width = CF_PX(40.0f);
+    root.style.height = CF_PX(20.0f);
+    root.style.background = (cf_opt_color){.present = true, .value = CF_COLOR(9, 9, 9)};
 
     return root;
 }
@@ -84,6 +80,11 @@ static cf_size fake_surface(void *user_data) {
 static void fake_present(void *user_data) {
     (void)user_data;
     presents++;
+}
+
+/* A submit that does nothing: the shell only asks whether one exists. */
+static void fake_submit(void *user_data, const cf_command *commands, uint32_t count) {
+    (void)user_data, (void)commands, (void)count;
 }
 
 static cf_backend driven_backend(cf_recorder *recorder) {
@@ -156,7 +157,7 @@ static void the_inspector_toggles_on_f12(void) {
         .build = counting_box, .backend = backend, .theme = NULL, .fonts = &fake_fonts});
 
     CF_CHECK(frames_built == 1u, "the toggle builds the frame it lands in");
-    CF_CHECK(recorder.count == 6u, "the page's fill and the panel's five commands arrived");
+    CF_CHECK(recorder.count == 8u, "the page's fill and the panel's seven commands arrived");
 
     bool text_seen = false;
 
@@ -166,7 +167,7 @@ static void the_inspector_toggles_on_f12(void) {
         }
     }
 
-    CF_CHECK(text_seen, "the panel's counts ride the stream as text");
+    CF_CHECK(text_seen, "the panel's numbers ride the stream as text");
 }
 
 static void a_shell_that_cannot_run_sits_idle(void) {
@@ -179,9 +180,15 @@ static void a_shell_that_cannot_run_sits_idle(void) {
     cf_app_run(&empty);
     CF_CHECK(frames_built == 0u, "a config without a build sits idle");
 
-    const cf_app_config without_submit = {.build = counting_box, .backend = {0}};
+    const cf_app_config without_submit = {.build = counting_box,
+                                          .backend = {.abi_version = CF_BACKEND_ABI_VERSION}};
     cf_app_run(&without_submit);
     CF_CHECK(frames_built == 0u, "a backend that cannot submit is never asked to build");
+
+    cf_app_run(&(cf_app_config){
+        .build = counting_box,
+        .backend = {.abi_version = CF_BACKEND_ABI_VERSION - 1u, .submit = fake_submit}});
+    CF_CHECK(frames_built == 0u, "a backend reading an older stream is not drawn for");
 }
 
 int main(void) {

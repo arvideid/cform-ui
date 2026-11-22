@@ -25,6 +25,16 @@ typedef struct measure_cell {
 
 #define MEASURE_SLOT_NONE UINT32_MAX
 
+/*
+ * One node's padding and border summed. When neither box carries a
+ * percentage the sum reads no offer, so it is the same answer for every pass
+ * that asks about the node and one layout need resolve it only once.
+ */
+typedef struct frame_cell {
+    cf_edges inset;
+    bool no_percent;
+} frame_cell;
+
 typedef struct layout_ctx {
     cf_arena *scratch;
     const cf_tree *tree;
@@ -43,6 +53,9 @@ typedef struct layout_ctx {
      * Set once per layout from the root; reads stay inside the slots the
      * sweep reached. */
     bool *offer_free;
+    /* One frame per slot, resolved by the same sweep as `offer_free`, and
+     * usable only where its `no_percent` says so. */
+    frame_cell *frames;
 } layout_ctx;
 
 /*
@@ -175,6 +188,15 @@ void layout_subtree(const layout_ctx *ctx, uint32_t slot, cf_available constrain
  */
 cf_size content_extent_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mode,
                           cf_available constraint);
+
+/*
+ * Whether a node has anything to measure at all: no children and no callback.
+ * Such a subtree answers zero extent for every room and every intrinsic kind,
+ * so its border box reads the same in a min-content pass as in a max-content
+ * one. The answer table's fast path and the grid's contribution passes both
+ * key their reuse on it.
+ */
+bool extent_is_empty(const layout_ctx *ctx, uint32_t slot);
 
 /* Sized to hold every slot's measured questions a few times over, from the
  * scratch, and to say which subtrees answer the same whatever they are

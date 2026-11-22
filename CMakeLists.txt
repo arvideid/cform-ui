@@ -31,6 +31,9 @@ endif()
 # The layer graph: one target per layer, so a dependency can only be created
 # where the graph allows it - the linker is the check. A layer target is added
 # when the layer has code, not before.
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
 add_library(cf_base STATIC
     src/base/arena.c
     src/base/hash.c
@@ -96,16 +99,20 @@ target_link_libraries(cf_paint PUBLIC cf_layout cf_text)
 
 # cf_node reconciles each frame's declaration into retained slots: identity
 # by depth and key, position for the keyless, and the view cf_layout reads.
-# state.c holds the blocks a build asks for by name across frames, scroll.c
-# the offsets a scroller keeps under its name, resolve.c the theme's per-state
-# paint applied to the view the diff built. It is the first layer that owns
+# match.c indexes the retained keyed members diff.c takes slots from; state.c
+# holds the blocks a build asks for by name across frames, scroll.c the offsets
+# a scroller keeps under its name, resolve.c the theme's per-state paint applied
+# to the view the diff built and build.c the children a declaration lists,
+# copied where the diff can still read them. The layer is the first that owns
 # memory across frames.
 add_library(cf_node STATIC
     src/node/anim.c
+    src/node/build.c
     src/node/context.c
     src/node/diff.c
     src/node/frame_run.c
     src/node/input.c
+    src/node/match.c
     src/node/resolve.c
     src/node/scroll.c
     src/node/semantic.c
@@ -157,6 +164,16 @@ option(CFORM_WITH_SDL_BACKEND "Build the SDL renderer backend" OFF)
 
 if(CFORM_WITH_SDL_BACKEND)
     include(FetchContent)
+
+    # The browser has no DLLs to load, so SDL links static there, and SDL's own
+    # EM_ASM uses need the GCC statement-expression extension that the strict
+    # ISO dialect project-wide refuses.
+    if(EMSCRIPTEN)
+        set(CMAKE_C_EXTENSIONS ON)
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    endif()
+
     FetchContent_Declare(sdl3
         GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
         GIT_TAG release-3.2.20
@@ -164,9 +181,15 @@ if(CFORM_WITH_SDL_BACKEND)
     )
     FetchContent_MakeAvailable(sdl3)
 
-    # Text metrics come from the same family: the font file is read for its
-    # numbers alone, and a glyph is priced, never rasterized, until the
-    # widgets draw one.
+    # Metrics and rasterization come from the same family, over one font file:
+    # the numbers cf_text walks read and the glyphs the backend draws are the
+    # same hinting decisions. The shaping stack is vendored on every platform -
+    # a system harfbuzz is a different version per machine, and the conformance,
+    # golden and bench tiers all compare against numbers that one version made.
+    set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
+    set(SDLTTF_SAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDLTTF_PLUTOSVG OFF CACHE BOOL "" FORCE)
+
     FetchContent_Declare(sdl3_ttf
         GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
         GIT_TAG release-3.2.2
@@ -179,9 +202,23 @@ if(CFORM_WITH_SDL_BACKEND)
     add_library(cf_backend_sdl STATIC
         src/backend/sdl/gpu.c
         src/backend/sdl/font.c
+        src/backend/sdl/text.c
     )
 
     target_link_libraries(cf_backend_sdl PUBLIC cf_paint cf_text SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+
+    # The one font the examples and the font adapter read is fetched, not
+    # committed: the repository carries no binary it can download. Both read
+    # this path, so it is settled once here rather than per consumer, and an
+    # offline machine gets a page without labels instead of a failed configure.
+    set(CFORM_FONT_FILE "${CMAKE_BINARY_DIR}/fonts/Lato-Regular.ttf")
+
+    if(NOT EXISTS "${CFORM_FONT_FILE}")
+        file(DOWNLOAD
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf"
+            "${CFORM_FONT_FILE}"
+            STATUS CFORM_FONT_STATUS)
+    endif()
 endif()
 
 set(CFORM_LAYER_TARGETS cf_base cf_style cf_theme cf_layout cf_text cf_paint cf_node cf_widget cf_app cf_backend_headless)
@@ -192,7 +229,8 @@ endif()
 
 foreach(layer IN LISTS CFORM_LAYER_TARGETS)
     target_include_directories(${layer}
-        PUBLIC include
+        PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+               $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
         PRIVATE src
     )
 
@@ -200,6 +238,55 @@ foreach(layer IN LISTS CFORM_LAYER_TARGETS)
         target_compile_options(${layer} PRIVATE ${CFORM_WARNINGS})
     endif()
 endforeach()
+
+# A project outside this repository takes the headless floors as an installed
+# package: the archives, the headers they were built against, and the two
+# discovery files a consumer reads. The SDL backend is not in the package. Its
+# interface names SDL3::SDL3, a target FetchContent creates inside a build tree
+# and nowhere else, so an installed file that referenced it would fail to
+# configure - and a window is the platform's own link line in any port.
+set(CFORM_INSTALLED_TARGETS cf_base cf_style cf_theme cf_layout cf_text cf_paint cf_node cf_widget cf_app cf_backend_headless)
+
+install(TARGETS ${CFORM_INSTALLED_TARGETS}
+    EXPORT cformTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+install(DIRECTORY include/cf
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    FILES_MATCHING PATTERN "*.h"
+)
+
+install(EXPORT cformTargets
+    FILE cform-ui-targets.cmake
+    NAMESPACE cform::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cform-ui
+)
+
+configure_package_config_file(cmake/cform-ui-config.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/cform-ui-config.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cform-ui
+)
+
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/cform-ui-config-version.cmake"
+    COMPATIBILITY SameMajorVersion
+)
+
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/cform-ui-config.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/cform-ui-config-version.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cform-ui
+)
+
+# The same package for a build that does not use CMake. The prefix is baked in
+# rather than derived from where the file sits, because moving a prefix here
+# means reconfiguring, and nothing installs into two prefixes at once.
+configure_file(cmake/cform.pc.in "${CMAKE_CURRENT_BINARY_DIR}/cform.pc" @ONLY)
+
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cform.pc"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+)
 
 # Address and undefined behaviour sanitizers over the layers and their tests.
 # Off by default: the pair needs runtime libraries that neither MSVC nor a bare
@@ -232,6 +319,27 @@ if(CFORM_WITH_SANITIZERS)
         target_compile_options(${layer} PRIVATE ${CFORM_SANITIZERS})
         target_link_options(${layer} PUBLIC ${CFORM_SANITIZERS})
     endforeach()
+endif()
+
+# The one header a project outside this repository drops in beside its own
+# source. Python is a build-time tool and nothing more: with no interpreter the
+# packed header is not produced, and the case that compiles against it is not
+# built. `cf_amalgamate` is the handle a packager builds.
+find_package(Python3 QUIET COMPONENTS Interpreter)
+
+set(CFORM_AMALGAMATED_LAYOUT "${CMAKE_BINARY_DIR}/amalgam/cf_layout.h")
+
+if(Python3_Interpreter_FOUND)
+    add_custom_command(OUTPUT "${CFORM_AMALGAMATED_LAYOUT}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/amalgam"
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/amalgamate.py"
+                --out "${CFORM_AMALGAMATED_LAYOUT}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/amalgamate.py"
+                include/cf/types.h include/cf/base.h include/cf/style.h include/cf/layout.h
+        COMMENT "Packing cf_layout.h from the layout headers"
+        VERBATIM)
+
+    add_custom_target(cf_amalgamate DEPENDS "${CFORM_AMALGAMATED_LAYOUT}")
 endif()
 
 option(CFORM_BUILD_TESTS "Build the cform-ui test suite" OFF)
