@@ -36,6 +36,7 @@ include(CMakePackageConfigHelpers)
 
 add_library(cf_base STATIC
     src/base/arena.c
+    src/base/block.c
     src/base/hash.c
     src/base/intern.c
     src/base/log.c
@@ -202,6 +203,7 @@ if(CFORM_WITH_SDL_BACKEND)
     add_library(cf_backend_sdl STATIC
         src/backend/sdl/gpu.c
         src/backend/sdl/font.c
+        src/backend/sdl/image.c
         src/backend/sdl/text.c
     )
 
