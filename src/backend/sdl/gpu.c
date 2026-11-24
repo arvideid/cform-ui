@@ -1,4 +1,5 @@
 #include <SDL3/SDL.h>
+#include <string.h>
 
 #include "cf/backend.h"
 #include "cf/event.h"
@@ -12,6 +13,13 @@
 #define ARC_SEGMENTS 6u
 #define PERIMETER_POINTS (4u * (ARC_SEGMENTS + 1u))
 
+/*
+ * How long a dry queue sleeps before answering that nothing came. The wait
+ * wakes on the first event, so the number only bounds what a lost wakeup can
+ * cost: one frame is short enough that nothing on screen looks stuck on it.
+ */
+#define IDLE_WAIT_MS 16
+
 typedef struct sdl_state {
     SDL_Window *window;
     SDL_Renderer *renderer;
@@ -20,6 +28,15 @@ typedef struct sdl_state {
     SDL_Texture **textures;
     uint32_t texture_count;
     uint32_t texture_capacity;
+    /* A submit has drawn into the target and no swap has shown it yet. */
+    bool damaged;
+    /* Events have been handed to the shell that no drawn frame carries yet. */
+    bool pending;
+    /* The scissor the target is under, and whether one is on at all. Held
+     * between the commands of a submit because a stream that scrolls repeats
+     * one clip down a whole column of boxes, and the state call is not free. */
+    SDL_Rect clip;
+    bool clip_set;
 } sdl_state;
 
 /*
@@ -144,6 +161,37 @@ static void draw_border(SDL_Renderer *renderer, SDL_FRect rect, float radius, cf
                        (int)(PERIMETER_POINTS * 6u));
 }
 
+/*
+ * The scissor a command's clip asks for. A clip with no extent is the whole
+ * output, which SDL draws when handed NULL; the boxes a scroll cuts in half
+ * are the ones that need the region, and without it their borders and text
+ * lines paint the part that is off the pane.
+ */
+static void apply_clip(sdl_state *state, cf_rect clip, float scale) {
+    if (clip.width <= 0.0f || clip.height <= 0.0f) {
+        if (state->clip_set) {
+            SDL_SetRenderClipRect(state->renderer, NULL);
+            state->clip_set = false;
+        }
+
+        return;
+    }
+
+    const SDL_Rect rect = {.x = (int)(clip.x * scale + 0.5f),
+                           .y = (int)(clip.y * scale + 0.5f),
+                           .w = (int)(clip.width * scale + 0.5f),
+                           .h = (int)(clip.height * scale + 0.5f)};
+
+    if (state->clip_set && rect.x == state->clip.x && rect.y == state->clip.y &&
+        rect.w == state->clip.w && rect.h == state->clip.h) {
+        return;
+    }
+
+    SDL_SetRenderClipRect(state->renderer, &rect);
+    state->clip = rect;
+    state->clip_set = true;
+}
+
 static void draw_command(sdl_state *state, const cf_command *command, float scale) {
     const SDL_FRect rect = {command->rect.x * scale, command->rect.y * scale,
                             command->rect.width * scale, command->rect.height * scale};
@@ -151,6 +199,8 @@ static void draw_command(sdl_state *state, const cf_command *command, float scal
     const SDL_FColor color = {
         (float)command->color.red / 255.0f, (float)command->color.green / 255.0f,
         (float)command->color.blue / 255.0f, (float)command->color.alpha / 255.0f};
+
+    apply_clip(state, command->clip, scale);
 
     if (command->kind == CF_COMMAND_FILL) {
         if (radius > 0.0f) {
@@ -185,7 +235,9 @@ static void draw_command(sdl_state *state, const cf_command *command, float scal
 }
 
 /* RGBA8888, one byte per channel, row after row - the layout create_texture
- * promises. The id is the table position plus one, so zero can name refusal. */
+ * promises. SDL's own RGBA8888 is that as a 32-bit value with red in the high
+ * bits, which on a little-endian machine is a buffer whose first byte is
+ * alpha: RGBA32 is the alias that follows the bytes the upload hands over. */
 static uint32_t sdl_create_texture(void *user_data, uint32_t width, uint32_t height,
                                    const void *pixels) {
     sdl_state *state = user_data;
@@ -206,7 +258,7 @@ static uint32_t sdl_create_texture(void *user_data, uint32_t width, uint32_t hei
         state->texture_capacity = capacity;
     }
 
-    SDL_Texture *texture = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_RGBA8888,
+    SDL_Texture *texture = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_RGBA32,
                                              SDL_TEXTUREACCESS_STATIC, (int)width, (int)height);
 
     if (texture == NULL) {
@@ -231,10 +283,20 @@ static void draw_submit(void *user_data, const cf_command *commands, uint32_t co
         return;
     }
 
+    /* From here the target holds a frame the output has not shown, and the
+     * events that produced it are inside it: the swap may run, and the poll
+     * may sleep again. */
+    state->damaged = true;
+    state->pending = false;
+
     /* The frame starts from black: what the stream does not cover is the
      * window's own color, not the last frame's leftovers. */
     SDL_SetRenderDrawColorFloat(state->renderer, 0.0f, 0.0f, 0.0f, 1.0f);
     SDL_RenderClear(state->renderer);
+
+    /* A resize can hand the renderer a new target with the state that went
+     * with it forgotten, so the cached scissor is not trusted across it. */
+    state->clip_set = false;
 
     const float scale = SDL_GetWindowPixelDensity(state->window);
 
@@ -248,51 +310,89 @@ static void draw_submit(void *user_data, const cf_command *commands, uint32_t co
 }
 
 /*
- * The queue is the app shell's to read: one device event per call, translated
- * to the vocabulary the dispatch walks, false when the queue runs dry. Events
- * the tree has no word for are consumed here and answer nothing. Keyboard
- * scalars pass as SDL keycodes, so a printable code point is its own scalar
- * and the editing keys land on the bytes a field already understands.
+ * One device event into the vocabulary the dispatch walks, false when the event
+ * has no word the tree owns. What the keyboard wrote is carried as the text the
+ * platform settled on, not as the key that produced it: shift, caps lock, the
+ * layout and an input method are decided above this file. The key events that
+ * survive are the ones that name no character - editing, navigation, the
+ * function keys - and pass as SDL keycodes, which is what a widget's own key
+ * constants are compared against.
+ */
+static bool take_event(const SDL_Event *event, cf_event *out) {
+    switch (event->type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        *out = (cf_event){.type = CF_EVENT_QUIT};
+        return true;
+    case SDL_EVENT_MOUSE_MOTION:
+        *out = (cf_event){.type = CF_EVENT_POINTER_MOVE,
+                          .position = {event->motion.x, event->motion.y}};
+        return true;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        *out = (cf_event){.type = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ? CF_EVENT_POINTER_DOWN
+                                                                             : CF_EVENT_POINTER_UP,
+                          .position = {event->button.x, event->button.y},
+                          .button = event->button.button};
+        return true;
+    case SDL_EVENT_MOUSE_WHEEL:
+        /* The device counts a notch away from the hand as positive, which is
+         * the way back up a page: the offset the widgets carry grows the other
+         * way, so the vertical axis is turned around. */
+        *out = (cf_event){.type = CF_EVENT_SCROLL,
+                          .position = {event->wheel.mouse_x, event->wheel.mouse_y},
+                          .wheel = {event->wheel.x, -event->wheel.y}};
+        return true;
+    case SDL_EVENT_TEXT_INPUT: {
+        /* SDL hands back one already-terminated run of UTF-8 and drops it on
+         * the next event, so the bytes are good for this dispatch alone - the
+         * lifetime the event's contract states and a field copies under. */
+        const char *const run = event->text.text;
+        *out = (cf_event){.type = CF_EVENT_TEXT,
+                          .text = {.chars = run, .length = (uint32_t)strlen(run)}};
+        return true;
+    }
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        *out = (cf_event){.type = event->type == SDL_EVENT_KEY_DOWN ? CF_EVENT_KEY_DOWN
+                                                                    : CF_EVENT_KEY_UP,
+                          .key = (uint32_t)event->key.key};
+        return true;
+    default:
+        return false;
+    }
+}
+
+/*
+ * The queue is the app shell's to read: one event per call, false when it runs
+ * dry. Events the tree has no word for are consumed here and answer nothing.
  */
 static bool sdl_poll(void *user_data, cf_event *out) {
     sdl_state *state = user_data;
     SDL_Event event;
+    bool waited = false;
 
-    while (state != NULL && SDL_PollEvent(&event)) {
-        switch (event.type) {
-        case SDL_EVENT_QUIT:
-        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-            *out = (cf_event){.type = CF_EVENT_QUIT};
-            return true;
-        case SDL_EVENT_MOUSE_MOTION:
-            *out = (cf_event){.type = CF_EVENT_POINTER_MOVE,
-                              .position = {event.motion.x, event.motion.y}};
-            return true;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-            *out =
-                (cf_event){.type = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? CF_EVENT_POINTER_DOWN
-                                                                             : CF_EVENT_POINTER_UP,
-                           .position = {event.button.x, event.button.y},
-                           .button = event.button.button};
-            return true;
-        case SDL_EVENT_MOUSE_WHEEL:
-            *out = (cf_event){.type = CF_EVENT_SCROLL,
-                              .position = {event.wheel.mouse_x, event.wheel.mouse_y},
-                              .wheel = {event.wheel.x, event.wheel.y}};
-            return true;
-        case SDL_EVENT_KEY_DOWN:
-        case SDL_EVENT_KEY_UP:
-            *out = (cf_event){.type = event.type == SDL_EVENT_KEY_DOWN ? CF_EVENT_KEY_DOWN
-                                                                       : CF_EVENT_KEY_UP,
-                              .key = (uint32_t)event.key.key};
-            return true;
-        default:
-            break;
-        }
+    if (state == NULL) {
+        return false;
     }
 
-    return false;
+    for (;;) {
+        while (SDL_PollEvent(&event)) {
+            if (take_event(&event, out)) {
+                state->pending = true;
+                return true;
+            }
+        }
+
+        /* A shell holding events it has not drawn yet must not have its frame
+         * parked behind a wait, and one wait per call keeps a stream of events
+         * nobody translates from sleeping here forever. */
+        if (state->pending || waited || !SDL_WaitEventTimeout(NULL, IDLE_WAIT_MS)) {
+            return false;
+        }
+
+        waited = true;
+    }
 }
 
 /* The window's own size, which is what logical points lay out against; the
@@ -321,13 +421,38 @@ static void sdl_present(void *user_data) {
      * drop the presses and moves a shell has not reached yet. */
     SDL_PumpEvents();
 
+    /*
+     * The shell presents every turn of its loop, including the turns in which
+     * it drew nothing. A discard-model swapchain hands over an undefined
+     * buffer when it is told to swap without new drawing, which shows the
+     * screen an older frame: the flicker of two states of one widget and a
+     * trail of where the content was. The output already carries the newest
+     * frame, so there is nothing there worth showing.
+     */
+    if (!state->damaged) {
+        return;
+    }
+
+    state->damaged = false;
+
     SDL_RenderPresent(state->renderer);
+}
+
+/* The library formats nothing until a sink is installed, and this is the one
+ * layer with somewhere worth sending the words to: the platform's own log. */
+static void sdl_log(cf_log_channel channel, const char *message, void *user_data) {
+    (void)channel, (void)user_data;
+    SDL_Log("%s", message);
 }
 
 cf_backend cf_backend_sdl(const cf_sdl_config *config) {
     if (config == NULL || config->width == 0u || config->height == 0u) {
         return (cf_backend){0};
     }
+
+    /* Installed before the first thing that can fail, so the reason a window
+     * did not open is readable rather than formatted into the void. */
+    cf_log_install(sdl_log, NULL);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         cf_logf(CF_LOG_BACKEND, "backend: SDL did not start: %s", SDL_GetError());
@@ -347,6 +472,10 @@ cf_backend cf_backend_sdl(const cf_sdl_config *config) {
 
     (void)SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     (void)SDL_SetRenderVSync(renderer, 1);
+
+    /* Text events are off until a window asks for them, and a window that
+     * never receives them has no way to say what the keyboard typed. */
+    SDL_StartTextInput(window);
 
     /* The state lives as long as the window does, outside every frame arena,
      * so it goes through SDL's allocator rather than cf_alloc. */

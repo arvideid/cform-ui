@@ -205,15 +205,25 @@ void cf_input(cf_ctx *ctx, cf_event event) {
 
         const uint32_t hovered = live_slot(ctx, ctx->hover_id);
 
-        if (hovered != CF_NO_LINK) {
-            deliver(ctx, &event, true, hovered);
+        /* A wheel arrives with its own pointer position, so the box under the
+         * hand is knowable without a move having booked a hover first: the
+         * notch that comes the moment a window takes focus, with the cursor
+         * already resting inside it, has no move ahead of it to lean on. */
+        const uint32_t target = hovered != CF_NO_LINK ? hovered : cf_hit_test(ctx, event.position);
+
+        if (target != CF_NO_LINK) {
+            deliver(ctx, &event, true, target);
         }
 
         return;
     }
 
     case CF_EVENT_KEY_DOWN:
-    case CF_EVENT_KEY_UP: {
+    case CF_EVENT_KEY_UP:
+    case CF_EVENT_TEXT: {
+        /* What the keyboard wrote goes to whoever holds focus, the same way
+         * the keys that carry no text do: a widget cannot be asked to sort
+         * what the device already sorted. */
         const uint32_t focused = live_slot(ctx, ctx->focus_id);
 
         if (focused != CF_NO_LINK) {

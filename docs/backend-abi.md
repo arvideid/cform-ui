@@ -1,9 +1,10 @@
 # The backend ABI
 
-`cf/backend.h` is the only boundary between the engine and a device. A backend
-is one struct of function pointers; the engine links nothing that knows about
-windows, GPUs, fonts or input devices. This document is the contract a port has
-to satisfy, and the checklist for writing one.
+`cf/backend.h` is the only boundary between the engine and a device: one struct of
+function pointers, with nothing in the engine knowing about windows, GPUs, fonts or
+input devices. This is the contract a port has to satisfy and the checklist for
+writing one; which floor to link and what the build options change are in the
+README.
 
 ```
 engine ──submit──▶ commands ──▶ backend ──▶ device
@@ -34,7 +35,7 @@ a host that drives `cf_frame_run` itself has to make the comparison.
 | Slot | Job | May be NULL |
 |---|---|---|
 | `submit` | Receive the frame's commands, in paint order | No — the backend draws nothing |
-| `present` | Push what the last `submit` drew to the output | No |
+| `present` | Push what the last `submit` drew to the output. A shell calls it every turn of its loop, including the turns it drew nothing in | No |
 | `create_texture` | Upload RGBA8888 pixels, return an id the stream can name | Yes — image commands then draw nothing |
 | `poll_event` | Move one device event into `out`, answer whether one came | Yes — the page runs without input |
 | `surface` | The output's extent in logical points | Yes — the page lays out against a zero offer |
@@ -78,10 +79,10 @@ whole compositing rule.
 
 | Kind | Fields that matter |
 |---|---|
-| `CF_COMMAND_FILL` | `rect`, `color`, `radius` |
-| `CF_COMMAND_BORDER` | `rect`, `color`, `radius`, `widths` (per side, painted inside `rect`) |
-| `CF_COMMAND_TEXT` | `rect` (one laid line), `text`, `font`, `color`, `ellipsis` |
-| `CF_COMMAND_IMAGE` | `rect`, `texture` |
+| `CF_COMMAND_FILL` | `rect`, `clip`, `color`, `radius` |
+| `CF_COMMAND_BORDER` | `rect`, `clip`, `color`, `radius`, `widths` (per side, painted inside `rect`) |
+| `CF_COMMAND_TEXT` | `rect` (one laid line), `clip`, `text`, `font`, `color`, `ellipsis` |
+| `CF_COMMAND_IMAGE` | `rect`, `clip`, `texture` |
 
 `radius` is clamped by the sender's intent, not by the stream: a radius past
 half the shorter extent is a corner the backend should read as a half-circle.
@@ -94,8 +95,15 @@ never priced. When `ellipsis` is set the line's bytes stop short and the
 backend appends U+2026 (`CF_ELLIPSIS`) after the text; the width already counts
 its advance.
 
-A straddling rect keeps its full extent: cutting it is the backend's scissor
-decision, and `cf_paint` only drops commands that miss the viewport entirely.
+A straddling rect keeps its full extent, and `cf_paint` only drops commands that
+miss the viewport entirely. What cuts it is `clip`: the nearest box that clips
+its content, which a scrolling pane is. A fill and an image arrive already cut
+to it, because cutting a rectangle is the whole of what they draw; a border and
+a text line cannot be, because cutting their rect would move the corner the
+stroke rounds and the baseline the line sits on. Draw those two inside `clip`
+with the device's scissor, and nothing a scroll half-hides lands outside the box
+that hides it. A `clip` with no extent is the whole output — the device bounds
+that without being told, so a page that never clips should cost no state change.
 
 ## Events
 
@@ -131,12 +139,18 @@ table with fixed numbers.
 1. Fill the struct, set `abi_version = CF_BACKEND_ABI_VERSION`, keep state in
    `user_data`.
 2. Implement `submit` as: clear, walk front to back, per kind map to the device's
-   fill / stroke / glyph-run / textured-quad call, scaled by pixel density.
-3. Implement `present` as the device's swap. Do not pump events here.
+   fill / stroke / glyph-run / textured-quad call, scaled by pixel density, each
+   one under the scissor its `clip` names.
+3. Implement `present` as the device's swap, and skip the swap when no `submit`
+   has drawn since the last one. A shell presents at idle, and a discard-model
+   swapchain answers a swap with no drawing in it by showing an undefined buffer
+   — a trail of the frame before the last, and two states of one widget
+   flickering on the screen.
 4. Implement `surface` in points.
 5. Translate input in `poll_event`; consume what has no `cf_event` word.
-6. Add `create_texture` only when image commands are wanted; return 0 when an
-   upload fails and log once.
+6. Add `create_texture` only when image commands are wanted; take the bytes in
+   the memory order the slot documents rather than the packed value of the same
+   name, return 0 when an upload fails and log once.
 7. Provide a font constructor whose `ops` measure and whose `handle` your
    `submit` can draw.
 8. Register the target in `CMakeLists.txt` behind an option, next to
@@ -148,11 +162,10 @@ window, and it is a legal backend.
 
 ## Testing a port
 
-Nothing in the suite verifies a pixel. The layers below the backend are checked
-by the recorder (`cf_backend_recorder`), which keeps the last submitted stream
-in memory it owns, and the golden tier snapshots that stream as data — see
-`tests/golden/`. A new backend therefore earns its keep by running the examples:
-build with the port's option on, run `gallery`, and a human looks at it. The
-commands a port must draw are exactly the ones the golden snapshots already
-name, so a diff between what the recorder saw and what the device showed is the
-whole bug report.
+Nothing in the suite verifies a pixel. The layers below the backend are checked by
+the recorder (`cf_backend_recorder`), which keeps the last submitted stream in
+memory it owns, and the golden tier snapshots that stream as data. A new backend
+therefore earns its keep by running the example: build with the port's option on,
+run `gallery`, and a human looks at it. The commands a port must draw are exactly
+the ones the golden snapshots already name, so a diff between what the recorder saw
+and what the device showed is the whole bug report.
