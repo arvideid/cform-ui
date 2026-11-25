@@ -760,6 +760,104 @@ static void a_point_past_a_clipping_ancestor_skips_the_child_it_cut_out(void) {
     cf_ctx_free(&ctx);
 }
 
+/*
+ * The per-axis overflow fields drive the same cut. A box whose overflow_x
+ * reads HIDDEN hands the hit walk the same clip that clips_content = true
+ * already gave it, because cf_style_clips_content reads one answer for both
+ * spellings and neither is a special case in the walk.
+ */
+static void a_point_past_an_overflow_axis_uses_the_same_rule(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder visible_log = {0};
+    recorder hidden_log = {0};
+
+    cf_node children[] = {
+        box(50.0f, 100.0f, on_pointer, &visible_log),
+        box(50.0f, 100.0f, on_pointer, &hidden_log),
+    };
+
+    for (uint32_t i = 0; i < 2u; ++i) {
+        children[i].style.flex_shrink = 0.0f;
+    }
+
+    cf_node rail = box(50.0f, 100.0f, on_pointer, NULL);
+    rail.style.overflow_x = CF_OVERFLOW_HIDDEN;
+    rail.style.direction = CF_DIRECTION_ROW;
+    rail.children = children;
+    rail.child_count = 2u;
+
+    const cf_node root_children[] = {rail};
+    cf_node root = box(200.0f, 200.0f, on_pointer, NULL);
+    root.children = root_children;
+    root.child_count = 1u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t rail_slot = child_slot(&ctx, 0u);
+    const uint32_t first = child_of(&ctx, rail_slot, 0u);
+    const uint32_t second = child_of(&ctx, rail_slot, 1u);
+
+    CF_CHECK(cf_hit_test(&ctx, (cf_point){25.0f, 50.0f}) == first,
+             "the child inside the axis clip answers the point");
+    CF_CHECK(cf_hit_test(&ctx, (cf_point){75.0f, 50.0f}) != second,
+             "the child past the axis clip does not");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * A `display: none` box is out of the layout and out of input: it is not
+ * placed, so its visible sibling moves into its flow slot, and a point there
+ * reaches the sibling rather than the box that hid itself.
+ */
+static void a_hidden_box_takes_no_input_and_yields_its_place(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder hidden_log = {0};
+    recorder visible_log = {0};
+
+    cf_node hidden = box(50.0f, 50.0f, on_pointer, &hidden_log);
+    hidden.style.display = CF_DISPLAY_NONE;
+    cf_node visible = box(50.0f, 50.0f, on_pointer, &visible_log);
+    cf_node children[] = {hidden, visible};
+
+    cf_node root = box(200.0f, 200.0f, NULL, NULL);
+    root.children = children;
+    root.child_count = 2u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t hidden_slot = child_slot(&ctx, 0u);
+    const uint32_t visible_slot = child_slot(&ctx, 1u);
+    /* Over the first flow cell. With the hidden box removed the visible one is
+     * the first box, whichever axis the container packs along. */
+    const cf_point at = {.x = 25.0f, .y = 25.0f};
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = at});
+
+    CF_CHECK(cf_hit_test(&ctx, at) == visible_slot,
+             "the hidden box yields its slot to the visible one");
+    CF_CHECK(cf_pressed(&ctx, visible_slot), "the press lands on the visible box");
+    CF_CHECK(!cf_pressed(&ctx, hidden_slot), "the hidden box books nothing");
+    CF_CHECK(visible_log.downs == 1 && hidden_log.downs == 0,
+             "only the visible box's handler runs");
+
+    cf_ctx_free(&ctx);
+}
+
 int main(void) {
     printf("node input\n");
 
@@ -779,6 +877,8 @@ int main(void) {
     CF_RUN(a_recycled_slot_reads_as_nothing);
     CF_RUN(dispatch_before_a_layout_hits_nothing);
     CF_RUN(a_point_past_a_clipping_ancestor_skips_the_child_it_cut_out);
+    CF_RUN(a_point_past_an_overflow_axis_uses_the_same_rule);
+    CF_RUN(a_hidden_box_takes_no_input_and_yields_its_place);
 
     return CF_REPORT();
 }

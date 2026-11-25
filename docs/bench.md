@@ -24,12 +24,14 @@ recovers them if a reviewer wants to reproduce a table without typing it.
 
 ```text
 meta format=1
-meta rig=bench_layout workload=10k-deep-flex+flat-grid-3-column-extremes
+meta rig=bench_layout workload=10k-deep-flex+flat-grid-3-column-extremes+measured-page+measured-grid
 meta c_std=201710
 meta bits=64
 meta compiler=14.2.0
 result deep_flex_10000_ms=4.8790 ms
 result flat_grid_balanced_ms=7.7900 ms
+result measured_10000_calls_per_frame=19998.0000 count
+result measured_grid_balanced_calls_per_cell=12.0000 count
 ```
 
 ## Laying out a screen
@@ -48,6 +50,8 @@ moves when you change the machine is why the tables below are read as ratios.
 | nested rows and columns | 5,000 | 1.86 ms | 372 ns |
 | nested rows and columns | 10,000 | 4.88 ms | 488 ns |
 | one flat grid of 100 columns | 10,000 | 7.79 ms | 779 ns |
+| column of auto-sized leaves carrying a callback | 10,000 | 13.0 ms | 1 300 ns |
+| one flat grid of auto-sized leaves carrying a callback | 10,000 | 103 ms | 10 300 ns |
 
 The nested tree is a complete binary tree of alternating rows and columns, a third
 of the branches growing into the leftover space and a seventh claiming half the
@@ -58,20 +62,43 @@ width.
 doublings, which is what "it scales" means in practice: four times the boxes costs
 a little under four times the time.
 
+The last two rows are what a page of text looks like before anyone caches it:
+each leaf carries a measure callback whose body just counts the ask, and the
+rig prints that count beside the milliseconds. In the flex column every leaf
+answers exactly two requests (min-content, then max-content); in the grid
+every cell answers twelve - `collect_contributions` sweeps items once per
+axis and once per intrinsic mode, and the arrangement pass re-reads them.
+That ratio, not the wall clock, is what Roadmap Section 6 item 3 asked for;
+it will show a measure-cache regression before a millisecond does, and it is
+why item 7 puts a text-preparation cache on the grid path first.
+
 ## Building a screen and drawing it
 
-`bench_node` reconciles a 10,000-box description through one context.
-`bench_paint` turns a laid-out 10,000-box page into the list a device would be
-handed.
+`bench_node` reconciles a 10,000-box description through one context in five
+modes: cold build, idle, diff+layout, warm-change (half the widths shift) and
+churn (a different tree shape retires and rebuilds). `bench_paint` turns a
+laid-out 10,000-box page into fills, borders and text lines — one third of
+cells carry a glyph and every fourth a stroke.
 
 | step | what happens | time |
 |---|---|---|
 | cold build | the description is seen for the first time | 6.60 ms |
 | idle diff | the same description again, nothing changed | 4.86 ms |
 | diff and layout | one whole frame of it | 7.02 ms |
-| paint | 12,475 shapes out of 10,000 boxes | 0.28 ms |
+| warm-change | half the cell widths moved, then diff+layout | — |
+| churn | a structurally different tree replaces it | — |
+| state-key lookup, 50 keys | a page with 50 widgets that keep a block each | 0.007 ms |
+| state-key lookup, 250 keys | 0.14 ms |
+| state-key lookup, 1000 keys | 2.0 ms |
+| paint | 15,841 commands (fills + borders + text) from 10,000 boxes | 0.28 ms |
 
-Redrawing that page needs 3,321 KiB of scratch, which is the number a shell sizes
+The state-lookup numbers show what `entry_of_key` currently costs: the sweep is
+linear in the number of live entries, so the per-key time grows with the
+square of the page's stateful widgets (roughly 130 ns at 50 keys and 2 025 ns
+at 1 000 in the same run). Roadmap Section 6 item 4 wants this number in front
+of a reviewer before anyone adds a hashed index.
+
+Redrawing that page needs 3,426 KiB of scratch, which is the number a shell sizes
 its memory pool against. Part of it tracks the deepest path and part tracks the
 node count: the content-measurement cache carries a row per node in the
 declaration, so the pool does not shrink just because the tree is shallow. See

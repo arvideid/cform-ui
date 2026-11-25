@@ -273,6 +273,166 @@ static void a_shrunk_declaration_zeroes_the_view_rows_it_leaves_behind(void) {
     cf_ctx_free(&fresh);
 }
 
+/* The seconds clamp: a host handing a negative interval or a NaN from an
+ * uninitialized clock must not propagate garbage into cf_frame_seconds. */
+static void a_negative_or_nan_interval_clamps_to_zero(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    cf_command_list list = {0};
+    cf_frame_run(&ctx, ticking, (cf_size){200.0f, 100.0f}, -1.0f, &list);
+    CF_NEAR(seconds_seen, 0.0f);
+
+    /* IEEE-754 NaN: !(NaN >= 0.0f) is true, so the clamp catches it. */
+    const float nan = 0.0f / 0.0f;
+    cf_frame_run(&ctx, ticking, (cf_size){200.0f, 100.0f}, nan, &list);
+    CF_NEAR(seconds_seen, 0.0f);
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * A `display: none` box and its whole subtree leave the paint stream: only the
+ * container and the one child that stayed visible come back as fills.
+ */
+static cf_node hidden_page(cf_ctx *ctx) {
+    (void)ctx;
+
+    static cf_node deep_child;
+    static cf_node hidden_child;
+    static cf_node visible_child;
+    static cf_node kids[2];
+
+    cf_style fill = cf_style_default();
+    fill.width = CF_PX(50.0f);
+    fill.height = CF_PX(50.0f);
+    fill.background = (cf_opt_color){.present = true, .value = CF_COLOR(3, 3, 3)};
+
+    deep_child = (cf_node){.style = fill};
+
+    hidden_child = (cf_node){.style = fill};
+    hidden_child.style.display = CF_DISPLAY_NONE;
+    hidden_child.children = &deep_child;
+    hidden_child.child_count = 1u;
+
+    visible_child = (cf_node){.style = fill};
+
+    kids[0] = hidden_child;
+    kids[1] = visible_child;
+
+    cf_node root = {0};
+    root.style = cf_style_default();
+    root.style.width = CF_PX(200.0f);
+    root.style.height = CF_PX(200.0f);
+    root.style.background = (cf_opt_color){.present = true, .value = CF_COLOR(9, 9, 9)};
+    root.children = kids;
+    root.child_count = 2u;
+
+    return root;
+}
+
+static void a_hidden_subtree_paints_nothing(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    cf_command_list list = {0};
+    cf_frame_run(&ctx, hidden_page, (cf_size){200.0f, 200.0f}, 0.0f, &list);
+
+    CF_CHECK(list.count == 2u, "the hidden box and its filled child paint no fills");
+
+    for (uint32_t i = 0u; i < list.count; ++i) {
+        CF_CHECK(list.commands[i].kind == CF_COMMAND_FILL, "the stream is only fills");
+    }
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * A scratch too small to complete a wide layout: cf_frame_layout refuses the
+ * whole pass once cf_layout reports an exhausted arena. The frame is turned
+ * away with a message, no commands are emitted (cf_paint sees a NULL rect
+ * array), and hit-testing refuses every point. The next frame begins with a
+ * fresh arena cursor and a cleared refusal, so a page small enough for the
+ * scratch works again.
+ */
+#define REFUSAL_LEAVES 32u
+
+static cf_node wide_page(cf_ctx *ctx) {
+    (void)ctx;
+
+    static cf_node leaves[REFUSAL_LEAVES];
+    static cf_node kids[REFUSAL_LEAVES];
+
+    cf_style leaf = cf_style_default();
+    leaf.width = CF_PX(20.0f);
+    leaf.height = CF_PX(20.0f);
+    leaf.background = (cf_opt_color){.present = true, .value = CF_COLOR(4, 4, 4)};
+
+    for (uint32_t i = 0u; i < REFUSAL_LEAVES; ++i) {
+        leaves[i] = (cf_node){.style = leaf};
+        kids[i] = leaves[i];
+    }
+
+    cf_node root = {0};
+    root.style = cf_style_default();
+    root.style.width = CF_PX(2000.0f);
+    root.style.height = CF_PX(2000.0f);
+    root.style.background = (cf_opt_color){.present = true, .value = CF_COLOR(9, 9, 9)};
+    root.children = kids;
+    root.child_count = REFUSAL_LEAVES;
+
+    return root;
+}
+
+static void a_scratch_that_refuses_a_wide_layout_paints_no_stale_box(void) {
+    cf_ctx ctx;
+
+    /* Enough room for the walk, the retained view arrays and the layout
+     * rects of a 33-node tree, but not enough for cf_layout's measure cache
+     * and flex item tables on top of them. cf_layout bails below the
+     * container, the exhausted flag trips, and cf_frame_layout refuses the
+     * whole pass. */
+    if (!cf_ctx_init(&ctx, 16u * 1024u)) {
+        CF_CHECK(false, "the frame starts");
+        return;
+    }
+
+    cf_command_list list = {0};
+    cf_frame_run(&ctx, wide_page, (cf_size){100.0f, 100.0f}, 0.0f, &list);
+
+    CF_CHECK(cf_error_message(&ctx) != NULL, "the refusal names itself");
+    CF_CHECK(list.count == 0u, "a refused frame emits no commands");
+    CF_CHECK(ctx.rects == NULL, "no partial rect array reaches the walk");
+    CF_CHECK(cf_hit_test(&ctx, (cf_point){10.0f, 10.0f}) == CF_NO_LINK,
+             "a refused view answers no point");
+
+    /* The context outlives the refusal: a fresh one that has enough scratch
+     * paints every leaf, showing the arena's peak cost tracks the request
+     * rather than the earlier verdict. */
+    cf_ctx plenty;
+
+    if (!context_of(&plenty)) {
+        cf_ctx_free(&ctx);
+        return;
+    }
+
+    cf_command_list plenty_list = {0};
+    cf_frame_run(&plenty, wide_page, (cf_size){2000.0f, 2000.0f}, 0.0f, &plenty_list);
+
+    CF_CHECK(cf_error_message(&plenty) == NULL, "a scratch that fits completes the pass");
+    CF_CHECK(plenty_list.count == REFUSAL_LEAVES + 1u,
+             "the container and every leaf reach the stream");
+
+    cf_ctx_free(&plenty);
+    cf_ctx_free(&ctx);
+}
+
 int main(void) {
     printf("node frame run\n");
     CF_RUN(a_frame_runs_the_whole_pipeline_in_one_call);
@@ -281,6 +441,9 @@ int main(void) {
     CF_RUN(a_frame_carries_its_seconds_and_may_ask_for_another);
     CF_RUN(a_reused_list_is_replaced_not_appended);
     CF_RUN(a_shrunk_declaration_zeroes_the_view_rows_it_leaves_behind);
+    CF_RUN(a_negative_or_nan_interval_clamps_to_zero);
+    CF_RUN(a_hidden_subtree_paints_nothing);
+    CF_RUN(a_scratch_that_refuses_a_wide_layout_paints_no_stale_box);
 
     return CF_REPORT();
 }

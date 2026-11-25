@@ -364,13 +364,74 @@ cf_size border_size_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mode,
     definite_offer(constraint.width, &percent_base);
 
     const cf_edges inset = content_insets(ctx, slot, percent_base);
+    const float frame_width = inset.left + inset.right;
+    const float frame_height = inset.top + inset.bottom;
+
+    /* Content-box sizing makes the node's own width, height and bounds measure
+     * its content, so each is rewritten to the border box it stands for before
+     * the pass below runs. Every rule that settles a size, bounds it or offers
+     * its room to children then reads a border box and works exactly as it does
+     * when the node asked for one; a verdict is already the parent's border-box
+     * decision and is never rewritten. */
+    cf_length width_decl = style->width;
+    cf_length height_decl = style->height;
+    cf_length min_width = style->min_width;
+    cf_length max_width = style->max_width;
+    cf_length min_height = style->min_height;
+    cf_length max_height = style->max_height;
+
+    if (style->box_sizing == CF_BOX_CONTENT) {
+        width_decl = border_of_declaration(width_decl, constraint.width, frame_width, measuring);
+        height_decl =
+            border_of_declaration(height_decl, constraint.height, frame_height, measuring);
+        min_width = border_of_declaration(min_width, constraint.width, frame_width, false);
+        max_width = border_of_declaration(max_width, constraint.width, frame_width, false);
+        min_height = border_of_declaration(min_height, constraint.height, frame_height, false);
+        max_height = border_of_declaration(max_height, constraint.height, frame_height, false);
+    }
 
     float width = 0.0f;
     float height = 0.0f;
-    const bool has_width =
-        settled_length(verdict.width, style->width, constraint.width, measuring, &width);
-    const bool has_height =
-        settled_length(verdict.height, style->height, constraint.height, measuring, &height);
+    bool has_width = settled_length(verdict.width, width_decl, constraint.width, measuring, &width);
+    bool has_height =
+        settled_length(verdict.height, height_decl, constraint.height, measuring, &height);
+
+    /* A keyword axis names a rule rather than a number, so settled_length
+     * cannot resolve it and the block below settles it here. STRETCH fills
+     * the definite offer; an indefinite offer leaves the axis to read as
+     * auto, because nothing can stretch into room that has not been stated.
+     * MAX_CONTENT is not settled here: it measures the content on the axis
+     * below, but the shrink-to-fit cap further down skips an axis whose
+     * declaration says max-content, so a box that names its own intrinsic
+     * size is not later shrunk to the offer it happens to sit inside. */
+    float stretched;
+    if (!has_width && width_decl.kind == CF_LENGTH_STRETCH &&
+        definite_offer(constraint.width, &stretched)) {
+        width = stretched;
+        has_width = true;
+    }
+    if (!has_height && height_decl.kind == CF_LENGTH_STRETCH &&
+        definite_offer(constraint.height, &stretched)) {
+        height = stretched;
+        has_height = true;
+    }
+    const bool width_refuses_shrink_to_fit = width_decl.kind == CF_LENGTH_MAX_CONTENT;
+
+    /* aspect-ratio §: when exactly one axis is settled and the box states a
+     * ratio, the other axis is that axis divided by the ratio, on the border
+     * box. Both axes settled, both auto, or no ratio means the ratio says
+     * nothing; a stored style from before the field reads zero and keeps
+     * sizing the way it always did. The bounds below still clamp each axis,
+     * so a min or max on the derived side has the last word. */
+    if (style->aspect_ratio > 0.0f && has_width != has_height) {
+        if (has_width) {
+            height = width / style->aspect_ratio;
+        } else {
+            width = height * style->aspect_ratio;
+        }
+        has_width = true;
+        has_height = true;
+    }
 
     /* A bound settles an axis before anything is measured inside it, so children
      * wrap at the width their box really gets rather than at the one its
@@ -380,10 +441,10 @@ cf_size border_size_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mode,
      * given. An automatic axis is bounded through its offer instead, since the
      * room it will fill is the room it is offered. */
     if (has_width) {
-        width = cf_size_clamp(width, style->min_width, style->max_width, constraint.width);
+        width = cf_size_clamp(width, min_width, max_width, constraint.width);
     }
     if (has_height) {
-        height = cf_size_clamp(height, style->min_height, style->max_height, constraint.height);
+        height = cf_size_clamp(height, min_height, max_height, constraint.height);
     }
 
     /* An axis that is already settled bounds the box the other axis measures
@@ -391,40 +452,39 @@ cf_size border_size_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mode,
      * is offered taken inside the frame: a child's percentages read the box
      * its content fills, not the one the frame wraps.
      */
-    const float frame_width = inset.left + inset.right;
-    const float frame_height = inset.top + inset.bottom;
     cf_available content_offer;
 
     if (has_width) {
         content_offer.width = CF_PX(clamp_non_negative(width - frame_width));
     } else {
-        content_offer.width =
-            automatic_offer(constraint.width, style->min_width, style->max_width, frame_width);
+        content_offer.width = automatic_offer(constraint.width, min_width, max_width, frame_width);
     }
 
     if (has_height) {
         content_offer.height = CF_PX(clamp_non_negative(height - frame_height));
     } else {
         content_offer.height =
-            automatic_offer(constraint.height, style->min_height, style->max_height, frame_height);
+            automatic_offer(constraint.height, min_height, max_height, frame_height);
     }
 
     if (!has_width || !has_height) {
         const cf_size content = content_extent_of(ctx, slot, mode, content_offer);
 
         if (!has_width) {
-            width = content.width + inset.left + inset.right;
+            width = content.width + frame_width;
         }
         if (!has_height) {
-            height = content.height + inset.top + inset.bottom;
+            height = content.height + frame_height;
         }
 
         /* Shrink-to-fit, and only on the inline axis: content with no verdict
          * takes the width it was offered rather than pushing past it, but never
          * the width below what the content cannot break. CSS caps no auto height
-         * against an offered height, so overflowing vertically stays legal. */
+         * against an offered height, so overflowing vertically stays legal. An
+         * axis that states max-content refuses the cap: the declaration names
+         * the intrinsic size the box will keep even when the offer is narrower. */
         float offered_width;
-        if (!has_width && mode == CF_INTRINSIC_MAX_CONTENT &&
+        if (!has_width && !width_refuses_shrink_to_fit && mode == CF_INTRINSIC_MAX_CONTENT &&
             definite_offer(constraint.width, &offered_width) && width > offered_width) {
             const cf_size unbreakable =
                 border_size_of(ctx, slot, CF_INTRINSIC_MIN_CONTENT, constraint, verdict, measuring);
@@ -434,14 +494,12 @@ cf_size border_size_of(const layout_ctx *ctx, uint32_t slot, cf_intrinsic mode,
 
     /* min and max clamp the border box, and min keeps the last word when the
      * pair contradicts, so a misconfigured node still lands somewhere. */
-    const float clamped_width =
-        cf_size_clamp(width, style->min_width, style->max_width, constraint.width);
-    const float clamped_height =
-        cf_size_clamp(height, style->min_height, style->max_height, constraint.height);
+    const float clamped_width = cf_size_clamp(width, min_width, max_width, constraint.width);
+    const float clamped_height = cf_size_clamp(height, min_height, max_height, constraint.height);
 
     /* A border box is drawn no smaller than the padding and border it has to
      * hold: the frame has the last word, the way min does when min and max
      * contradict. A declared or clamped size below it is impossible to paint. */
-    return (cf_size){.width = larger(clamped_width, inset.left + inset.right),
-                     .height = larger(clamped_height, inset.top + inset.bottom)};
+    return (cf_size){.width = larger(clamped_width, frame_width),
+                     .height = larger(clamped_height, frame_height)};
 }

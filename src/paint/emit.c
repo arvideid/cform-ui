@@ -236,7 +236,7 @@ static void emit_text(paint_walk *walk, uint32_t slot, const cf_style *style, cf
      */
     cf_rect clip = carried_clip(walk);
 
-    if (style->clips_content) {
+    if (cf_style_clips_content(style)) {
         const cf_rect padding_box = {box.x + stroke.left, box.y + stroke.top,
                                      box.width - stroke.left - stroke.right,
                                      box.height - stroke.top - stroke.bottom};
@@ -366,6 +366,14 @@ static void emit_box(paint_walk *walk, uint32_t slot) {
     }
 
     const cf_style *style = &walk->tree->styles[slot];
+
+    /* A box the layout hid draws nothing and reveals nothing below it: the
+     * same declaration that took it out of the flow takes its whole subtree out
+     * of the stream, so a zeroed rect never reaches a renderer as a mark. */
+    if (style->display == CF_DISPLAY_NONE) {
+        return;
+    }
+
     const cf_rect box = walk->rects[slot];
     const bool reaches = rect_intersects(box, walk->clip);
 
@@ -428,7 +436,7 @@ static void emit_box(paint_walk *walk, uint32_t slot) {
     const cf_rect outer_clip = walk->clip;
     const bool outer_clipping = walk->clipping;
 
-    if (style->clips_content) {
+    if (cf_style_clips_content(style)) {
         if (!reaches) {
             return;
         }
@@ -461,6 +469,11 @@ void cf_paint(cf_arena *scratch, const cf_tree *tree, const cf_rect *rects, uint
     emit_box(&walk, root);
 
     if (walk.truncated) {
-        cf_logf(CF_LOG_PAINT, "paint: scratch refused the command list at %u commands", out->count);
+        /* The flag names one thing that has no room left - the doubling
+         * command array or the lines one text box counted - but the observable
+         * outcome is the same: the commands written so far stay, nothing after
+         * the refusal is emitted. The count is what a caller sees; the site is
+         * not worth threading through the walk to say which array refused. */
+        cf_logf(CF_LOG_PAINT, "paint: scratch refused at %u commands", out->count);
     }
 }

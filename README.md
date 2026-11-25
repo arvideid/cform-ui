@@ -156,10 +156,9 @@ accepted and ignored — there is no field that pretends to take these things.
 - **The cursor never changes.** A hovered field reports that it wants an I-beam
   and the frame carries that as far as the backend, which ignores it: no backend
   here sets a system cursor.
-- **Missing CSS, in full:** `overflow`, `display: none`, `calc()`,
-  `aspect-ratio`, container queries, `content-box` sizing, grid named lines and
-  areas, and every transition and animation but the ones you write in C against
-  the frame's elapsed seconds.
+- **Missing CSS, in full:** `calc()`, container queries,
+  grid named lines and areas, and every transition and animation but the
+  ones you write in C against the frame's elapsed seconds.
 - No drag-and-drop building, no theming tool, no loading a font from memory
   (`cf_font_sdl` takes a path), no multiline field. Device pixels stop at the
   backend: only the SDL one reads a pixel density, and a window whose surface
@@ -340,6 +339,29 @@ SDL itself.
 
 `--preset dev` is Debug with tests and examples on; `--preset release` is the
 same graph optimised, which is where the timing numbers come from.
+
+### What the library guarantees
+
+**Thread confinement.** A `cf_ctx` is not safe to touch from more than one
+thread at a time, and neither are the arena or interner it owns. A host may run
+several contexts in parallel, one per thread; it must not share a context
+across threads and call it from both without external synchronisation. The log
+sink is process-global and writes through one pointer: installing it while
+another thread logs is a data race.
+
+**Supported compilers and platforms.** CI compiles and tests Debug and Release
+on Windows, macOS and Linux. The default compiler on each (MSVC, Apple Clang,
+GCC) is the one exercised; the ASan/UBSan job adds Clang on Linux. Emscripten
+builds a WebAssembly gallery but does not run tests there. A C17-conforming
+compiler is the only language requirement; no GNU or vendor extensions appear
+in portable code.
+
+**Lifetime.** A built declaration (`cf_node`) is borrowed only for the duration
+of one `cf_diff` call — after it returns the retained tree is independent.
+Public rects, view arrays and the command list live in the frame arena and are
+valid until the next `cf_frame_begin`. An interned name lives until the
+interner is destroyed, and a state block until it is released or the context is
+freed.
 
 ### In a browser
 

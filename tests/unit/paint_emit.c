@@ -418,6 +418,51 @@ static void a_tree_or_list_that_is_not_there_paints_nothing(void) {
     CF_CHECK(list.count == 0u, "an input that is not there paints nothing");
 }
 
+/*
+ * The fourth scratch-exhaustion class the roadmap names: the lines a text box
+ * counted have no room, even though the command array did. The box's own fill
+ * stays because the command list was allocated first, the refusal is reported
+ * once, and the next frame with a real arena paints the whole box - the walk
+ * does not remember the refusal past the arena clear.
+ */
+static void refused_text_lines_keep_their_box_and_say_so(void) {
+    fixture f;
+    begin(&f);
+    f.styles[0] = cf_style_default();
+    f.styles[0].background = (cf_opt_color){.present = true, .value = (cf_color){0u, 0u, 0u, 255u}};
+    f.styles[0].color = (cf_opt_color){.present = true, .value = (cf_color){10u, 10u, 10u, 255u}};
+    f.measures[0] = cf_text_measure;
+    f.measure_data[0] = (void *)&label_text;
+    f.node_count = 1u;
+    /* "aa bb cc" at ten points a glyph and a box thirty wide lays three lines. */
+    f.rects[0] = box_at(0.0f, 0.0f, 30.0f, 60.0f);
+
+    /* The command-array allocation fills the arena exactly, so the walk has
+     * room for the box's own fill but none for the lines it counted. */
+    cf_arena tiny;
+    CF_CHECK(cf_arena_init(&tiny, (size_t)FIRST_CAPACITY * sizeof(cf_command)),
+             "the test needs scratch that fits one command array and nothing else");
+
+    log_count = 0;
+    cf_log_install(count_paint_logs, NULL);
+
+    cf_command_list refused = {0};
+    (void)paint_with(&tiny, &f, box_at(0.0f, 0.0f, 100.0f, 100.0f), &refused);
+
+    CF_CHECK(refused.count == 1u,
+             "the box's own fill stays; the lines it cannot lay paint nothing");
+    CF_CHECK(log_count == 1, "the refusal is reported once, on the paint channel");
+
+    cf_arena_free(&tiny);
+    cf_log_install(NULL, NULL);
+
+    /* Recovery: the same tree against the real arena paints the fill and the
+     * three lines; nothing about the last frame's refusal carries over. */
+    cf_command_list next = {0};
+    paint(&f, box_at(0.0f, 0.0f, 100.0f, 100.0f), &next);
+    CF_CHECK(next.count == 4u, "the next valid frame paints the fill and every line");
+}
+
 /* A square fill is cut rather than scissored: rewriting its rect costs the
  * picture nothing, because the rect is the whole of what the command draws. */
 static void a_box_that_clips_cuts_its_children_square_fills(void) {
@@ -456,6 +501,49 @@ static void a_child_outside_a_clipping_box_paints_nothing(void) {
 
     CF_CHECK(list.count == 1u, "the child past the clip leaves only the scroller's fill");
     CF_CHECK(list.commands[0].kind == CF_COMMAND_FILL, "and that fill is the scroller's own");
+}
+
+/* overflow_x and overflow_y are the same rule as the legacy clips_content flag,
+ * spelled per axis the way CSS writes it. A box that names HIDDEN on either
+ * axis cuts its descendants at its own rect; a box that names VISIBLE on both
+ * does not. The paint walk reads the shared helper, so the two spellings agree
+ * without either being a special case. */
+static void an_overflow_axis_clips_the_way_the_legacy_flag_does(void) {
+    fixture f;
+    begin(&f);
+    f.styles[0] = painted((cf_color){0u, 0u, 0u, 255u});
+    f.styles[0].overflow_y = CF_OVERFLOW_HIDDEN;
+    f.node_count = 1u;
+    (void)append(&f, 0, painted((cf_color){0u, 0u, 0u, 255u}));
+    f.rects[0] = box_at(0.0f, 0.0f, 100.0f, 100.0f);
+    f.rects[1] = box_at(50.0f, 50.0f, 100.0f, 100.0f);
+
+    cf_command_list list = {0};
+    paint(&f, box_at(0.0f, 0.0f, 300.0f, 300.0f), &list);
+
+    CF_CHECK(list.count == 2u, "the axis name cuts, not the flag");
+    CF_NEAR(list.commands[1].rect.width, 50.0f);
+    CF_NEAR(list.commands[1].rect.height, 50.0f);
+}
+
+/* SCROLL means the same clip at the paint walk: the scrollbar is the widget's
+ * own concern, so the descendant is cut here and the offset arrives from a
+ * different style field. CLIP is HIDDEN for the same reason until a border is
+ * drawn into the clip rectangle. */
+static void an_overflow_scroll_axis_clips_until_the_widget_draws_a_bar(void) {
+    fixture f;
+    begin(&f);
+    f.styles[0] = painted((cf_color){0u, 0u, 0u, 255u});
+    f.styles[0].overflow_x = CF_OVERFLOW_SCROLL;
+    f.node_count = 1u;
+    (void)append(&f, 0, painted((cf_color){0u, 0u, 0u, 255u}));
+    f.rects[0] = box_at(0.0f, 0.0f, 100.0f, 100.0f);
+    f.rects[1] = box_at(150.0f, 150.0f, 40.0f, 40.0f);
+
+    cf_command_list list = {0};
+    paint(&f, box_at(0.0f, 0.0f, 300.0f, 300.0f), &list);
+
+    CF_CHECK(list.count == 1u, "the scroller fill survives, the child past it does not");
 }
 
 /* A box that clips nothing lets its descendants overflow past its own box.
@@ -800,6 +888,8 @@ int main(void) {
     CF_RUN(text_lines_cull_like_their_box_does);
     CF_RUN(a_box_that_clips_cuts_its_children_square_fills);
     CF_RUN(a_child_outside_a_clipping_box_paints_nothing);
+    CF_RUN(an_overflow_axis_clips_the_way_the_legacy_flag_does);
+    CF_RUN(an_overflow_scroll_axis_clips_until_the_widget_draws_a_bar);
     CF_RUN(a_child_overflowing_a_non_clipping_parent_paints);
     CF_RUN(a_clipping_box_wholly_offscreen_culls_its_subtree);
     CF_RUN(a_clip_narrows_as_it_descends);
@@ -809,6 +899,7 @@ int main(void) {
     CF_RUN(text_culls_per_line_inside_a_clip);
     CF_RUN(an_exhausted_scratch_paints_nothing_and_says_so);
     CF_RUN(a_truncated_list_keeps_the_commands_that_fit);
+    CF_RUN(refused_text_lines_keep_their_box_and_say_so);
     CF_RUN(a_tree_or_list_that_is_not_there_paints_nothing);
     CF_RUN(an_image_paints_its_texture_into_its_box);
     CF_RUN(an_image_at_a_clip_names_the_clip_it_is_cut_by);

@@ -914,6 +914,174 @@ static void a_full_measure_table_answers_from_the_computation(void) {
     cf_arena_free(&wide);
 }
 
+/*
+ * aspect-ratio fills in the axis the box left automatic, so a 2:1 rectangle
+ * sized by its width is 50 tall when the width is 100. The ratio lives on the
+ * border box, so a padding on the box adds to what the ratio settles rather
+ * than to what it measures - the same rule CSS writes. A row container packs
+ * widths along its main axis and stretches its items to its height unless the
+ * container says otherwise, so align-items is what a test needs to fix first.
+ */
+static void an_aspect_ratio_fills_in_the_axis_the_box_left_auto(void) {
+    fixture f;
+    cf_style stacking = cf_style_default();
+    stacking.width = CF_PX(400.0f);
+    stacking.height = CF_PX(400.0f);
+    stacking.align_items = CF_ALIGN_START;
+    const uint32_t root = begin(&f, stacking);
+
+    cf_style wide = cf_style_default();
+    wide.width = CF_PX(100.0f);
+    wide.aspect_ratio = 2.0f;
+    const uint32_t leaf = append(&f, root, wide);
+
+    cf_style tall = cf_style_default();
+    tall.height = CF_PX(100.0f);
+    tall.aspect_ratio = 2.0f;
+    const uint32_t other = append(&f, root, tall);
+
+    arrange_in(&f, 400.0f, 400.0f);
+
+    /* The row packs two items side by side; each axis of each item follows its
+     * own rule. The tall item has no width and no aspect rule fires for its
+     * main axis because it is the derived one - the ratio needs a settled axis
+     * to divide, and the main axis is measured first, not settled. */
+    CF_NEAR(f.rects[leaf].width, 100.0f);
+    CF_NEAR(f.rects[leaf].height, 50.0f);
+    CF_NEAR(f.rects[other].height, 100.0f);
+}
+
+/* A ratio on a box whose both axes already read a length says nothing: the
+ * declarations are the truth and the box keeps the size it was given. Zero
+ * is unset, which is what the fixture that reads 0 for its ratio expects. */
+static void an_aspect_ratio_yields_to_both_axes_being_declared(void) {
+    fixture f;
+    cf_style stacking = cf_style_default();
+    stacking.width = CF_PX(400.0f);
+    stacking.height = CF_PX(400.0f);
+    stacking.align_items = CF_ALIGN_START;
+    const uint32_t root = begin(&f, stacking);
+
+    cf_style box = cf_style_default();
+    box.width = CF_PX(80.0f);
+    box.height = CF_PX(30.0f);
+    box.aspect_ratio = 2.0f;
+    const uint32_t leaf = append(&f, root, box);
+
+    arrange_in(&f, 400.0f, 400.0f);
+
+    CF_NEAR(f.rects[leaf].width, 80.0f);
+    CF_NEAR(f.rects[leaf].height, 30.0f);
+}
+
+/* A min on the derived axis still gets the last word when the ratio would put
+ * the box below it; the ratio is a suggestion the bounds overrule. */
+static void an_aspect_ratio_is_bounded_by_its_axis_minimum(void) {
+    fixture f;
+    cf_style stacking = cf_style_default();
+    stacking.width = CF_PX(400.0f);
+    stacking.height = CF_PX(400.0f);
+    stacking.align_items = CF_ALIGN_START;
+    const uint32_t root = begin(&f, stacking);
+
+    cf_style wide = cf_style_default();
+    wide.width = CF_PX(100.0f);
+    wide.aspect_ratio = 4.0f; /* would put the height at 25 */
+    wide.min_height = CF_PX(40.0f);
+    const uint32_t leaf = append(&f, root, wide);
+
+    arrange_in(&f, 400.0f, 400.0f);
+
+    CF_NEAR(f.rects[leaf].height, 40.0f);
+    CF_NEAR(f.rects[leaf].width, 100.0f);
+}
+
+/*
+ * An axis that states max-content names its own intrinsic size and refuses
+ * the shrink-to-fit cap the auto path applies under a definite offer. Three
+ * children of 50/100/25 on a wrapping row sum to 175; the 120 the container
+ * offers is not the answer, because a max-content declaration says the box
+ * keeps the width its content wants even when it overflows. AUTO in the
+ * same spot would cap at 120 with a wrapped line.
+ */
+static void an_axis_that_states_max_content_ignores_the_shrink_to_fit_cap(void) {
+    fixture f;
+    cf_style stack = cf_style_default();
+    stack.direction = CF_DIRECTION_COLUMN;
+    stack.align_items = CF_ALIGN_START;
+    stack.width = CF_PX(120.0f);
+    stack.height = CF_PX(200.0f);
+    const uint32_t root = begin(&f, stack);
+
+    cf_style leaf_style = cf_style_default();
+    leaf_style.direction = CF_DIRECTION_ROW;
+    leaf_style.wrap = CF_WRAP;
+    leaf_style.width = CF_MAX_CONTENT;
+    const uint32_t leaf = append(&f, root, leaf_style);
+
+    cf_style first = fixed_box(50.0f, 50.0f);
+    first.flex_shrink = 0.0f;
+    append(&f, leaf, first);
+    cf_style second = fixed_box(100.0f, 50.0f);
+    second.flex_shrink = 0.0f;
+    append(&f, leaf, second);
+    cf_style third = fixed_box(25.0f, 50.0f);
+    third.flex_shrink = 0.0f;
+    append(&f, leaf, third);
+
+    arrange_in(&f, 120.0f, 200.0f);
+
+    CF_NEAR(f.rects[leaf].width, 175.0f);
+}
+
+/*
+ * A stretched axis fills the definite offer rather than hugging its content,
+ * which is what CSS `stretch` and Yoga's WidthStretch both say. The panel
+ * sits along a column so its width is the cross axis; align-items is held
+ * at start so nothing else on the path fills the box, and the STRETCH
+ * declaration is what stretches the leaf across the 500 the panel stated.
+ */
+static void a_stretched_axis_fills_the_offer_it_is_given(void) {
+    fixture f;
+    cf_style panel = cf_style_default();
+    panel.direction = CF_DIRECTION_COLUMN;
+    panel.align_items = CF_ALIGN_START;
+    panel.width = CF_PX(500.0f);
+    panel.height = CF_PX(200.0f);
+    const uint32_t root = begin(&f, panel);
+
+    cf_style filled = cf_style_default();
+    filled.width = CF_STRETCH;
+    const uint32_t leaf = append(&f, root, filled);
+
+    append(&f, leaf, fixed_box(80.0f, 30.0f));
+
+    arrange_in(&f, 500.0f, 200.0f);
+
+    CF_NEAR(f.rects[leaf].width, 500.0f);
+}
+
+/* Nothing can stretch into room that has not been stated: an indefinite offer
+ * leaves the axis to read as auto, hugging its content rather than claiming a
+ * size nobody has committed to. The root itself carries the STRETCH
+ * declaration and the layout call hands it an indefinite width. */
+static void a_stretched_axis_under_an_indefinite_offer_reads_as_auto(void) {
+    fixture f;
+    cf_style root_style = cf_style_default();
+    root_style.direction = CF_DIRECTION_ROW;
+    root_style.align_items = CF_ALIGN_START;
+    root_style.width = CF_STRETCH;
+    const uint32_t root = begin(&f, root_style);
+
+    append(&f, root, fixed_box(100.0f, 30.0f));
+
+    arrange_with(&scratch, &f, (cf_available){.width = CF_AUTO, .height = CF_AUTO});
+
+    /* No offer to stretch into, so the axis reads as auto and the root is
+     * the 100 its one child measures rather than any unstated room. */
+    CF_NEAR(f.rects[root].width, 100.0f);
+}
+
 int main(void) {
     printf("layout flex\n");
     CF_CHECK(cf_arena_init(&scratch, 4096u), "layout needs scratch");
@@ -951,6 +1119,12 @@ int main(void) {
     CF_RUN(a_tree_or_rect_array_that_is_not_there_changes_nothing);
     CF_RUN(an_offer_free_spine_stays_exact_below_a_percent_padded_root);
     CF_RUN(a_full_measure_table_answers_from_the_computation);
+    CF_RUN(an_aspect_ratio_fills_in_the_axis_the_box_left_auto);
+    CF_RUN(an_aspect_ratio_yields_to_both_axes_being_declared);
+    CF_RUN(an_aspect_ratio_is_bounded_by_its_axis_minimum);
+    CF_RUN(an_axis_that_states_max_content_ignores_the_shrink_to_fit_cap);
+    CF_RUN(a_stretched_axis_fills_the_offer_it_is_given);
+    CF_RUN(a_stretched_axis_under_an_indefinite_offer_reads_as_auto);
 
     cf_arena_free(&scratch);
     return CF_REPORT();

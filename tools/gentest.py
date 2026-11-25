@@ -18,9 +18,9 @@ corpus row places its box in the root's coordinate space, so the two numbers
 are carried down the tree before a row is written.
 
 A case is left out when it needs something `cf_style` cannot state - a measure
-callback, content-box sizing, `display: none`, an intrinsic or stretch keyword -
-and the summary counts why, so the published percentage is the ported set over
-the whole set.
+callback, an intrinsic or stretch keyword, a template shorthand - and the
+summary counts why, so the published percentage is the ported set over the
+whole set.
 
 Usage: python tools/gentest.py [yoga-dir] [out-file]
        yoga-dir defaults to .vendor/yoga, out-file to
@@ -65,9 +65,11 @@ BOX_FIELDS = ("margin", "padding", "border", "inset")
 # Fields in the order a reader checks them: the box, its edges, the flex
 # numbers, then the keywords.
 FIELD_ORDER = SIZES + BOX_FIELDS + ("column_gap", "row_gap", "flex_grow",
-                                    "flex_shrink", "position", "direction",
-                                    "wrap", "justify_content", "align_items",
-                                    "align_self", "align_content")
+                                    "flex_shrink", "position", "display",
+                                    "box_sizing", "overflow_x", "overflow_y",
+                                    "aspect_ratio",
+                                    "direction", "wrap", "justify_content",
+                                    "align_items", "align_self", "align_content")
 
 # What Yoga starts a node with that cf_style's zero does not give. A margin of
 # 0 is stated in box_declaration, where the other boxes are written. Yoga's
@@ -150,10 +152,22 @@ EDGE_SETTERS = {"Margin": "margin", "Padding": "padding", "Border": "border",
                 "Position": "inset"}
 
 # What cf_style has no word for. A fixture that needs one is counted, not
-# guessed at.
-UNSUPPORTED_SUFFIXES = ("AspectRatio", "BoxSizing", "Display", "Overflow",
-                        "MaxContent", "MinContent", "FitContent", "Stretch",
+# guessed at. `display: none` is not here because cf_display names it; the
+# Display setter handler rejects `display: contents` on its own, since that
+# feature promotes a box's children into its parent's flow and cf_style does
+# not model it. `box-sizing` is here for the same reason: `content-box` is a
+# cf_box_sizing value the BoxSizing setter handler reads, and `border-box` is
+# what cf_style's zero already gives. MaxContent and Stretch are absent
+# because cf_length_kind names them as sizing keywords on width, height and
+# flex_basis; MinContent and FitContent stay here because no fixture needs
+# them yet and no other caller turns those knobs.
+UNSUPPORTED_SUFFIXES = ("MinContent", "FitContent",
                         "TemplateRows", "TemplateColumns")
+
+# The size fields that read a keyword; min and max bounds only ever take a
+# scalar, so a keyword setter on them stays counted rather than guessed at.
+KEYWORD_FIELDS = ("width", "height", "flex_basis")
+KEYWORD_SUFFIXES = {"MaxContent": "CF_MAX_CONTENT", "Stretch": "CF_STRETCH"}
 
 DECL = re.compile(r"YGNodeRef (\w+) = YGNodeNew")
 INSERT = re.compile(r"YGNodeInsertChild\((\w+), (\w+), (\d+)\)")
@@ -265,13 +279,66 @@ class Fixture:
             self._reject("a node outside the fixture")
             return
 
-        if len(arguments) == 1 and setter.endswith("Auto"):
+        if len(arguments) == 1 and (setter.endswith("Auto") or
+                                    any(setter.endswith(suffix) for suffix in KEYWORD_SUFFIXES)):
+            # A keyword setter names the property and nothing else: the rule
+            # is the value. Extend so the length-2 check below does not treat
+            # it as a broken call.
             arguments = arguments + [""]
         if len(arguments) < 2:
             self._reject("a setter this script does not read: " + setter)
             return
 
         style = self.styles[slot]
+
+        if setter == "Display":
+            # Yoga's initial display is flex, which reads as cf_style's zero,
+            # so only a hidden box earns a word. `display: contents` is a
+            # different feature and is counted, not guessed at.
+            variant = arguments[1]
+            if variant == "YGDisplayNone":
+                style["display"] = "CF_DISPLAY_NONE"
+            elif variant != "YGDisplayFlex":
+                self._reject("needs " + variant)
+            return
+
+        if setter == "BoxSizing":
+            # Yoga's template styles every div as border-box, which is what
+            # cf_style's zero already gives, so only content-box earns a word.
+            variant = arguments[1]
+            if variant == "YGBoxSizingContentBox":
+                style["box_sizing"] = "CF_BOX_CONTENT"
+            elif variant != "YGBoxSizingBorderBox":
+                self._reject("needs " + variant)
+            return
+
+        if setter == "Overflow":
+            # cf_style names both axes; Yoga only has one word. Any non-visible
+            # value writes both axes so cf_style_clips_content reads true, and
+            # visible is what cf_style's zero already gives.
+            variant = arguments[1]
+            if variant == "YGOverflowVisible":
+                return
+            if variant in ("YGOverflowHidden", "YGOverflowScroll",
+                           "YGOverflowClip"):
+                name = variant[len("YGOverflow"):].upper()
+                value = "CF_OVERFLOW_" + name
+                style["overflow_x"] = value
+                style["overflow_y"] = value
+            else:
+                self._reject("needs " + variant)
+            return
+
+        if setter == "AspectRatio":
+            # A ratio of 0 is unset in cf_style's reading of the field, which
+            # is exactly the fixture's zero_aspect_ratio_behaves_like_auto.
+            # Any other number is stored as the border-box aspect rule.
+            value = measure(arguments[1])
+            if value is None:
+                self._reject("an aspect ratio that is not a number")
+            elif value > 0.0:
+                style["aspect_ratio"] = "{:.1f}f".format(value)
+            return
 
         if setter in NUMBER_SETTERS:
             value = number(arguments[1])
@@ -294,12 +361,18 @@ class Fixture:
             return "CF_AUTO"
         if setter.endswith("Percent"):
             return length("percent", text)
+        for suffix, keyword in KEYWORD_SUFFIXES.items():
+            if setter.endswith(suffix):
+                return keyword
         return length("px", text)
 
     def _size(self, style, setter, argument):
         for field in SIZES:
             stem = setter_stem(field)
-            if setter not in (stem, stem + "Percent", stem + "Auto"):
+            allowed = [stem, stem + "Percent", stem + "Auto"]
+            if field in KEYWORD_FIELDS:
+                allowed.extend(stem + suffix for suffix in KEYWORD_SUFFIXES)
+            if setter not in allowed:
                 continue
             value = self._value(setter, argument)
             if value is None:
@@ -429,7 +502,8 @@ def render_style(style):
 
 
 def render_rect(expected):
-    values = [expected.get(kind) for kind in ("Left", "Top", "Width", "Height")]
+    values = [expected.get(kind)
+              for kind in ("Left", "Top", "Width", "Height")]
     if any(value is None for value in values):
         return None
     return "RECT({})".format(", ".join(values))

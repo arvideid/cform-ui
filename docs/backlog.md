@@ -11,9 +11,6 @@ and this file is the record.
 |---|---|---|
 | **Tab order** | focus follows the pointer. A keyboard-only user cannot reach a field at all | a focus walk over the declared tree in order, shift reversing it, skipping boxes that take no focus and retired nodes. Cases in `node_input`; a golden of the focused box's paint |
 | **The clipboard** | a field cannot copy, cut or paste | one backend slot for reading and writing UTF-8 text, an answer from the headless recorder, and `CF_MOD_CONTROL`/`CF_MOD_META` paths in the field |
-| **`display: none`** | 15 Yoga fixtures cannot be expressed, and a build has no way to hide a box without building it differently | a style field that takes the box out of layout and out of the paint walk; the fixtures move from the skip table into the score |
-| **`box-sizing: content-box`** | 23 fixtures, and every percentage width a web developer writes means the other thing | resolve padding and border outside the declared width where the box asks for it; the fixtures plus one unit case per axis |
-| **`overflow`** | 2 fixtures. A box cannot say *clip*, *scroll* or *visible*: clipping is a property of the scroller widget, not of the style | `cf_style.overflow` naming both axes, with the scroller's clip becoming one answer of the general rule. The clip contract already has a golden (`clipped_content`) to extend |
 | **A multiline field** | a value is one row: Enter types nothing and Up/Down do nothing | the field drops `nowrap` when its box is taller than one row, keeps a vertical slide beside the horizontal one, and names the rows its arrows move between. A golden of a caret below the fold |
 | **Undo** | a mistyped run is gone for good | a ring of (bytes, caret, mark) in the field's own state block. Unit cases: type, undo, redo, and an undo that stops at the buffer's edge |
 | **IME composition** | typing Japanese, Chinese or accented-by-composition characters sends nothing | a composition event pair from the backend and a marked span the field paints differently. This one needs a real desktop to test, so it needs a plan before code |
@@ -29,7 +26,6 @@ and this file is the record.
 | A caret is a solid bar | it does not blink, because a blinking caret wants a frame every 500 ms and the idle-frame invariant is the number the bench rig prints. The frame clock exists now (`cf_frame_seconds`, and the loop runs another frame when a build asks for one), so this is a decision to make rather than a wall |
 | Selection is by character | no double-click to select a word and no triple-click for the line, though a drag that strays past the box keeps selecting because the press holds the pointer |
 | Image loading is BMP | `SDL_LoadBMP` and nothing else, and the web build ships no file dialog to name a path with |
-| The gallery is the least tested file in the tree | the three defects a person reported from looking at it lived in `examples/gallery.c` (a track array on the stack, so the grid read freed memory), in `src/theme/default.c` (no shrink, so items fell off the edge instead of giving ground) and in `src/paint/emit.c` (a rounded fill cut to a clip rounds the cut box, so its corner stops matching its own border). Only the last one has a golden. A tier that builds the gallery through the headless recorder across a range of surfaces, asserting no command lands off-screen, outside the clip it names, or with a radius past its own box, closes all three at once |
 
 ## Text, the largest known gap
 
@@ -55,12 +51,11 @@ it. Each needs a design conversation before a line of code:
   snapped every edge to a whole pixel before recording it and `cf_layout` returns
   exact fractions. Closing them means deciding whether a layout engine owns
   pixel-snapping or the renderer does. Until that is settled the floor stays at
-  473.
-- 5 fixtures need `max-content`/`stretch` as sizing keywords, and 12 need a measure
-  callback whose answer depends on real font metrics — that one belongs to a
-  text-backend test rather than to this tier.
+  510.
+- 12 fixtures need a measure callback whose answer depends on real font metrics;
+  that belongs to a text-backend test rather than to this tier.
 - Grid has no named lines or areas and no subgrid.
-- Container queries and `aspect-ratio` have no field.
+- Container queries have no field.
 
 ## Before a 1.0 freezes the ABI
 

@@ -72,8 +72,44 @@ typedef enum cf_position {
  * The formatting context a container gives its children: lines that pack along
  * a main axis, or tracks that place into a grid. The zero state is a flex
  * container, so a style written before grids existed keeps its meaning.
+ * CF_DISPLAY_NONE is appended and means something else entirely: the box and
+ * its whole subtree leave the layout, the paint walk and hit-testing, as if
+ * they were never declared. Their rects come back zeroed at the container's
+ * content corner, so a stale box from an earlier frame cannot be painted or
+ * hit. A stored style from before it existed reads as flex, never as hidden.
  */
-typedef enum cf_display { CF_DISPLAY_FLEX, CF_DISPLAY_GRID } cf_display;
+typedef enum cf_display { CF_DISPLAY_FLEX, CF_DISPLAY_GRID, CF_DISPLAY_NONE } cf_display;
+
+/*
+ * What a declared width or height measures. CF_BOX_BORDER is the whole border
+ * box - padding and border sit inside it - and is the zero state, so a style
+ * written before the field existed keeps sizing the way it always did.
+ * CF_BOX_CONTENT makes the declaration measure the content area and adds the
+ * box's own padding and border outside it, the way CSS writes
+ * `box-sizing: content-box`. A stretched or parent-decided size is a border box
+ * either way; only the node's own width, height, flex-basis and bounds read as
+ * content. Appended, so CF_DISPLAY_* and the direction enums keep their numbers.
+ */
+typedef enum cf_box_sizing { CF_BOX_BORDER, CF_BOX_CONTENT } cf_box_sizing;
+
+/*
+ * How a box treats content that reaches past its own border box. Layout does
+ * not care - the children measure the same either way - so the axis is a paint
+ * and hit-test contract: the walk clips descendants when it hands them off.
+ * CF_OVERFLOW_VISIBLE (the zero value) lets a child overhang; HIDDEN cuts the
+ * descendant at the box and hands the pointer to whatever shows through;
+ * SCROLL is HIDDEN for now, the scrollbar being the widget's own concern;
+ * CLIP is a stronger HIDDEN whose rule reaches the border box rather than the
+ * padding edge - the same rectangle is used either way until a border is
+ * drawn into the clip. Appended, so the display and box-sizing enums keep
+ * their numbers.
+ */
+typedef enum cf_overflow {
+    CF_OVERFLOW_VISIBLE,
+    CF_OVERFLOW_HIDDEN,
+    CF_OVERFLOW_SCROLL,
+    CF_OVERFLOW_CLIP
+} cf_overflow;
 
 /*
  * Margin, padding and border as tagged lengths, in the same physical order as
@@ -112,10 +148,12 @@ typedef struct cf_track {
  * flex-shrink of 1, and margins of 0 rather than margins that auto-absorb every
  * bit of leftover space.
  *
- * A declared width or height is the border box: padding and border sit inside
- * it, and min and max clamp the border box with it. CSS's content-box default
- * is deliberately not inherited - a toolkit box that has to be measured twice
- * to learn its own padding is not worth the spec citation.
+ * A declared width or height is the border box by default: padding and border
+ * sit inside it, and min and max clamp the border box with it. The CSS
+ * content-box default is not inherited - a toolkit box that has to be measured
+ * twice to learn its own padding is not worth the spec citation - but a node may
+ * ask for it by setting `box_sizing` to CF_BOX_CONTENT, which makes its own
+ * width, height, flex-basis and bounds measure the content area instead.
  *
  * In a grid container the two track arrays describe the explicit grid and are
  * borrowed for the duration of the pass, like every other array the engine
@@ -153,6 +191,7 @@ typedef struct cf_style {
     float flex_shrink;
     cf_position position;
     cf_display display;
+    cf_box_sizing box_sizing;
     cf_direction direction;
     cf_wrap wrap;
     cf_justify justify_content;
@@ -173,6 +212,18 @@ typedef struct cf_style {
     float radius;
 
     /*
+     * The preferred ratio between the box's border width and its border
+     * height, CSS's `aspect-ratio: <number>`. A ratio of zero states
+     * nothing, so a stored style from before the field existed keeps
+     * sizing the way it always did. When the ratio is stated and exactly
+     * one axis is settled, the other axis reads as its border box divided
+     * by the ratio, bounded against the box's own min and max before
+     * anything inside it is measured. Both axes declared, both auto, or
+     * no stated ratio leaves the ratio out of the answer.
+     */
+    float aspect_ratio;
+
+    /*
      * The tone this box's own text paints with. A box that states none has
      * no text to paint, so the color is the text's on-switch as well as its
      * ink; the widget that owns a box decides which theme tone it carries.
@@ -182,8 +233,13 @@ typedef struct cf_style {
     /*
      * Whether the box's children paint only inside its own rect - the
      * scroller's contract. The zero state lets a child overhang, as a
-     * relative box always has.
+     * relative box always has. overflow_x and overflow_y are the same rule
+     * stated per axis and are what CSS writes; a box clips when either axis
+     * says HIDDEN/SCROLL/CLIP or when clips_content is set directly (the
+     * legacy spelling the scroller widget still uses).
      */
+    cf_overflow overflow_x;
+    cf_overflow overflow_y;
     bool clips_content;
 
     /*
@@ -200,6 +256,17 @@ typedef struct cf_style {
 
 /* The CSS initial values: shrink 1 and zero margins; all else as the zero state. */
 cf_style cf_style_default(void);
+
+/*
+ * Whether a box cuts its descendants at its own rect: true when either axis
+ * names hidden, scroll or clip, or when the legacy clips_content flag is set.
+ * The paint walk and the hit-test walk both read the answer, so the rule sits
+ * next to the style rather than being reconstructed in each caller.
+ */
+static inline bool cf_style_clips_content(const cf_style *style) {
+    return style->clips_content || style->overflow_x != CF_OVERFLOW_VISIBLE ||
+           style->overflow_y != CF_OVERFLOW_VISIBLE;
+}
 
 /*
  * `pattern` written into `out` end to end `times`, stopping at `capacity`. The
