@@ -3,32 +3,13 @@
 #include "cf/paint.h"
 #include "cf/text.h"
 
+#include "layout/rect.h"
+
 /*
  * The list's first allocation. A frame's command count is unknown ahead of the
  * walk, so the list grows by doubling from here rather than being sized once.
  */
 #define PAINT_FIRST_CAPACITY 64u
-
-/* Whether the box reaches the clip at all. A zero-extent box does not. */
-static bool reaches_viewport(cf_rect box, cf_rect viewport) {
-    return box.x < viewport.x + viewport.width && viewport.x < box.x + box.width &&
-           box.y < viewport.y + viewport.height && viewport.y < box.y + box.height;
-}
-
-/* The part of the box that survives the clip. The walk never asks for a
- * disjoint pair - it has already refused the box outright. */
-static cf_rect clipped_to(cf_rect box, cf_rect clip) {
-    const float left = box.x > clip.x ? box.x : clip.x;
-    const float top = box.y > clip.y ? box.y : clip.y;
-    const float box_right = box.x + box.width;
-    const float box_bottom = box.y + box.height;
-    const float clip_right = clip.x + clip.width;
-    const float clip_bottom = clip.y + clip.height;
-    const float right = box_right < clip_right ? box_right : clip_right;
-    const float bottom = box_bottom < clip_bottom ? box_bottom : clip_bottom;
-
-    return (cf_rect){.x = left, .y = top, .width = right - left, .height = bottom - top};
-}
 
 /*
  * CSS clamps a corner radius to half the box's shorter extent: a radius past
@@ -103,7 +84,7 @@ static cf_command *next_command(paint_walk *walk) {
  * a cut preserves.
  */
 static cf_rect filled_rect(const paint_walk *walk, cf_rect box, float radius) {
-    return walk->clipping && radius == 0.0f ? clipped_to(box, walk->clip) : box;
+    return walk->clipping && radius == 0.0f ? rect_intersect(box, walk->clip) : box;
 }
 
 /* A caret is a line, not a box: one point wide, the height of the line it
@@ -259,7 +240,7 @@ static void emit_text(paint_walk *walk, uint32_t slot, const cf_style *style, cf
         const cf_rect padding_box = {box.x + stroke.left, box.y + stroke.top,
                                      box.width - stroke.left - stroke.right,
                                      box.height - stroke.top - stroke.bottom};
-        clip = walk->clipping ? clipped_to(padding_box, clip) : padding_box;
+        clip = walk->clipping ? rect_intersect(padding_box, clip) : padding_box;
     }
 
     const cf_point slide = cf_text_scroll(content, lines, count, (cf_size){wrap, content_height});
@@ -386,62 +367,73 @@ static void emit_box(paint_walk *walk, uint32_t slot) {
 
     const cf_style *style = &walk->tree->styles[slot];
     const cf_rect box = walk->rects[slot];
+    const bool reaches = rect_intersects(box, walk->clip);
 
-    if (!reaches_viewport(box, walk->clip)) {
-        return;
-    }
+    /* The box draws its own marks only where its box reaches the active clip.
+     * Whether its descendants draw is decided below, separately: a child is not
+     * bound to its parent's box unless the parent clips. */
+    if (reaches) {
+        const float radius = clamped_radius(style->radius, box.width, box.height);
 
-    const float radius = clamped_radius(style->radius, box.width, box.height);
+        if (style->background.present) {
+            cf_command *fill = next_command(walk);
 
-    if (style->background.present) {
-        cf_command *fill = next_command(walk);
+            if (fill == NULL) {
+                return;
+            }
 
-        if (fill == NULL) {
-            return;
+            *fill = (cf_command){.kind = CF_COMMAND_FILL,
+                                 .rect = filled_rect(walk, box, radius),
+                                 .clip = carried_clip(walk),
+                                 .color = style->background.value,
+                                 .radius = radius};
         }
 
-        *fill = (cf_command){.kind = CF_COMMAND_FILL,
-                             .rect = filled_rect(walk, box, radius),
-                             .clip = carried_clip(walk),
-                             .color = style->background.value,
-                             .radius = radius};
-    }
+        /* A width written as a percentage resolves against the box's own width:
+         * the containing block it means is not part of the paint input. */
+        const cf_edges widths = cf_box_resolve(style->border, box.width);
+        const bool stroked =
+            style->border_color.present && (widths.left > 0.0f || widths.top > 0.0f ||
+                                            widths.right > 0.0f || widths.bottom > 0.0f);
 
-    /* A width written as a percentage resolves against the box's own width:
-     * the containing block it means is not part of the paint input. */
-    const cf_edges widths = cf_box_resolve(style->border, box.width);
-    const bool stroked =
-        style->border_color.present &&
-        (widths.left > 0.0f || widths.top > 0.0f || widths.right > 0.0f || widths.bottom > 0.0f);
+        if (stroked) {
+            cf_command *border = next_command(walk);
 
-    if (stroked) {
-        cf_command *border = next_command(walk);
+            if (border == NULL) {
+                return;
+            }
 
-        if (border == NULL) {
-            return;
+            *border = (cf_command){.kind = CF_COMMAND_BORDER,
+                                   .rect = box,
+                                   .clip = carried_clip(walk),
+                                   .color = style->border_color.value,
+                                   .widths = widths,
+                                   .radius = radius};
         }
 
-        *border = (cf_command){.kind = CF_COMMAND_BORDER,
-                               .rect = box,
-                               .clip = carried_clip(walk),
-                               .color = style->border_color.value,
-                               .widths = widths,
-                               .radius = radius};
+        emit_text(walk, slot, style, box);
+        emit_image(walk, slot, box);
     }
-
-    emit_text(walk, slot, style, box);
-    emit_image(walk, slot, box);
 
     /* A box that clips its content bounds the descent: the children see the
-     * box's rect as their clip, narrowed by whatever clipped their parent.
-     * A border strokes its true edges and names this clip to be cut by -
-     * cutting the rect instead would draw lines the box never declared at the
-     * cut. */
+     * box's rect as their clip, narrowed by whatever clipped their parent. A
+     * border strokes its true edges and names this clip to be cut by - cutting
+     * the rect instead would draw lines the box never declared at the cut.
+     *
+     * Once a clipping box lies wholly outside the clip its region is empty, so
+     * the whole subtree is culled. A box that clips nothing hands its children
+     * the clip unchanged, so the walk descends even when the box itself did not
+     * reach - which is what lets a child overflow an off-screen parent into
+     * view, the same freedom the hit walk already grants it. */
     const cf_rect outer_clip = walk->clip;
     const bool outer_clipping = walk->clipping;
 
     if (style->clips_content) {
-        walk->clip = clipped_to(box, walk->clip);
+        if (!reaches) {
+            return;
+        }
+
+        walk->clip = rect_intersect(box, walk->clip);
         walk->clipping = true;
     }
 

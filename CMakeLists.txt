@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(cform-ui
-    VERSION 1.0.0
+    VERSION 0.1.0
     DESCRIPTION "A retained-mode, data-oriented UI framework in C."
     LANGUAGES C
 )
@@ -236,6 +236,14 @@ foreach(layer IN LISTS CFORM_LAYER_TARGETS)
         PRIVATE src
     )
 
+    # The dialect travels with the target rather than with whoever configured
+    # it, so a project taking these layers through add_subdirectory inherits the
+    # same C17 contract a top-level or installed build gets - the guard at the
+    # top of this file only speaks for a build rooted here. The namespaced alias
+    # then lets both adoption routes spell the targets the same way.
+    target_compile_features(${layer} PUBLIC c_std_17)
+    add_library(cform::${layer} ALIAS ${layer})
+
     if(CFORM_WARNINGS)
         target_compile_options(${layer} PRIVATE ${CFORM_WARNINGS})
     endif()
@@ -332,6 +340,11 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 set(CFORM_AMALGAMATED_LAYOUT "${CMAKE_BINARY_DIR}/amalgam/cf_layout.h")
 
 if(Python3_Interpreter_FOUND)
+    # The packer's whole input is these four headers: it reads no source file,
+    # and their intra-project includes stay inside the packed set (types.h is
+    # the only one they reach), so nothing is omitted and a stale header cannot
+    # survive a change to any of them. The implementation the header declares is
+    # linked from cf_layout by the test that compiles against it, not packed.
     add_custom_command(OUTPUT "${CFORM_AMALGAMATED_LAYOUT}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/amalgam"
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/amalgamate.py"

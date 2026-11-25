@@ -10,6 +10,8 @@
 #include "cf/node.h"
 #include "cform_test.h"
 
+#include "bench_meta.h"
+
 #define ROWS 99u
 #define ROW_CHILDREN 100u
 #define NODE_COUNT (1u + ROWS + ROWS * ROW_CHILDREN)
@@ -69,7 +71,13 @@ static size_t run_round(cf_ctx *ctx, uint32_t round) {
 }
 
 int main(void) {
-    printf("memory\n");
+    bench_meta("bench_memory", "10k-idle-frames+state-key-churn");
+    bench_result("nodes", (double)NODE_COUNT, "count");
+    bench_result("idle_frames", (double)IDLE_FRAMES, "count");
+    bench_result("session_rounds", (double)SESSION_ROUNDS, "count");
+    bench_result("round_keys", (double)ROUND_KEYS, "count");
+    bench_result("key_bytes", (double)KEY_BYTES, "bytes");
+    bench_result("frame_bytes", (double)FRAME_BYTES, "bytes");
 
     cf_ctx ctx;
 
@@ -106,36 +114,54 @@ int main(void) {
         }
     }
 
-    printf("  one %uk-node frame, built and painted: %7.0f KiB of arena\n", NODE_COUNT / 1000u,
-           (double)steady_peak / BYTES_PER_KIB);
-    printf("  %uk idle frames of it:                 %7.0f KiB\n", IDLE_FRAMES / 1000u,
-           (double)ctx.frame.peak / BYTES_PER_KIB);
+    bench_result("frame_arena_peak_kib", (double)steady_peak / BYTES_PER_KIB, "KiB");
+    bench_result("idle_frames_arena_peak_kib", (double)ctx.frame.peak / BYTES_PER_KIB, "KiB");
     CF_CHECK(flat, "idle frames cost what the second frame costs, not more");
 
     /* The number a long session used to move: state asked for under names that
      * never come back. The peak is what the run held at its heaviest, the last
-     * what it held once the page stopped asking. */
+     * what it held once the page stopped asking. Interned names and retired
+     * store slots do not shrink back, so the plateau claim has to say what
+     * the interner and the two stores keep after the state GC finishes. */
     size_t held_peak = 0u;
+    size_t interned_peak = 0u;
+    size_t store_peak = 0u;
 
     for (uint32_t round = 0u; round < SESSION_ROUNDS; ++round) {
         const size_t held = run_round(&ctx, round);
+        const size_t interned = cf_interner_bytes(&ctx.names);
+        const size_t nodes = cf_store_bytes(&ctx.nodes) + cf_store_bytes(&ctx.states);
 
         if (held > held_peak) {
             held_peak = held;
+        }
+
+        if (interned > interned_peak) {
+            interned_peak = interned;
+        }
+
+        if (nodes > store_peak) {
+            store_peak = nodes;
         }
     }
 
     cf_frame_begin(&ctx);
     cf_frame_begin(&ctx);
     const size_t held_last = cf_state_bytes(&ctx);
+    const size_t interned_last = cf_interner_bytes(&ctx.names);
+    const size_t store_last = cf_store_bytes(&ctx.nodes) + cf_store_bytes(&ctx.states);
 
-    printf("  %u rounds of %u fresh keys:           %7.0f KiB held at the peak\n", SESSION_ROUNDS,
-           ROUND_KEYS, (double)held_peak / BYTES_PER_KIB);
-    printf("  the page stops asking:                %7.0f KiB\n",
-           (double)held_last / BYTES_PER_KIB);
+    bench_result("state_peak_kib", (double)held_peak / BYTES_PER_KIB, "KiB");
+    bench_result("state_last_kib", (double)held_last / BYTES_PER_KIB, "KiB");
+    bench_result("interned_last_kib", (double)interned_last / BYTES_PER_KIB, "KiB");
+    bench_result("interned_peak_kib", (double)interned_peak / BYTES_PER_KIB, "KiB");
+    bench_result("store_last_kib", (double)store_last / BYTES_PER_KIB, "KiB");
+    bench_result("store_peak_kib", (double)store_peak / BYTES_PER_KIB, "KiB");
     CF_CHECK(held_peak <= 2u * ROUND_KEYS * KEY_BYTES,
              "state accrues for the rounds still live, not the rounds that ran");
     CF_CHECK(held_last == 0u, "a page that stops asking holds no state");
+    CF_CHECK(interned_last >= interned_peak, "interned bytes never grow once the run stops");
+    CF_CHECK(store_last <= store_peak, "store capacity plateaus with the working set");
 
     cf_ctx_free(&ctx);
     return CF_REPORT();
