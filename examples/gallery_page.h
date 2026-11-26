@@ -116,12 +116,14 @@ static void gallery_init_assets(void) {
     }
 }
 
-/* The two lines that report state, each into its own buffer: the frame that
- * writes the bytes is the frame that borrows them. */
+/* The lines that report state, each into its own buffer: the frame that writes
+ * the bytes is the frame that borrows them. */
 static char status_bytes[32];
 static char echo_bytes[96];
 static char list_bytes[64];
 static char motion_bytes[96];
+static char keyboard_bytes[96];
+static char leaving_bytes[96];
 
 /*
  * The eight rules a chip picks. The names are what the chips read and the
@@ -171,6 +173,13 @@ static uint32_t *picked_plan(cf_ctx *ctx) {
 
 static uint32_t *picked_ease(cf_ctx *ctx) {
     return cf_state(ctx, cf_intern_text(&ctx->names, "ease"), sizeof(uint32_t));
+}
+
+/* Which chip the keyboard chapter's row last answered. The number is what the
+ * press carries, so the one handler behind the pointer and the key has nothing
+ * to look the name up in. */
+static uint32_t *answered_chip(cf_ctx *ctx) {
+    return cf_state(ctx, cf_intern_text(&ctx->names, "answered"), sizeof(uint32_t));
 }
 
 /* The one tween the motion chapter runs, in the keyed block that outlives the
@@ -251,6 +260,15 @@ static void pick_ease(cf_ctx *ctx, uint32_t slot, void *user_data) {
     }
 }
 
+static void chip_answers(cf_ctx *ctx, uint32_t slot, void *user_data) {
+    (void)slot;
+    uint32_t *held = answered_chip(ctx);
+
+    if (held != NULL) {
+        *held = (uint32_t)(uintptr_t)user_data;
+    }
+}
+
 /* One press aims the tween at whichever end it is not already holding: the
  * target is the number the block carries, so the chapter keeps no second copy of
  * it to fall out of step with. */
@@ -299,7 +317,10 @@ static void drag_thumb(cf_event *event, void *user_data) {
         return;
     }
 
-    if (event->type == CF_EVENT_POINTER_UP) {
+    if (event->type == CF_EVENT_POINTER_UP || event->type == CF_EVENT_POINTER_CANCEL) {
+        /* A hand the window lost ends the drag the same way one that let go does:
+         * the offset it was writing stays where the last move left it, and the
+         * thumb stops following a pointer that is no longer over this page. */
         drag->active = false;
         return;
     }
@@ -963,14 +984,73 @@ static cf_node make_motion_demo(cf_ctx *ctx) {
     return demo_column(ctx, 12.0f, parts, (uint32_t)(sizeof parts / sizeof parts[0]));
 }
 
+/* The four chips of the keyboard chapter, in the order a walk meets them. The
+ * third is switched off, so it is in the row and not in that order. */
+static const char *keyboard_names[] = {"chip one", "chip two", "switched off", "chip three"};
+#define KEYBOARD_COUNT (uint32_t)(sizeof keyboard_names / sizeof keyboard_names[0])
+#define KEYBOARD_OFF 2u
+
+/* Chapter ten: which box the keyboard is standing on. The chips do one thing -
+ * say which of them last answered - because the rule here is the box a key is
+ * asked at rather than what the ask is made of. */
+static cf_node make_keyboard_demo(cf_ctx *ctx) {
+    const uint32_t *held = answered_chip(ctx);
+    cf_node chips[KEYBOARD_COUNT];
+
+    for (uint32_t i = 0u; i < KEYBOARD_COUNT; ++i) {
+        chips[i] = make_chip(ctx, keyboard_names[i], held != NULL && *held == i, chip_answers, i);
+
+        if (i == KEYBOARD_OFF) {
+            /* Switching a box off takes it out of both doors at once: the ring
+             * reads the same flag the press does, so the page cannot grow a box
+             * the keyboard stands on that no hand is allowed to click. */
+            chips[i].disabled = true;
+        }
+    }
+
+    const char *answer = held != NULL ? keyboard_names[*held] : "nothing yet";
+    const int length =
+        snprintf(keyboard_bytes, sizeof keyboard_bytes, "the keyboard last asked: %s", answer);
+
+    const cf_style row = wrap_row(8.0f);
+
+    return demo_column(ctx, 8.0f,
+                       (cf_node[]){cf_row(ctx, row, chips, KEYBOARD_COUNT),
+                                   cf_label(ctx, (cf_string){keyboard_bytes, (uint32_t)length},
+                                            &body, theme->muted)},
+                       2u);
+}
+
+/* The press the page's own ending rides on. It is handed the context, which is the
+ * one thing a build owns, and that is where the ask goes: a page has no way to reach
+ * the window it is drawn into and should not need one. */
+static void end_the_run(cf_ctx *ctx, uint32_t slot, void *user_data) {
+    (void)slot, (void)user_data;
+    cf_request_quit(ctx);
+}
+
+/* Chapter eleven: the two asks a build has. One keeps the frames coming, the other
+ * stops them, and what the shell does with either is the host's. */
+static cf_node make_leaving_demo(cf_ctx *ctx) {
+    const int length =
+        snprintf(leaving_bytes, sizeof leaving_bytes,
+                 cf_quit_requested(ctx) ? "the page has asked to be done" : "nothing asked yet");
+
+    return demo_column(ctx, 8.0f,
+                       (cf_node[]){make_button(ctx, "end the run", end_the_run, NULL),
+                                   cf_label(ctx, (cf_string){leaving_bytes, (uint32_t)length},
+                                            &body, theme->muted)},
+                       2u);
+}
+
 static cf_node make_note(cf_ctx *ctx, const char *chars) {
     return CF_COL(ctx, inset_style(theme->bar, 12.0f, 0.0f), make_prose(ctx, chars, theme->muted));
 }
 
 static cf_node make_header(cf_ctx *ctx) {
     const cf_node name = cf_label(ctx, cf_string_of("cform gallery"), &title, theme->ink);
-    const cf_node note =
-        cf_label(ctx, cf_string_of("nine rules, each with something to try"), &body, theme->muted);
+    const cf_node note = cf_label(ctx, cf_string_of("eleven rules, each with something to try"),
+                                  &body, theme->muted);
 
     cf_style row = cf_style_default();
     row.justify_content = CF_JUSTIFY_SPACE_BETWEEN;
@@ -1027,7 +1107,12 @@ static cf_node build(cf_ctx *ctx) {
             "arrive, so a capital lands as the capital that was typed. Backspace drops the last "
             "character, and a run too long for the buffer is refused whole rather than cut in "
             "half. The widget copies the text nowhere, so the line under it reads the same bytes "
-            "back.",
+            "back. Hold ctrl (or the command key) and press c to put a selection on the clipboard, "
+            "x to put it there and drop it, v to write what the clipboard holds over the "
+            "selection; "
+            "the three ask the host for its clipboard, and where a host names none they do "
+            "nothing at all. The same key with z hands back what the field's own keys took and "
+            "y takes it away again, caret and selection with them.",
             make_field_demo(ctx)),
         make_chapter(
             ctx, "03", "Text that measures itself",
@@ -1098,6 +1183,32 @@ static cf_node build(cf_ctx *ctx) {
             "was. The puck is placed in points inside a lane of stated width; the bar under it is "
             "the same number as a share, so it keeps stretching when the window does.",
             make_motion_demo(ctx)),
+        make_chapter(
+            ctx, "10", "The box the keyboard stands on",
+            "A box says whether the keyboard can stand on it, because a role paints a control and "
+            "does not make it reachable: the button declares the focus for its caller and the "
+            "label "
+            "inside it never takes it. Tab and Shift-Tab walk the boxes that declare it, in the "
+            "order the build wrote them, wrapping at the ends - and a box that is switched off or "
+            "hidden is left out of that order, since a control nobody can click is one the "
+            "keyboard has no business standing on either. Enter and the space bar then ask the box "
+            "the keyboard stands on to do its job, which is the same ask as a release inside its "
+            "rect: the chip's handler is never told which door brought it. Press Tab and watch the "
+            "border darken on the box that took it; the line below names the last chip that "
+            "answered, and the switched-off one never appears in it.",
+            make_keyboard_demo(ctx)),
+        make_chapter(
+            ctx, "11", "The end the page asks for",
+            "A run has two endings and the page may name one of them. The window's close "
+            "button reaches the shell as an event the tree never sees, while a control inside "
+            "the page has no event to send, so it asks through its context - the one thing a "
+            "build owns, and why it is handed to the press. The ask is not a close: the frame "
+            "that answered the press is laid out, painted and submitted first, because the press "
+            "the user made is the one they should see land, and the ask then stands until the "
+            "context is freed. A host that runs the pipeline itself reads the same ask and "
+            "decides what it is worth - this window leaves, a dialog would be dismissed, and "
+            "nothing in the framework closes a window a page has no handle on.",
+            make_leaving_demo(ctx)),
         make_note(ctx,
                   "F12 lays the frame's numbers over the page - the nodes it built, the slots that "
                   "were dirty, the commands it painted, the offer it laid out against and the "

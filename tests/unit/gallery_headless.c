@@ -42,6 +42,9 @@ static uint32_t recorded_count;
 static cf_ctx session;
 static bool session_open;
 static cf_cursor last_cursor;
+/* The frame's other device answer, read where the cursor's is: whether the box holding
+ * the keyboard takes written text. */
+static bool last_text;
 static cf_backend shell_backend;
 /* The last rendered viewport, so helpers and stream checks can judge
  * geometry against the same offer the layout was measured in. */
@@ -292,6 +295,44 @@ static bool page_shows(const char *needle) {
     return found;
 }
 
+/* The same hunt for a line the page writes out of its state: the report line
+ * changes with what happened, so it is named by what it starts with. */
+static bool page_reads(const char *prefix) {
+    bool found = false;
+    (void)find_text_prefix(prefix, &found);
+    return found;
+}
+
+/*
+ * Whether a pointer can be put on a painted box at all. A row that the scroller
+ * clips at its edge is still recorded, so "the page shows it" is not "the page can
+ * be clicked there": the centre of a box hanging over the bottom edge lands on
+ * nothing, and a tap that fires no handler reads as a dead control.
+ */
+static bool reaches_pointer(cf_rect rect) {
+    return rect.y >= current_viewport.y - 0.5f &&
+           rect.y + rect.height <= current_viewport.y + current_viewport.height - 0.5f &&
+           rect.x >= current_viewport.x - 0.5f &&
+           rect.x + rect.width <= current_viewport.x + current_viewport.width - 0.5f;
+}
+
+/* The needle is on the page and within reach of a pointer. */
+static bool page_reveals(const char *needle) {
+    bool found = false;
+    const cf_rect rect = find_text_rect(needle, &found);
+
+    if (found) {
+        return reaches_pointer(rect);
+    }
+
+    /* A line whose text is written from the page's own state - the field's echo, say -
+     * is named by what it always starts with rather than by a string that changes with
+     * every keystroke. */
+    const cf_rect prefix = find_text_prefix(needle, &found);
+
+    return found && reaches_pointer(prefix);
+}
+
 /* ---------- events ---------- */
 
 static cf_event move_to(float x, float y) {
@@ -318,6 +359,24 @@ static cf_event typed_text(const char *chars) {
 
 static cf_event key_down(cf_key k) {
     return (cf_event){.type = CF_EVENT_KEY_DOWN, .key = k};
+}
+
+/* Tab, forward or with shift held: the two directions one key carries. */
+static cf_event tab_key(bool backward) {
+    return (cf_event){.type = CF_EVENT_KEY_DOWN,
+                      .key = CF_KEY_TAB,
+                      .mods = backward ? (uint32_t)CF_MOD_SHIFT : 0u};
+}
+
+/* An arrow with shift held, which is how a hand makes a selection. */
+static cf_event shift_arrow(cf_key key) {
+    return (cf_event){
+        .type = CF_EVENT_KEY_DOWN, .key = (uint32_t)key, .mods = (uint32_t)CF_MOD_SHIFT};
+}
+
+/* A letter key with the modifiers the desk held down with it. */
+static cf_event chord(char letter, uint32_t mods) {
+    return (cf_event){.type = CF_EVENT_KEY_DOWN, .key = (uint32_t)letter, .mods = mods};
 }
 
 /* A scripted schedule: an array of events, the last one a QUIT so the loop
@@ -439,6 +498,7 @@ static void start_session(cf_size size) {
 
 static void end_session(void) {
     last_cursor = cf_frame_cursor(&session);
+    last_text = cf_frame_takes_text(&session);
 
     if (getenv("GALLERY_DEBUG") != NULL) {
         cf_recorder *r = shell_backend.user_data;
@@ -514,6 +574,13 @@ static bool tap(const char *name) {
         return false;
     }
 
+    if (!reaches_pointer(label)) {
+        printf("    FAIL %s:%d: '%s' is painted past the edge a pointer can reach\n", __FILE__,
+               __LINE__, name);
+        cf_failures++;
+        return false;
+    }
+
     const float x = label.x + label.width / 2.0f;
     const float y = label.y + label.height / 2.0f;
 
@@ -523,13 +590,34 @@ static bool tap(const char *name) {
 }
 
 /* Walk the current session's page scroll by 192 pixels at a time until the
- * needle appears. The wheel handler would chain to a chapter's own scroller
- * and land wherever it stops, so the helper writes the offset directly and
- * lets the build read it back - the same value a wheel would produce, just
- * without the intermediate hit walk. The session stays open at whichever
- * step found the needle, so the caller can tap it next. */
+ * needle is somewhere a pointer can be put on it. The wheel handler would chain
+ * to a chapter's own scroller and land wherever it stops, so the helper writes
+ * the offset directly and lets the build read it back - the same value a wheel
+ * would produce, just without the intermediate hit walk. The session stays open
+ * at whichever step reached the needle, so the caller can tap it next. */
 #define REVEAL_STEP_PX 192.0f
 #define REVEAL_MAX_STEPS 40u
+
+/* Move the page to a stated offset and repaint. Offsets past the document's
+ * height clamp back to its end: the helper does not know the content height, so
+ * it states the number and lets the next build put it through the scroller's own
+ * inset. */
+static bool page_scroll_to(float offset) {
+    cf_scroll *held = cf_scroll_of(&session, cf_intern_text(&session.names, "page"));
+
+    if (held == NULL) {
+        printf("    FAIL %s:%d: the page has no scroller to walk\n", __FILE__, __LINE__);
+        cf_failures++;
+        return false;
+    }
+
+    held->offset = offset;
+
+    cf_command_list list = {0};
+    cf_frame_run(&session, build, current_size(), 1.0f / 60.0f, &list);
+    record_frame(&list);
+    return true;
+}
 
 static bool reveal_to(const char *needle, uint32_t max_steps) {
     if (max_steps > REVEAL_MAX_STEPS) {
@@ -542,34 +630,17 @@ static bool reveal_to(const char *needle, uint32_t max_steps) {
         start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
     }
 
-    /* If the needle is already visible, no walking needed. */
-    if (page_shows(needle)) {
+    /* If the needle is already reachable, no walking needed. */
+    if (page_reveals(needle)) {
         return true;
     }
 
-    cf_name page_key = cf_intern_text(&session.names, "page");
-
     for (uint32_t n = 1u; n <= max_steps; ++n) {
-        cf_scroll *held = cf_scroll_of(&session, page_key);
-
-        if (held == NULL) {
-            printf("    FAIL %s:%d: the page has no scroller to walk\n", __FILE__, __LINE__);
-            cf_failures++;
+        if (!page_scroll_to((float)n * REVEAL_STEP_PX)) {
             return false;
         }
 
-        /* Offsets past the document's height clamp back to its end; the
-         * helper does not know the content height, so it hands the number
-         * to cf_scroll_clamp through the same widget path the wheel takes.
-         * Simpler: state the offset directly and let the next build clamp
-         * it into its layout by way of the scroller's own inset. */
-        held->offset = (float)n * REVEAL_STEP_PX;
-
-        cf_command_list list = {0};
-        cf_frame_run(&session, build, current_size(), 1.0f / 60.0f, &list);
-        record_frame(&list);
-
-        if (page_shows(needle)) {
+        if (page_reveals(needle)) {
             return true;
         }
     }
@@ -642,10 +713,15 @@ static void a_switched_off_button_takes_no_click(void) {
 }
 
 static void a_focused_field_takes_what_the_keyboard_wrote(void) {
-    const cf_event probe[] = {
-        (cf_event){.type = CF_EVENT_QUIT},
-    };
-    run_session(current_size(), probe, 1u);
+    /* One session for the whole case: the reveal moves what the page shows, so the box
+     * hunted and the point pressed have to come from the same scrolled frame. */
+    start_session(current_size());
+
+    if (!reveal_to("the buffer holds", REVEAL_MAX_STEPS)) {
+        CF_CHECK(false, "the field's echo line can be reached on the page");
+        end_session();
+        return;
+    }
 
     /* The caption carries the buffer's bytes, so it is hunted by prefix; the
      * field states its height rather than measuring an empty buffer, so its
@@ -656,6 +732,7 @@ static void a_focused_field_takes_what_the_keyboard_wrote(void) {
     CF_CHECK(found, "the field's echo line is on the page");
 
     if (!found) {
+        end_session();
         return;
     }
 
@@ -665,6 +742,7 @@ static void a_focused_field_takes_what_the_keyboard_wrote(void) {
     CF_CHECK(found, "the entry box is painted above its own echo");
 
     if (!found) {
+        end_session();
         return;
     }
 
@@ -673,22 +751,192 @@ static void a_focused_field_takes_what_the_keyboard_wrote(void) {
     const float x = field.x + 30.0f;
     const float y = field.y + field.height / 2.0f;
 
-    cf_event hands[8];
-    uint32_t at = 0u;
+    step(press_at(x, y));
+    step(release_at(x, y));
+    step(typed_text("hello"));
+    step(typed_text(" world"));
+    step(key_down(CF_KEY_BACKSPACE));
+    step(move_to(x, y));
 
-    hands[at++] = press_at(x, y);
-    hands[at++] = release_at(x, y);
-    hands[at++] = typed_text("hello");
-    hands[at++] = typed_text(" world");
-    hands[at++] = key_down(CF_KEY_BACKSPACE);
-    hands[at++] = move_to(x, y);
-    hands[at++] = (cf_event){.type = CF_EVENT_QUIT};
-
-    run_session(current_size(), hands, at);
+    /* The shell's two answers are read as the session closes, so the close comes first:
+     * what the last frame asked for is what the case then checks. */
+    end_session();
 
     CF_CHECK(typed.length == 10u, "five plus six minus the deleted scalar is ten bytes");
     CF_CHECK(memcmp(typed_bytes, "hello worl", 10) == 0, "and they are the bytes typed");
     CF_CHECK(last_cursor == CF_CURSOR_TEXT, "and the pointer over the field asks for the I-beam");
+    CF_CHECK(last_text, "and the field the press focused asks the device for written text");
+}
+
+/*
+ * The clipboard the page is handed, scripted: the bytes the field's chords write
+ * and read, so the case checks against a desk it owns rather than against whatever
+ * the machine running it happens to hold.
+ */
+typedef struct scripted_board {
+    char text[32];
+    uint32_t length;
+} scripted_board;
+
+static cf_string script_read(void *user_data, char *out, uint32_t capacity) {
+    scripted_board *board = user_data;
+    cf_string answer = {.chars = NULL, .length = board->length};
+
+    if (out != NULL && capacity > 0u) {
+        const uint32_t taken = board->length < capacity ? board->length : capacity;
+        memcpy(out, board->text, taken);
+        answer = (cf_string){.chars = out, .length = taken};
+    }
+
+    return answer;
+}
+
+static bool script_write(void *user_data, cf_string utf8) {
+    scripted_board *board = user_data;
+
+    if (utf8.chars == NULL || utf8.length > sizeof board->text) {
+        return false;
+    }
+
+    memcpy(board->text, utf8.chars, utf8.length);
+    board->length = utf8.length;
+
+    return true;
+}
+
+static void script_holds(scripted_board *board, const char *run) {
+    board->length = (uint32_t)strlen(run);
+    memcpy(board->text, run, board->length);
+}
+
+/*
+ * The field in the page answers the three chords through the clipboard its host
+ * named: the wiring the SDL shell runs on, checked here because a page built with a
+ * context that never got the pair would type fine and move nothing.
+ */
+static void the_gallery_field_trades_bytes_with_the_host_it_names(void) {
+    scripted_board board = {0};
+    const cf_clipboard clipboard = {
+        .read = script_read, .write = script_write, .user_data = &board};
+
+    start_session(current_size());
+    session.clipboard = &clipboard;
+
+    if (!reveal_to("the buffer holds", REVEAL_MAX_STEPS)) {
+        CF_CHECK(false, "the field's echo line can be reached on the page");
+        end_session();
+        return;
+    }
+
+    bool found = false;
+    const cf_rect echo = find_text_prefix("the buffer holds", &found);
+
+    CF_CHECK(found, "the field's echo line is on the page");
+
+    if (!found) {
+        end_session();
+        return;
+    }
+
+    field_echo_y = echo.y;
+    const cf_rect field = find_fill_rect(accept_field_box, &found);
+
+    CF_CHECK(found, "the entry box is painted above its own echo");
+
+    if (!found) {
+        end_session();
+        return;
+    }
+
+    typed.length = 0u;
+
+    const float x = field.x + 30.0f;
+    const float y = field.y + field.height / 2.0f;
+
+    step(press_at(x, y));
+    step(release_at(x, y));
+    step(typed_text("hello"));
+    step(shift_arrow(CF_KEY_LEFT));
+    step(shift_arrow(CF_KEY_LEFT));
+    step(chord('c', (uint32_t)CF_MOD_CONTROL));
+
+    CF_CHECK(board.length == 2u && board.text[0] == 'l' && board.text[1] == 'o',
+             "the chord puts the field's selection on the desk the page was given");
+    CF_CHECK(typed.length == 5u, "and copy takes no byte out of the buffer");
+
+    step(chord('x', (uint32_t)CF_MOD_CONTROL));
+
+    CF_CHECK(typed.length == 3u, "cut drops the bytes the host agreed to hold");
+
+    script_holds(&board, " world");
+    step(chord('v', (uint32_t)CF_MOD_CONTROL));
+
+    CF_CHECK(typed.length == 9u && memcmp(typed_bytes, "hel world", 9) == 0,
+             "and paste writes what the host holds over what the field had");
+
+    end_session();
+}
+
+/*
+ * The same field walked back. Every step is its own frame, so this is the case that
+ * says the history rides the keyed block rather than the arena a frame ends in: a page
+ * that rebuilt the field and lost the ring would type fine and undo nothing.
+ */
+static void the_gallery_field_walks_its_own_typing_back(void) {
+    start_session(current_size());
+
+    if (!reveal_to("the buffer holds", REVEAL_MAX_STEPS)) {
+        CF_CHECK(false, "the field's echo line can be reached on the page");
+        end_session();
+        return;
+    }
+
+    bool found = false;
+    const cf_rect echo = find_text_prefix("the buffer holds", &found);
+
+    CF_CHECK(found, "the field's echo line is on the page");
+
+    if (!found) {
+        end_session();
+        return;
+    }
+
+    field_echo_y = echo.y;
+    const cf_rect field = find_fill_rect(accept_field_box, &found);
+
+    CF_CHECK(found, "the entry box is painted above its own echo");
+
+    if (!found) {
+        end_session();
+        return;
+    }
+
+    typed.length = 0u;
+
+    const float x = field.x + 30.0f;
+    const float y = field.y + field.height / 2.0f;
+
+    step(press_at(x, y));
+    step(release_at(x, y));
+    step(typed_text("hello"));
+    step(typed_text(" world"));
+
+    CF_CHECK(typed.length == 11u, "the page holds what the two runs typed");
+
+    step(chord('z', (uint32_t)CF_MOD_CONTROL));
+
+    CF_CHECK(typed.length == 5u && memcmp(typed_bytes, "hello", 5) == 0,
+             "a chord in a later frame walks the earlier run back out");
+
+    step(chord('z', (uint32_t)CF_MOD_CONTROL));
+
+    CF_CHECK(typed.length == 0u, "and one more reaches where the typing started");
+
+    step(chord('y', (uint32_t)CF_MOD_CONTROL));
+
+    CF_CHECK(typed.length == 5u, "and the key beside it comes forward to where the walk stood");
+
+    end_session();
 }
 
 static void the_narrow_button_pins_the_well_and_the_lines_follow(void) {
@@ -764,6 +1012,135 @@ static void the_panel_keeps_its_own_wheel_and_reveals_its_rows(void) {
     bool row_shown = false;
     (void)find_text_prefix("box", &row_shown);
     CF_CHECK(row_shown, "the pane still paints a row after its wheel");
+}
+
+/* The pane's scrollbar track: the one painted box exactly as wide and as tall as
+ * the bar the thumb rides, which is what turns the thumb's own numbers into a
+ * point on the page. */
+static bool accept_track(const cf_command *command) {
+    return fabsf(command->rect.width - PANEL_TRACK) < 0.5f &&
+           fabsf(command->rect.height - PANEL_VIEWPORT) < 0.5f;
+}
+
+static float pane_offset(void) {
+    const cf_scroll *held = panel_scroll(&session);
+
+    return held != NULL ? held->offset : -1.0f;
+}
+
+/* The bar's track as the stream paints it. */
+static bool track_rect(cf_rect *out) {
+    bool found = false;
+    const cf_rect track = find_fill_rect(accept_track, &found);
+
+    if (found) {
+        *out = track;
+    }
+
+    return found;
+}
+
+/* The thumb as it stands this frame, in the page's coordinates: the bar's own
+ * numbers, laid on the track the stream shows. */
+static bool thumb_rect(cf_rect *out) {
+    cf_rect track;
+
+    if (!track_rect(&track)) {
+        return false;
+    }
+
+    const cf_rect thumb = cf_scrollbar_thumb(panel_bar(), pane_offset());
+
+    *out = (cf_rect){track.x, track.y + thumb.y, thumb.width, thumb.height};
+    return true;
+}
+
+/* The point a press has to land on for the thumb to take it. */
+static cf_point thumb_grip(cf_rect thumb) {
+    return (cf_point){thumb.x + thumb.width / 2.0f, thumb.y + thumb.height / 2.0f};
+}
+
+/* Walk the page until the whole bar lies inside the window, and hand back the
+ * thumb as that frame paints it. A row being reachable is not enough: the thumb
+ * rides below it and slides as the pane moves, and cf_hit_test honours the page's
+ * clip, so a press on the part the fold cuts off lands on nothing. */
+static bool reveal_thumb(cf_rect *out) {
+    for (uint32_t n = 0u; n <= REVEAL_MAX_STEPS; ++n) {
+        cf_rect track;
+
+        if (track_rect(&track) && reaches_pointer(track) && thumb_rect(out)) {
+            return true;
+        }
+
+        if (!page_scroll_to((float)(n + 1u) * REVEAL_STEP_PX)) {
+            return false;
+        }
+    }
+
+    CF_CHECK(false, "no step brings the whole bar inside the window");
+    return false;
+}
+
+/* The thumb is the one box on the page that keeps a drag of its own between the
+ * press and the release, so it is the box a cancellation has to reach: the pane
+ * stops following a pointer the window lost, and takes the next one it is given. */
+static void a_lost_pointer_ends_the_drag_the_thumb_held(void) {
+    /* A session of its own: the pane's offset is state the previous case walked,
+     * and a thumb dragged to the bottom of its track is not the one this case
+     * presses. */
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    /* The walk stops on the bar rather than on a row, so that both drags this case
+     * runs press a thumb the window still shows. */
+    cf_rect thumb;
+
+    if (!reveal_thumb(&thumb)) {
+        end_session();
+        return;
+    }
+
+    const cf_point grip = thumb_grip(thumb);
+    const float start = pane_offset();
+
+    step(press_at(grip.x, grip.y));
+    step(move_to(grip.x, grip.y + 40.0f));
+
+    const float dragged = pane_offset();
+
+    CF_CHECK(dragged > start, "the drag walked the pane");
+
+    step((cf_event){.type = CF_EVENT_POINTER_CANCEL, .position = {grip.x, grip.y + 40.0f}});
+
+    /* The pointer travelling back over the thumb is not a hand still holding it.
+     * The drag ran from `grip`, so one that had outlived the cancellation would
+     * push the pane by the whole distance from that first point rather than by
+     * nothing. The thumb slid down with the offset, so its lower edge is one
+     * half-height below where the drag left its middle. */
+    step(move_to(grip.x, grip.y + 40.0f + thumb.height / 2.0f - 4.0f));
+
+    CF_CHECK(fabsf(pane_offset() - dragged) < 1.0f,
+             "a pointer the window lost leaves the pane where it was");
+
+    /* The widget is not wedged by the cancellation: a press that starts after it
+     * drags again. The thumb slid with the offset, so it is gripped afresh. */
+    if (!thumb_rect(&thumb)) {
+        CF_CHECK(false, "the thumb is still painted after the cancellation");
+        end_session();
+        return;
+    }
+
+    const cf_point again = thumb_grip(thumb);
+
+    step(press_at(again.x, again.y));
+    step(move_to(again.x, again.y + 40.0f));
+
+    CF_CHECK(pane_offset() > dragged, "and the thumb answers a drag that starts after it");
+
+    /* Letting go ends the second drag the ordinary way, so the session hands on no
+     * hold the next case would have to fight. */
+    step(release_at(again.x, again.y + 40.0f));
+
+    end_session();
 }
 
 static void the_list_builds_only_the_rows_the_viewport_shows(void) {
@@ -845,6 +1222,78 @@ static void a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands(void)
     CF_CHECK(tween != NULL && tween->to >= SLIDE_TRAVEL - 0.01f,
              "the press aimed the tween at the far end");
     CF_CHECK(page_shows("bring it back"), "the button now offers the way home");
+}
+
+/* Chapter ten, and the ring the whole page is in: from a cold start the first
+ * Tab stands the keyboard on the page's first control, the walk steps past the
+ * chip that is switched off, reverse Tab walks back, and both the keys that ask
+ * reach the chip the walk stopped on. One pointer press starts the chapter - the
+ * rest of the session never touches the mouse. */
+static void the_keyboard_walks_the_page_and_asks_where_it_stands(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    step(tab_key(false));
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(*click_count(&session) == 1u,
+             "a Tab from no focus stands on the first control the build wrote");
+
+    if (!reveal_to("chip one", 40u)) {
+        return;
+    }
+
+    tap("chip two");
+    CF_CHECK(page_reads("the keyboard last asked: chip two"), "the click answered through the row");
+
+    step(tab_key(false));
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(page_reads("the keyboard last asked: chip three"),
+             "the walk stepped past the switched-off chip and the key asked where it landed");
+
+    step(tab_key(true));
+    step(key_down(CF_KEY_SPACE));
+
+    CF_CHECK(page_reads("the keyboard last asked: chip two"),
+             "reverse Tab walks back and the space bar asks the same way Enter does");
+
+    /* Three steps forward from the second chip: the third, the page's own way out at
+     * the end of the document, and one past it - the ring wraps to its first box, the
+     * only control whose ask moves the count the first chapter keeps. */
+    step(tab_key(false));
+    step(tab_key(false));
+    step(tab_key(false));
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(*click_count(&session) == 2u, "a walk off the end of the page returns to its start");
+    CF_CHECK(!cf_frame_takes_text(&session),
+             "and the box it stopped on takes the keyboard without asking for one to show");
+
+    end_session();
+}
+
+/* The last chapter's button is the page's own way out. This harness is not a shell -
+ * it runs the pipeline itself and never leaves on the ask - which is exactly why the
+ * ask is readable here: it belongs to the context, not to whoever owns the window. */
+static void the_page_can_ask_the_shell_to_leave(void) {
+    start_session(current_size());
+
+    /* Revealed by the line rather than the button: the line is under it, so a step
+     * that reaches the line has the button well inside what a pointer can hit. */
+    if (!reveal_to("nothing asked yet", REVEAL_MAX_STEPS)) {
+        end_sessions();
+        return;
+    }
+
+    CF_CHECK(!cf_quit_requested(&session), "the chapters above the last one ask for nothing");
+
+    if (tap("end the run")) {
+        CF_CHECK(cf_quit_requested(&session), "the press left the ask on the context");
+        CF_CHECK(page_reads("the page has asked to be done"),
+                 "and the chapter reads the ask back in its own line");
+    }
+
+    end_sessions();
 }
 
 static void a_narrow_window_reflows_without_spilling_geometry(void) {
@@ -1002,13 +1451,18 @@ int main(void) {
     CF_RUN(a_click_counts_and_a_clear_ends_the_count);
     CF_RUN(a_switched_off_button_takes_no_click);
     CF_RUN(a_focused_field_takes_what_the_keyboard_wrote);
+    CF_RUN(the_gallery_field_trades_bytes_with_the_host_it_names);
+    CF_RUN(the_gallery_field_walks_its_own_typing_back);
     CF_RUN(the_narrow_button_pins_the_well_and_the_lines_follow);
     CF_RUN(the_wheel_walks_the_page_it_lands_on);
     CF_RUN(the_panel_keeps_its_own_wheel_and_reveals_its_rows);
+    CF_RUN(a_lost_pointer_ends_the_drag_the_thumb_held);
     CF_RUN(the_list_builds_only_the_rows_the_viewport_shows);
     CF_RUN(the_chips_leave_their_number_in_the_state_the_build_reads);
     CF_RUN(the_badge_switch_moves_it_and_the_logo_still_paints);
     CF_RUN(a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands);
+    CF_RUN(the_keyboard_walks_the_page_and_asks_where_it_stands);
+    CF_RUN(the_page_can_ask_the_shell_to_leave);
     CF_RUN(a_narrow_window_reflows_without_spilling_geometry);
     CF_RUN(a_bigger_output_still_bounds_every_box);
     CF_RUN(the_inspector_lays_its_numbers_over_the_page);

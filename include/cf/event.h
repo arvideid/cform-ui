@@ -19,7 +19,17 @@ typedef enum cf_event_type {
     /* What the keyboard produced rather than which key moved: the shift, caps
      * lock, layout and input method that turn a key into a letter are the
      * device's business, and this is the answer they settled on. */
-    CF_EVENT_TEXT
+    CF_EVENT_TEXT,
+    /*
+     * The hand let go without letting go: the window lost the pointer to another
+     * one, a touch slid off the surface, a grab was taken elsewhere. The press and
+     * the capture it booked end here rather than at a release, and nothing is
+     * clicked - a pointer that vanished cannot have come up inside a rect. A box
+     * that kept its own state between the press and the release reads this the way
+     * it reads the release, because the difference between the two is not its to
+     * know.
+     */
+    CF_EVENT_POINTER_CANCEL = 8
 } cf_event_type;
 
 typedef enum cf_cursor { CF_CURSOR_DEFAULT, CF_CURSOR_POINTER, CF_CURSOR_TEXT } cf_cursor;
@@ -29,7 +39,12 @@ typedef enum cf_cursor { CF_CURSOR_DEFAULT, CF_CURSOR_POINTER, CF_CURSOR_TEXT } 
  * key stays the device's business: the backend turns its codes into these, and a
  * key with no word here keeps its platform number, which no widget reads. A key
  * that types a character types it as a text event, so nothing here names a
- * letter. The numbers are the agreement a backend and a build share, so a value
+ * letter. The letters have one door left open for them: a key down for a Latin
+ * letter carries the number of its lowercase ASCII code, which is the number every
+ * platform this framework reaches already agrees on and which shift only moves
+ * between the two cases of it. That is what lets a field answer Ctrl+C without
+ * knowing what any device calls the C key. A backend whose codes differ maps them
+ * onto these. The numbers are the agreement a backend and a build share, so a value
  * is appended and never renumbered.
  */
 typedef enum cf_key {
@@ -47,7 +62,12 @@ typedef enum cf_key {
     CF_KEY_TAB = 11,
     /* The shell's own key: nothing in the tree dispatches it, the loop that
      * owns the inspector reads it and toggles the frame's numbers. */
-    CF_KEY_F12 = 12
+    CF_KEY_F12 = 12,
+    /* The space bar. It is named because a control reads it as an ask to act, the
+     * way a pointer release inside its rect is; what a field types is still the
+     * text event the device sends beside it, so naming the key borrows nothing
+     * from the character. */
+    CF_KEY_SPACE = 13
 } cf_key;
 
 /*
@@ -106,8 +126,8 @@ void cf_stop(cf_event *event);
 
 /*
  * Holds the pointer on the node whose handler calls this: moves and the
- * release keep arriving here until a release is dispatched, wherever the
- * pointer went.
+ * release keep arriving here until a release or a cancellation is dispatched,
+ * wherever the pointer went.
  */
 void cf_capture(cf_event *event);
 

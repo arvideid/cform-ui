@@ -6,20 +6,24 @@ of that agreement each side was built against. This file is that agreement
 between cform and a device.
 
 `cf/backend.h` is the only place the engine touches a window, a GPU, a font file
-or a mouse. It is one struct of six function pointers, and nothing else crosses
+or a mouse. It is one struct of eight function pointers, and nothing else crosses
 the boundary in either direction — which is how the engine runs headless in tests
-and in a browser. If you only want to *use* cform, you can stop here.
+and in a browser. Four are the engine's to call: `submit`, `present`,
+`poll_event` and `surface`. Four are the host's: the two uploads, the release and
+the teardown, which a backend fills in but never waits to be asked for. If you
+only want to *use* cform, you can stop here.
 
 ```
 engine ──submit──▶ shapes ──▶ backend ──▶ screen
        ◀─poll──── input  ◀──── size ──── device
 ```
 
-## The six functions
+## The eight functions
 
 ```c
 typedef struct cf_backend {
     uint32_t abi_version;   /* must equal CF_BACKEND_ABI_VERSION */
+    uint32_t size;          /* must equal sizeof(cf_backend) as you compile it */
     void *user_data;        /* your state; the engine never reads it */
     void (*submit)(void *user_data, const cf_command *commands, uint32_t count);
     void (*present)(void *user_data);
@@ -28,6 +32,8 @@ typedef struct cf_backend {
     bool (*poll_event)(void *user_data, cf_event *out);
     cf_size (*surface)(void *user_data);
     bool (*load_image)(void *user_data, const char *path, cf_image_content *out);
+    void (*release_texture)(void *user_data, uint32_t texture);
+    void (*destroy)(void *user_data);
 } cf_backend;
 ```
 
@@ -42,14 +48,31 @@ pointer that you allocate.
 | `poll_event` | Copy one waiting input event into `out`, say whether there was one | Yes — the page runs but nothing is clickable |
 | `surface` | How big the output is, in logical points | Yes — the page lays out against zero space |
 | `load_image` | Decode a file, upload it, name its texture and its extent | Yes — the app uploads its own pixels through `create_texture` |
+| `release_texture` | Hand back the bytes behind an id the page stopped showing (the host calls it) | Yes — a backend that keeps every upload says so by leaving it NULL |
+| `destroy` | Free the backend's own state: the uploads still held, the window, the bytes beside them (the host calls it once the shell has returned) | Yes — a backend with no state of its own has nothing to free |
 
 There is no error code to return, and no callback from the engine into your code
-beyond these six. A backend that can't open its window returns a struct whose
-functions do nothing and logs the reason once on `CF_LOG_BACKEND`. `abi_version`
-catches a mismatched library: a stream read with the wrong layout draws *wrong*
-rather than failing, so `cf_app_run` compares the number before the first frame
-and idles if it disagrees. A program calling `cf_frame_run` itself has to make
-that comparison.
+beyond the four it calls. A backend that can't open its window returns a struct whose
+functions do nothing and logs the reason once on `CF_LOG_BACKEND`. The two numbers at
+the front catch a mismatched library: `abi_version` is the revision you were built
+against and `size` is how big the struct was where you compiled. Either one is enough
+to fail, and they catch different mistakes — a porter can copy a number and get the
+layout wrong, and a library can be the layout you expect with a number you never saw.
+A stream read with the wrong layout draws *wrong* rather than failing, so `cf_app_run`
+checks both before the first frame and idles if either disagrees. A program calling
+`cf_frame_run` itself has to make that comparison.
+
+A capability is advertised by the function that would provide it: you test the
+pointer and a NULL means this backend does not offer that service. That is why only
+`submit`, `present` and `surface` have to be filled — the rest are optional by their
+own value. A separate table of bits saying the same thing would be a second answer
+to keep in agreement, so there isn't one yet. Bits earn their place when a single
+call has to speak for several services at once, which is what `set_cursor` came
+closest to — it cannot say *which* shapes this desk draws. It does not have to: a
+shape the platform will not make is refused by the platform, the pointer keeps the
+shape it had, and the caller has nothing to do differently. Until a service needs
+one call to mean several things, every one of the ten slots is asked directly, and
+the host's own clipboard pair below answers for itself by refusing.
 
 ## What you may keep, and what you must copy
 
@@ -60,13 +83,52 @@ that comparison.
   `text.length` is how far it goes.
 - `cf_command.font` outlives every frame. Fonts belong to the theme, not the page.
   Never free one.
-- `create_texture` ids stay valid as long as your state does. **Zero means "no
-  texture"** — a drawable answer, not an error. A shape naming an id you don't know
-  draws nothing.
-- A texture is never handed back. Nothing above this boundary knows how to free
-  one, so an image is loaded once and kept, and a port that wants to unload one
-  needs a slot the engine can call — there isn't one yet.
+- `create_texture` ids are yours until `release_texture` takes one back. **Zero
+  means "no texture"** — a drawable answer, not an error. An id past every upload,
+  and one just retired, are the same ask and the same nothing: a shape naming
+  either draws no pixels.
+- A retired id may be handed out again by the next upload. That is what the slot is
+  for — a screen that loads images as it goes would otherwise grow one texture per
+  visit forever — and it is why a retired id has to draw nothing rather than
+  whatever the number came to mean.
+- **Release only what no frame can still name.** A backend that defers its drawing
+  past `submit` (a queue, a display list built for later) keeps the textures that
+  stream named until it has drawn them, and only then lets a release destroy them.
+  Nothing above this boundary can see that queue, so the duty is the backend's.
+- **An upload is a promise about a buffer.** The caller states a width, a height and
+  where the RGBA8888 bytes start, and the backend reads `width * height * 4` of them.
+  A side of zero, absent pixels and a size no device could carry are therefore refused
+  with 0 rather than half-uploaded: a width large enough to wrap the row stride turns
+  the copy into a read past whatever the caller had. `cf_backend_sdl` caps a side at
+  16384 and logs the ones it turns away, because the dimensions a decoded file states
+  are not a choice the host made.
+- `destroy` is the host's, not the shell's: `cf_app_run` borrows the backend and
+  hands it back, so a window outlives the loop unless the host closes it.
+- A teardown gives back only what the backend took. If starting it found the
+  platform already running, leaving the platform running is the right half of the
+  job: a host that had its renderer up before your window opened does not expect
+  that window to shut the subsystem down on its way out.
 - `user_data` is never read by the engine. It's yours.
+
+## When the output goes away
+
+A reset driver, a removed adapter and a window the desktop closed under you all look
+the same from the draw path: the frame you made is not on screen, and the next one
+will not be either. The contract does not ask a backend to win the device back — the
+device belongs to the host — but it does ask three things of it:
+
+- Say it once on `CF_LOG_BACKEND`, not once per shape or per frame.
+- Draw nothing after it. A stream pushed at an output that refuses frames costs a
+  failing call per command and keeps showing the screen the last frame it took.
+- Keep answering `release_texture` and `destroy`. A host that cannot finish a
+  teardown is left holding bytes with no route to them.
+
+`cf_backend_sdl` takes a refused `SDL_RenderPresent` as the signal: it stops drawing,
+answers 0 to an upload, and lets the release and the teardown run as normal. A loss
+that shows up only as a failed draw, never a failed present, is not detected — no
+test in this repository can make SDL refuse a frame, so that half stays a desktop
+case for a person and a window. Recovery in every case is the host's: destroy the
+backend, open a new one, upload again.
 
 ## Everything is in points, not pixels
 
@@ -126,18 +188,37 @@ so the engine drains the queue every frame and nothing piles up while a window
 sits idle. Map your device's input onto `cf_event_type` and nothing else:
 
 - `CF_EVENT_QUIT` closes the loop; it never reaches the tree.
+- The other way a run ends comes from inside the page rather than from your device: a
+  control asks through its context (`cf_request_quit`) and `cf_app_run` leaves after the
+  frame that answered the press. Nothing about your backend changes - a host that runs
+  the pipeline itself reads `cf_quit_requested` and decides what the ask is worth.
 - The engine uses **F12** — `CF_KEY_F12` — for its own inspector, before your page
   sees it.
 - A key event carries one of the `cf_key` numbers, not your platform's. Map
-  backspace, enter, the four arrows, home, end, delete, escape, tab and F12 onto
-  them. A key you have no word for keeps its own number, which no widget reads,
-  and a key that types a character types it through `CF_EVENT_TEXT` — so letters
-  never need mapping, and a widget never guesses what a keycode spelled.
+  backspace, enter, the four arrows, home, end, delete, escape, tab, the space
+  bar and F12 onto them. A key you have no word for keeps its own number, which
+  no widget reads, and a key that types a character types it through
+  `CF_EVENT_TEXT` — so letters never need mapping, and a widget never guesses
+  what a keycode spelled.
+- The space bar is the one key that does both jobs: report `CF_KEY_SPACE` while the
+  key is down and let the text event carry the character it typed. A control reads
+  the first as an ask to act, a field reads the second as a space, and neither is
+  confused because the two events say which of them they are.
 - `cf_event.mods` carries the `cf_mod` bits held when the key went down: it is how
   a field learns that shift meant "extend the selection" rather than "type a
   capital". Report zero if you would rather not track it, and the widgets that
   read it see no modifier, which is honest.
+- `cf_event.key` is one of the `cf_key` numbers, and a Latin letter's key down is its
+  lowercase ASCII code — the agreement `event.h` states and the reason a field can
+  answer Ctrl+C without a device's key table. The modifier bits say which of Control
+  and the platform's command key were with it.
 - Pointer positions must be in points.
+- A pointer that went away without letting go — the window lost it to another
+  one, a touch slid off the surface — is a `CF_EVENT_POINTER_CANCEL` rather than
+  an up. It ends the press and the capture that press booked, and clicks nothing:
+  a pointer that vanished cannot have come up inside a box. The SDL shell reports
+  one when its window loses focus; a port that reports nothing leaves the page
+  holding a press no hand is making.
 - `present` may collect your platform's events but must not empty the queue: a
   click landing during a frame has to survive to the next `poll_event`.
 
@@ -150,12 +231,93 @@ the same object. `cf_command.font.handle` is whatever your own font constructor
 made, so a port pairs the two (`cf_font_sdl` goes with `cf_backend_sdl`). A handle
 from a different backend means nothing to you, and a NULL handle draws nothing.
 
+A font is the host's, and the constructor has a pair: nothing in the framework
+closes one, so `cf_font_sdl_close` is the host handing back what its own open took,
+and it leaves the zero struct behind so a page still naming that font measures and
+draws nothing instead of reading through bytes that stopped being one. Close fonts
+before you call `destroy` — a font sits on the platform, and the teardown may be the
+thing that stops it.
+
 This split is why text layout is testable with no window: the tests answer the
 same three questions with fixed numbers.
 
+## The clipboard
+
+Copy, cut and paste move bytes between a widget and the machine. The pair a widget
+reaches for is **not** a `cf_backend` slot: it is a `cf_clipboard` the host owns and
+names in its `cf_app_config`, which the shell hands to the context unchanged. A
+drawing backend and a clipboard have nothing to say to each other — a shell that
+draws into one window may be asked to put bytes somewhere else entirely — so the
+seam sits where a widget can reach it rather than under the command stream.
+
+Two rules make a port:
+
+- `read(user_data, out, capacity)` copies what fits into the caller's buffer and
+  answers a `cf_string` pointing into it. Asked with no buffer it answers the length
+  alone, which is how a field pays for a whole run once instead of guessing a size.
+  Bytes past the capacity drop at the edge of a scalar: cut a UTF-8 sequence in the
+  middle and the reader is handed half a character it cannot decode.
+- `write(user_data, utf8)` is handed borrowed bytes and answers whether they were
+  kept. Copy what you mean to keep past the call.
+
+A refusal is the ordinary answer — nothing on the desk, a picture instead of text,
+the platform saying no — so `read` answers a run of none, `write` answers false, and
+the field keeps its selection. Nothing reports it. A port with nowhere to put bytes
+leaves the pair out and the keys ask for nothing, which is better than pretending.
+
+`cf_clipboard_sdl()` is the desktop's. It keeps no state between calls: SDL hands
+over bytes SDL allocated, they are copied, and `SDL_free` returns them — the one call
+in the tree that gives memory back to the platform rather than to `src/base`.
+
+## The pointer shape
+
+`cf_frame_cursor` answers what the hand is over — the pointing hand over a box that
+acts, the I-beam over a field, the arrow elsewhere — and `cf_app_run` puts that answer
+on `set_cursor`. Three things a port can rely on:
+
+- **Only a moved answer arrives.** The shell remembers the shape it last handed over
+  and asks again when the frame disagrees, so a page the pointer is resting on costs
+  no platform call per frame. A backend may still keep its own copy of the last shape
+  if the underlying call is expensive; nothing requires the second call to be a
+  different one.
+- **NULL is a normal backend.** An offscreen target, a recorder and a device with no
+  pointer at all leave the slot out, and the page loses nothing but the shape.
+- **A refused shape is not an error.** Ask for what the frame named; if the desk will
+  not make it, keep showing the one you have and say nothing. This is the one slot
+  where logging the refusal would be a line per hover.
+
+The shapes are the three `cf_cursor` names. A number that is not one of them — a
+value appended after your backend was written — is yours to treat as the default, and
+reading it as an index into a table is how that becomes a crash.
+
+## The written-text service
+
+`cf_frame_takes_text` answers whether the box holding the keyboard takes written text —
+true for a field the keyboard can reach, false for a button, for nothing focused, and
+for a field that has been switched off or hidden since — and `cf_app_run` puts that
+answer on `set_text_input`. This is the ask that shows a screen keyboard or opens an
+input method on the platforms that have them.
+
+- **Only a moved answer arrives**, on the same terms as the shape above: the shell
+  tells the device what the frame answered when the answer changed, and a page the
+  keyboard is resting on costs no call per frame.
+- **The frame that placed the keyboard is the frame that asks.** The shell reads the
+  answer after a frame has run, so the box the user just reached is the one the device
+  is opened for; a build that moves focus by hand is answered in its own frame.
+- **NULL is a normal backend.** A recorder, an offscreen target and a platform whose
+  text arrives whatever it is told leave the slot out. The words still reach the field
+  as `CF_EVENT_TEXT` either way — this slot is about showing the user a way to type, not
+  about receiving it.
+
+A backend that starts its window accepting text should keep doing it when the slot is
+not there, since an older host never asks. Where the slot *is* there, expect the first
+frame's answer to arrive whether or not it matches what you opened with: the shell
+guesses nothing about a device it has not spoken to, and a page that opens focused on a
+field would otherwise have no way to say so.
+
 ## Porting, in order
 
-1. Fill the struct, set `abi_version`, keep your state in `user_data`.
+1. Fill the struct, set `abi_version` and `size`, keep your state in `user_data`.
 2. `submit`: clear, walk front to back, map each kind onto your fill / stroke /
    glyph-run / textured-quad call, scaled by pixel density, each one under the
    scissor its `clip` names.
@@ -168,14 +330,29 @@ same three questions with fixed numbers.
    answer the extent in points. `cf_backend_sdl` reads BMP because SDL already
    does; a port with a wider decoder is the reason the slot exists. Answer false
    for a file you cannot read and leave `*out` alone.
-8. A font constructor whose table measures and whose handle your `submit` can
-   draw.
-9. Add a CMake target beside `cf_backend_sdl`, behind its own option, linking
-   `cf_paint cf_text` and your device library. Only `src/backend/*/` and
-   `src/app/` may name a platform header.
+8. `release_texture`, once your device can hand bytes back: destroy what the id
+   named and mark the slot free, so the number can be handed out again. Then
+   `destroy`, which tears down every upload still held, the window and your own
+   state — last-opened first, because a window that outlives its renderer is a
+   use-after-free the other way round. Both are the host's to call, so a page like
+   `examples/gallery.c` is the pattern: upload before the loop, release and destroy
+   after it.
+9. `set_cursor` and `set_text_input`, the two asks the frame answers for the device
+   rather than for the picture: show the shape the page named or refuse it, open the
+   written-text service or shut it. Leave either one out on an output that has nothing
+   to show, and expect the shell to ask only when the answer moves.
+10. A font constructor whose table measures and whose handle your `submit` can
+    draw.
+11. Add a CMake target beside `cf_backend_sdl`, behind its own option, linking
+    `cf_paint cf_text` and your device library. Only `src/backend/*/` and
+    `src/app/` may name a platform header.
 
-`src/backend/headless/record.c` does two of the six and is a legal backend —
-that is the minimum.
+`src/backend/headless/record.c` does four of the ten and is a legal backend — the two a
+shell has to have, and the two device asks it keeps rather than acts on. It takes no
+uploads and keeps no device state, so its resource slots stay NULL; a host that releases
+through a backend has to ask the slot first either way. Keeping the shape and the
+written-text answer instead of showing them is how the app tests tell a decision the
+shell made from one nobody read.
 
 ## Checking your work
 

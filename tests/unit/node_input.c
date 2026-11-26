@@ -10,8 +10,10 @@ typedef struct recorder {
     int moves;
     int downs;
     int ups;
+    int cancels;
     int scrolls;
     int keys;
+    int activates;
     bool stop;
     bool capture;
     uint32_t last_target;
@@ -29,6 +31,9 @@ static void on_pointer(cf_event *event, void *user_data) {
         break;
     case CF_EVENT_POINTER_UP:
         seen->ups++;
+        break;
+    case CF_EVENT_POINTER_CANCEL:
+        seen->cancels++;
         break;
     case CF_EVENT_SCROLL:
         seen->scrolls++;
@@ -62,12 +67,40 @@ static void on_key(cf_event *event, void *user_data) {
     }
 }
 
+static void on_activate(cf_event *event, void *user_data) {
+    recorder *seen = user_data;
+
+    seen->activates++;
+    seen->last_target = event->target;
+
+    if (seen->stop) {
+        cf_stop(event);
+    }
+}
+
 static cf_node box(float width, float height, cf_event_fn pointer, void *pointer_data) {
     cf_node node = {.style = cf_style_default()};
     node.style.width = CF_PX(width);
     node.style.height = CF_PX(height);
     node.handlers.pointer = pointer;
     node.handlers.pointer_data = pointer_data;
+    return node;
+}
+
+/* A box that declares it takes the keyboard, the way cf_button and cf_field do.
+ * The cases that read focus ask for one: a plain box is a picture of a control,
+ * and the tests that press one prove the pointer alone cannot focus it. */
+static cf_node focus_box(float width, float height, cf_event_fn pointer, void *pointer_data) {
+    cf_node node = box(width, height, pointer, pointer_data);
+    node.focusable = true;
+    return node;
+}
+
+/* A box that edits the bytes under it, declared the way cf_field declares one:
+ * it takes the keyboard, and its role says what the keyboard is for. */
+static cf_node field_box(float width, float height, cf_event_fn pointer, void *pointer_data) {
+    cf_node node = focus_box(width, height, pointer, pointer_data);
+    node.role = CF_ROLE_FIELD;
     return node;
 }
 
@@ -170,6 +203,85 @@ static void the_cursor_names_the_pointer_only_over_a_handler(void) {
     cf_ctx_free(&ctx);
 }
 
+/*
+ * The frame's other device ask: whether the box holding the keyboard takes written
+ * text. Two gates answer it, and each one is a case of its own - the role, because
+ * a button takes keys without ever wanting a keyboard drawn for it, and the reach
+ * the keyboard has, because a field the user cannot tab back to has no business
+ * holding one up.
+ */
+static void only_a_reachable_field_asks_for_written_text(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder log = {0};
+    cf_node children[] = {
+        field_box(50.0f, 50.0f, on_pointer, &log),
+        focus_box(50.0f, 50.0f, on_pointer, &log),
+    };
+    cf_node root = box(200.0f, 200.0f, NULL, NULL);
+    root.children = children;
+    root.child_count = 2u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t field = child_slot(&ctx, 0u);
+    const uint32_t button = child_slot(&ctx, 1u);
+
+    CF_CHECK(!cf_frame_takes_text(NULL), "no context asks the device for nothing");
+    CF_CHECK(!cf_frame_takes_text(&ctx), "a page the keyboard has not reached wants no text");
+
+    cf_focus(&ctx, button);
+
+    CF_CHECK(cf_focused(&ctx, button), "a button takes the keyboard");
+    CF_CHECK(!cf_frame_takes_text(&ctx), "and still asks for no keyboard to be shown for it");
+
+    cf_focus(&ctx, field);
+
+    CF_CHECK(cf_frame_takes_text(&ctx), "the field's role is the ask");
+
+    /* Switched off where it stands: the node is still live, so only the keyboard's
+     * reach has changed - and with it the ask. */
+    children[0].disabled = true;
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    CF_CHECK(cf_focused(&ctx, field), "a box switched off under the keyboard keeps the focus");
+    CF_CHECK(!cf_frame_takes_text(&ctx), "and loses the ask for a keyboard with the reach");
+
+    /* Back on and hidden instead: the other way the same gate refuses. */
+    children[0].disabled = false;
+    children[0].style.display = CF_DISPLAY_NONE;
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    CF_CHECK(!cf_frame_takes_text(&ctx), "a field the layout dropped takes no text either");
+
+    children[0].style.display = CF_DISPLAY_FLEX;
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    CF_CHECK(cf_frame_takes_text(&ctx), "and the ask comes back with the box");
+
+    /* The field retires under the keyboard: the id the focus holds names no node,
+     * and an answer read from the slot that took its place would be a keyboard for
+     * whatever lives there now. */
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, NULL);
+
+    CF_CHECK(!cf_frame_takes_text(&ctx), "a retired field asks for nothing");
+
+    cf_ctx_free(&ctx);
+}
+
 static void a_press_marks_and_focuses_the_node_it_hit(void) {
     cf_ctx ctx;
 
@@ -179,7 +291,7 @@ static void a_press_marks_and_focuses_the_node_it_hit(void) {
 
     recorder child_log = {0};
     recorder root_log = {0};
-    cf_node children[] = {box(50.0f, 50.0f, on_pointer, &child_log)};
+    cf_node children[] = {focus_box(50.0f, 50.0f, on_pointer, &child_log)};
     cf_node root = box(200.0f, 200.0f, on_pointer, &root_log);
     root.children = children;
     root.child_count = 1u;
@@ -481,7 +593,96 @@ static void a_captured_pointer_keeps_its_events_until_the_release(void) {
     cf_ctx_free(&ctx);
 }
 
-static void a_key_reaches_the_focused_node_and_bubbles(void) {
+/* The hold a device cancels instead of releases: the window lost the pointer, so
+ * the release the capture was waiting for will not arrive. Ending the hold is what
+ * keeps the next press from landing on a node nobody is touching any more. */
+static void a_cancellation_ends_the_hold_a_release_would_have_ended(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder first = {0};
+    recorder second = {0};
+    recorder root_log = {0};
+    cf_node children[] = {
+        box(50.0f, 50.0f, on_pointer, &first),
+        box(50.0f, 50.0f, on_pointer, &second),
+    };
+    cf_node root = box(200.0f, 200.0f, on_pointer, &root_log);
+    root.children = children;
+    root.child_count = 2u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t left = child_slot(&ctx, 0u);
+
+    first.capture = true;
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
+    first.capture = false;
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 60.0f, .y = 10.0f}});
+
+    CF_CHECK(first.moves == 1 && second.moves == 0, "the hold is still on while the pointer moves");
+
+    cf_input(&ctx,
+             (cf_event){.type = CF_EVENT_POINTER_CANCEL, .position = {.x = 60.0f, .y = 10.0f}});
+
+    CF_CHECK(first.cancels == 1, "the node holding the press hears the cancellation");
+    CF_CHECK(root_log.cancels == 1, "and it climbs the tree the way a release does");
+    CF_CHECK(!cf_pressed(&ctx, left), "the press it booked ends with the hold");
+    CF_CHECK(!cf_hovered(&ctx, left), "and the hover goes with the pointer that left");
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 60.0f, .y = 10.0f}});
+
+    CF_CHECK(second.moves == 1, "a move after the cancellation is hit tested again");
+
+    cf_ctx_free(&ctx);
+}
+
+/* A cancellation is not a release that happened to land inside a rect: the ask a
+ * release carries is the release itself, and a hand the window lost never let go
+ * anywhere. */
+static void a_cancellation_clicks_nothing_where_a_release_would(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder pressed = {0};
+    recorder root_log = {0};
+    cf_node children[] = {box(50.0f, 50.0f, on_pointer, &pressed)};
+    cf_node root = box(200.0f, 200.0f, on_pointer, &root_log);
+    root.children = children;
+    root.child_count = 1u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t child = child_slot(&ctx, 0u);
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
+
+    CF_CHECK(cf_pressed(&ctx, child), "the press is booked on the box under it");
+
+    cf_input(&ctx,
+             (cf_event){.type = CF_EVENT_POINTER_CANCEL, .position = {.x = 10.0f, .y = 10.0f}});
+
+    CF_CHECK(pressed.ups == 0, "the box is handed no release it did not get");
+    CF_CHECK(pressed.cancels == 1, "it is handed the cancellation, once");
+    CF_CHECK(!cf_pressed(&ctx, child), "and the press ends there");
+
+    cf_ctx_free(&ctx);
+}
+
+/* A cancellation belongs to whichever press is in flight. With none, there is
+ * nobody to tell, and the event does not become a pointer at its last position. */
+static void a_cancellation_with_nothing_held_reaches_no_handler(void) {
     cf_ctx ctx;
 
     if (!context_of(&ctx)) {
@@ -491,6 +692,35 @@ static void a_key_reaches_the_focused_node_and_bubbles(void) {
     recorder child_log = {0};
     recorder root_log = {0};
     cf_node children[] = {box(50.0f, 50.0f, on_pointer, &child_log)};
+    cf_node root = box(200.0f, 200.0f, on_pointer, &root_log);
+    root.children = children;
+    root.child_count = 1u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 10.0f, .y = 10.0f}});
+    cf_input(&ctx,
+             (cf_event){.type = CF_EVENT_POINTER_CANCEL, .position = {.x = 10.0f, .y = 10.0f}});
+
+    CF_CHECK(child_log.cancels == 0 && root_log.cancels == 0,
+             "a cancellation with no press in flight reaches no handler");
+    CF_CHECK(!cf_hovered(&ctx, child_slot(&ctx, 0u)), "and the hover it ends is the one it took");
+
+    cf_ctx_free(&ctx);
+}
+
+static void a_key_reaches_the_focused_node_and_bubbles(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder child_log = {0};
+    recorder root_log = {0};
+    cf_node children[] = {focus_box(50.0f, 50.0f, on_pointer, &child_log)};
     children[0].handlers.key = on_key;
     children[0].handlers.key_data = &child_log;
     cf_node root = box(200.0f, 200.0f, on_pointer, &root_log);
@@ -530,7 +760,7 @@ static void what_the_keyboard_wrote_goes_to_whoever_holds_focus(void) {
 
     recorder child_log = {0};
     recorder root_log = {0};
-    cf_node children[] = {box(50.0f, 50.0f, on_pointer, &child_log)};
+    cf_node children[] = {focus_box(50.0f, 50.0f, on_pointer, &child_log)};
     children[0].handlers.key = on_key;
     children[0].handlers.key_data = &child_log;
     cf_node root = box(200.0f, 200.0f, on_pointer, &root_log);
@@ -565,8 +795,8 @@ static void focus_set_by_hand_reaches_a_node_no_press_touched(void) {
     recorder first = {0};
     recorder second = {0};
     cf_node children[] = {
-        box(50.0f, 50.0f, NULL, NULL),
-        box(50.0f, 50.0f, NULL, NULL),
+        focus_box(50.0f, 50.0f, NULL, NULL),
+        focus_box(50.0f, 50.0f, NULL, NULL),
     };
     children[0].handlers.key = on_key;
     children[0].handlers.key_data = &first;
@@ -608,7 +838,7 @@ static void a_recycled_slot_reads_as_nothing(void) {
 
     recorder child_log = {0};
     recorder root_log = {0};
-    cf_node children[] = {box(50.0f, 50.0f, on_pointer, &child_log)};
+    cf_node children[] = {focus_box(50.0f, 50.0f, on_pointer, &child_log)};
     cf_node root = box(200.0f, 200.0f, on_pointer, &root_log);
     root.children = children;
     root.child_count = 1u;
@@ -858,11 +1088,367 @@ static void a_hidden_box_takes_no_input_and_yields_its_place(void) {
     cf_ctx_free(&ctx);
 }
 
+/* Hands the tree the key the device sent: Tab, with shift for the reverse. */
+static void tab(cf_ctx *ctx, bool backward) {
+    cf_input(ctx, (cf_event){.type = CF_EVENT_KEY_DOWN,
+                             .key = CF_KEY_TAB,
+                             .mods = backward ? (uint32_t)CF_MOD_SHIFT : 0u});
+}
+
+/*
+ * Tab is the tree's move rather than the box's. One walk in document order
+ * answers both directions, so a control reaches the keyboard by being declared
+ * where a person reads it, and the ring wraps at the ends instead of stopping at
+ * a margin the keyboard cannot leave.
+ */
+static void tab_walks_the_boxes_that_take_focus_in_document_order(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    /* Two boxes inside a container and one after it: the order the walk answers
+     * is a, b, c, which is not the order of the root's own children. */
+    cf_node inside[] = {focus_box(50.0f, 50.0f, NULL, NULL), focus_box(50.0f, 50.0f, NULL, NULL)};
+    cf_node group = box(100.0f, 100.0f, NULL, NULL);
+    group.children = inside;
+    group.child_count = 2u;
+    cf_node after = focus_box(50.0f, 50.0f, NULL, NULL);
+    const cf_node top[] = {group, after};
+    cf_node root = box(200.0f, 200.0f, NULL, NULL);
+    root.children = top;
+    root.child_count = 2u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t group_slot = child_slot(&ctx, 0u);
+    const uint32_t a = child_of(&ctx, group_slot, 0u);
+    const uint32_t b = child_of(&ctx, group_slot, 1u);
+    const uint32_t c = child_slot(&ctx, 1u);
+
+    tab(&ctx, false);
+
+    CF_CHECK(cf_focused(&ctx, a), "the first Tab enters at the first box in the tree");
+    CF_CHECK(!cf_focused(&ctx, group_slot), "a container that took no focus is passed over");
+
+    tab(&ctx, false);
+    CF_CHECK(cf_focused(&ctx, b), "Tab goes on to the box declared inside the same container");
+
+    tab(&ctx, false);
+    CF_CHECK(cf_focused(&ctx, c), "and then to the one declared after the container");
+
+    tab(&ctx, false);
+    CF_CHECK(cf_focused(&ctx, a), "past the last box the ring comes round to the first");
+
+    tab(&ctx, true);
+    CF_CHECK(cf_focused(&ctx, c), "shift walks back out of the first box to the last");
+
+    tab(&ctx, true);
+    CF_CHECK(cf_focused(&ctx, b), "and reverse follows the declaration backwards");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * A box the keyboard cannot act on is not on the ring: one that never declared a
+ * focus, one switched off, and one the page hid all drop out with their subtrees,
+ * exactly as they drop out of the paint and the hit test.
+ */
+static void tab_skips_the_boxes_the_keyboard_cannot_use(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder log = {0};
+    cf_node plain = box(50.0f, 50.0f, on_pointer, &log);
+    /* A switched-off container switches off what sits inside it for the keyboard
+     * as well as for the pointer, so the ring has to climb before it answers. */
+    cf_node shut = box(50.0f, 50.0f, NULL, NULL);
+    shut.disabled = true;
+    cf_node inside = focus_box(40.0f, 40.0f, NULL, NULL);
+    const cf_node within[] = {inside};
+    shut.children = within;
+    shut.child_count = 1u;
+    cf_node off = focus_box(50.0f, 50.0f, on_pointer, &log);
+    off.disabled = true;
+    /* The hidden box declares a focus and loses it to display:none, which takes
+     * its children with it - the child inside would otherwise be reachable. */
+    cf_node hidden = focus_box(50.0f, 50.0f, NULL, NULL);
+    hidden.style.display = CF_DISPLAY_NONE;
+    cf_node buried = focus_box(50.0f, 50.0f, NULL, NULL);
+    const cf_node under[] = {buried};
+    hidden.children = under;
+    hidden.child_count = 1u;
+    cf_node live = focus_box(50.0f, 50.0f, on_pointer, &log);
+    const cf_node top[] = {plain, shut, off, hidden, live};
+    cf_node root = box(200.0f, 200.0f, NULL, NULL);
+    root.children = top;
+    root.child_count = 5u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t reachable = child_slot(&ctx, 4u);
+
+    tab(&ctx, false);
+
+    CF_CHECK(cf_focused(&ctx, reachable), "the ring holds the one box the keyboard can use");
+
+    /* One box on the ring: every Tab comes back to it from itself, forward and
+     * back, so a single-control page never loses the key mid-walk. */
+    tab(&ctx, false);
+    CF_CHECK(cf_focused(&ctx, reachable), "Tab on the only box in the ring stays there");
+
+    tab(&ctx, true);
+    CF_CHECK(cf_focused(&ctx, reachable), "and reverse from it stays there too");
+
+    cf_focus(&ctx, child_of(&ctx, child_slot(&ctx, 1u), 0u));
+
+    CF_CHECK(!cf_focused(&ctx, child_of(&ctx, child_slot(&ctx, 1u), 0u)),
+             "a box inside a switched-off container is refused by hand as well");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * A press books focus only where the keyboard could already have arrived: the
+ * pointer picking a plain box up leaves the caret where the person put it.
+ */
+static void a_press_on_a_box_that_takes_no_focus_leaves_the_keyboard_alone(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder control_log = {0};
+    recorder plain_log = {0};
+    cf_node children[] = {
+        focus_box(50.0f, 50.0f, on_pointer, &control_log),
+        box(50.0f, 50.0f, on_pointer, &plain_log),
+    };
+    cf_node root = box(200.0f, 200.0f, NULL, NULL);
+    root.children = children;
+    root.child_count = 2u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t control = child_slot(&ctx, 0u);
+    const uint32_t plain = child_slot(&ctx, 1u);
+
+    cf_focus(&ctx, plain);
+
+    CF_CHECK(!cf_focused(&ctx, plain), "focus by hand refuses a box that takes no focus");
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
+
+    CF_CHECK(cf_focused(&ctx, control), "a box that declared one takes the press's focus");
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 10.0f, .y = 10.0f}});
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 60.0f, .y = 10.0f}});
+
+    CF_CHECK(cf_pressed(&ctx, plain), "the plain box takes the press");
+    CF_CHECK(plain_log.downs == 1, "and its handler ran");
+    CF_CHECK(cf_focused(&ctx, control), "but the keyboard stays where it was");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * The exception that keeps the ring honest: a box that answers Tab first is how a
+ * dialog holds the keyboard inside itself, so the tree's move runs only when
+ * nobody claimed the key.
+ */
+static void a_box_that_answers_tab_keeps_the_move_to_itself(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder trapped = {0};
+    recorder other = {0};
+    cf_node children[] = {
+        focus_box(50.0f, 50.0f, on_pointer, &trapped),
+        focus_box(50.0f, 50.0f, on_pointer, &other),
+    };
+    children[0].handlers.key = on_key;
+    children[0].handlers.key_data = &trapped;
+    children[1].handlers.key = on_key;
+    children[1].handlers.key_data = &other;
+    cf_node root = box(200.0f, 200.0f, NULL, NULL);
+    root.children = children;
+    root.child_count = 2u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t first = child_slot(&ctx, 0u);
+    const uint32_t second = child_slot(&ctx, 1u);
+
+    cf_focus(&ctx, first);
+
+    tab(&ctx, false);
+
+    CF_CHECK(trapped.keys == 1, "the focused box is handed the key");
+    CF_CHECK(other.keys == 0, "the box ahead of it is not");
+    CF_CHECK(cf_focused(&ctx, second), "a Tab nobody answered moves the focus on");
+
+    /* Asked again with the key claimed, the walk does not run at all. */
+    cf_focus(&ctx, first);
+    trapped.stop = true;
+    tab(&ctx, false);
+
+    CF_CHECK(trapped.keys == 2, "the trapped box is asked again");
+    CF_CHECK(cf_focused(&ctx, first), "a box that answered Tab keeps the focus");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * When nothing on the page can take the keyboard - the only control switched off,
+ * hidden, or retired - focus is dropped rather than kept somewhere the walk can
+ * no longer return to.
+ */
+static void a_ring_that_empties_loses_the_focus(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder log = {0};
+    cf_node children[] = {focus_box(50.0f, 50.0f, on_pointer, &log)};
+    cf_node root = box(200.0f, 200.0f, NULL, NULL);
+    root.children = children;
+    root.child_count = 1u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t only = child_slot(&ctx, 0u);
+
+    cf_focus(&ctx, only);
+
+    CF_CHECK(cf_focused(&ctx, only), "the page's one control holds the focus");
+
+    /* The same box, switched off: it is still on the tree and still lives, so the
+     * only thing that changed is whether the keyboard may land on it. */
+    children[0].disabled = true;
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    tab(&ctx, false);
+
+    CF_CHECK(!cf_focused(&ctx, only), "a Tab off an empty ring drops the focus");
+
+    children[0].disabled = false;
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    tab(&ctx, false);
+
+    CF_CHECK(cf_focused(&ctx, only), "and the control takes it back once it is switched on");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * The keyboard asks the box that holds the focus to do its job, and the ask stops
+ * there: a container is not asked because its child is the one standing on the
+ * key, and a box that answered the key is not asked again.
+ */
+static void the_focused_box_is_the_one_the_key_asks(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder first = {0};
+    recorder second = {0};
+    recorder container = {0};
+    cf_node children[] = {focus_box(50.0f, 50.0f, NULL, NULL), focus_box(50.0f, 50.0f, NULL, NULL)};
+    children[0].handlers.activate = on_activate;
+    children[0].handlers.activate_data = &first;
+    children[0].handlers.key = on_key;
+    children[0].handlers.key_data = &first;
+    children[1].handlers.activate = on_activate;
+    children[1].handlers.activate_data = &second;
+    cf_node root = box(200.0f, 200.0f, NULL, NULL);
+    root.handlers.activate = on_activate;
+    root.handlers.activate_data = &container;
+    root.children = children;
+    root.child_count = 2u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t a = child_slot(&ctx, 0u);
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
+
+    CF_CHECK(first.activates == 0 && container.activates == 0,
+             "with nothing focused the ask reaches nobody");
+
+    cf_focus(&ctx, a);
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
+
+    CF_CHECK(first.keys == 1, "the focused box is handed the key");
+    CF_CHECK(first.activates == 1, "and then asked to do its job");
+    CF_CHECK(first.last_target == a, "the event names the box being asked");
+    CF_CHECK(second.activates == 0, "the box ahead of it on the ring is not asked");
+    CF_CHECK(container.activates == 0, "and the ask does not climb to the container");
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_SPACE});
+
+    CF_CHECK(first.activates == 2, "the space bar asks the same box the same way");
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ESCAPE});
+
+    CF_CHECK(first.activates == 2, "a key that asks nothing runs no handler");
+
+    first.stop = true;
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
+
+    CF_CHECK(first.keys == 4, "the box is handed the key it claims");
+    CF_CHECK(first.activates == 2, "and a box that answered it is not asked again");
+
+    /* Switched off underneath the keyboard: the box still lives and still holds the
+     * focus id, and a control that is off answers no key from anyone. */
+    first.stop = false;
+    children[0].disabled = true;
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &root);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
+
+    CF_CHECK(first.keys == 4, "a box switched off runs no handler for the key");
+    CF_CHECK(first.activates == 2, "and is not asked to do its job either");
+
+    cf_ctx_free(&ctx);
+}
+
 int main(void) {
     printf("node input\n");
 
     CF_RUN(a_move_hovers_the_topmost_child_at_the_point);
     CF_RUN(the_cursor_names_the_pointer_only_over_a_handler);
+    CF_RUN(only_a_reachable_field_asks_for_written_text);
     CF_RUN(a_press_marks_and_focuses_the_node_it_hit);
     CF_RUN(a_release_off_the_pressed_node_still_reaches_it);
     CF_RUN(a_press_on_a_plain_child_lands_on_the_button_around_it);
@@ -871,6 +1457,9 @@ int main(void) {
     CF_RUN(a_stopping_handler_keeps_the_event_off_the_ancestors);
     CF_RUN(a_wheel_finds_the_box_under_its_own_point);
     CF_RUN(a_captured_pointer_keeps_its_events_until_the_release);
+    CF_RUN(a_cancellation_ends_the_hold_a_release_would_have_ended);
+    CF_RUN(a_cancellation_clicks_nothing_where_a_release_would);
+    CF_RUN(a_cancellation_with_nothing_held_reaches_no_handler);
     CF_RUN(a_key_reaches_the_focused_node_and_bubbles);
     CF_RUN(what_the_keyboard_wrote_goes_to_whoever_holds_focus);
     CF_RUN(focus_set_by_hand_reaches_a_node_no_press_touched);
@@ -879,6 +1468,12 @@ int main(void) {
     CF_RUN(a_point_past_a_clipping_ancestor_skips_the_child_it_cut_out);
     CF_RUN(a_point_past_an_overflow_axis_uses_the_same_rule);
     CF_RUN(a_hidden_box_takes_no_input_and_yields_its_place);
+    CF_RUN(tab_walks_the_boxes_that_take_focus_in_document_order);
+    CF_RUN(tab_skips_the_boxes_the_keyboard_cannot_use);
+    CF_RUN(a_press_on_a_box_that_takes_no_focus_leaves_the_keyboard_alone);
+    CF_RUN(a_box_that_answers_tab_keeps_the_move_to_itself);
+    CF_RUN(a_ring_that_empties_loses_the_focus);
+    CF_RUN(the_focused_box_is_the_one_the_key_asks);
 
     return CF_REPORT();
 }

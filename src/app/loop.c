@@ -62,10 +62,18 @@ void cf_app_run(const cf_app_config *config) {
     }
 
     /* A backend that reads a different command layout draws wrong rather than
-     * failing, so the mismatch is settled before anything is submitted. */
+     * failing, so the mismatch is settled before anything is submitted. The size
+     * is the second half of that question: a struct built against another revision
+     * of the header carries the slots at other offsets whatever its number claims. */
     if (config->backend.abi_version != CF_BACKEND_ABI_VERSION) {
         cf_logf(CF_LOG_BACKEND, "app: the backend reads stream %u, this build emits %u",
                 config->backend.abi_version, CF_BACKEND_ABI_VERSION);
+        return;
+    }
+
+    if (config->backend.size != sizeof(cf_backend)) {
+        cf_logf(CF_LOG_BACKEND, "app: the backend's struct is %u bytes, this build reads %u",
+                config->backend.size, (uint32_t)sizeof(cf_backend));
         return;
     }
 
@@ -76,8 +84,21 @@ void cf_app_run(const cf_app_config *config) {
     }
 
     ctx.theme = config->theme;
+    /* The clipboard is the host's, not the backend's: a shell that draws through
+     * one window can still be asked to move bytes somewhere else entirely, and a
+     * host that names nowhere hands NULL. */
+    ctx.clipboard = config->clipboard;
     const cf_name inspector_key = cf_intern_text(&ctx.names, INSPECTOR_KEY);
     bool painted = false;
+    /* The shape the backend was last told to show. A window opens as an arrow, so
+     * that is what the shell believes it has until a frame says otherwise. */
+    cf_cursor applied_cursor = CF_CURSOR_DEFAULT;
+    /* Whether the device has been told about written text yet, and what it was
+     * told. There is no guess at the window's starting state here: a shell that
+     * assumed it could leave a page that opens focused on a field with no way to
+     * type, on the one platform where the guess costs a keystroke. */
+    bool told_text = false;
+    bool asked_text = false;
     cf_size offer = {0.0f, 0.0f};
     struct timespec last;
     timespec_get(&last, TIME_UTC);
@@ -94,13 +115,19 @@ void cf_app_run(const cf_app_config *config) {
                 return;
             }
 
+            /* The in-app inspector is a desktop affordance. On a browser tab
+             * F12 belongs to the dev tools, which already lay the frame's
+             * numbers over the page better than this one can. */
+#ifndef __EMSCRIPTEN__
             if (event.type == CF_EVENT_KEY_DOWN && event.key == CF_KEY_F12) {
                 bool *shown = cf_state(&ctx, inspector_key, sizeof *shown);
 
                 if (shown != NULL) {
                     *shown = !*shown;
                 }
-            } else {
+            } else
+#endif
+            {
                 cf_input(&ctx, event);
             }
 
@@ -144,7 +171,42 @@ void cf_app_run(const cf_app_config *config) {
             app_inspector_append(&ctx, config->fonts, list.count, frame_us, &list);
         }
 
+        /* What the hand is over is the frame's answer, and the shell is the one
+         * place that reads it every frame: a host rendering through cf_frame_run
+         * itself asks in its own loop. Only a moved answer is worth a call, so a
+         * page the pointer is resting on costs the backend nothing. */
+        if (config->backend.set_cursor != NULL) {
+            const cf_cursor asked = cf_frame_cursor(&ctx);
+
+            if (asked != applied_cursor) {
+                applied_cursor = asked;
+                config->backend.set_cursor(config->backend.user_data, asked);
+            }
+        }
+
+        /* Whether the page has a box that takes written text is the frame's other
+         * answer, read and sent the same way: a device that shows a keyboard or an
+         * input method should show it for the field this frame placed the keyboard
+         * on, and hide it when the keyboard has moved somewhere text cannot go. */
+        if (config->backend.set_text_input != NULL) {
+            const bool wants_text = cf_frame_takes_text(&ctx);
+
+            if (!told_text || wants_text != asked_text) {
+                told_text = true;
+                asked_text = wants_text;
+                config->backend.set_text_input(config->backend.user_data, wants_text);
+            }
+        }
+
         config->backend.submit(config->backend.user_data, list.commands, list.count);
         config->backend.present(config->backend.user_data);
+
+        /* The other way a run ends: the window's close button reports an event, and
+         * a control inside the page has no event to send, so it asks here. After the
+         * present, so the press that asked is drawn before the loop is gone. */
+        if (cf_quit_requested(&ctx)) {
+            cf_ctx_free(&ctx);
+            return;
+        }
     }
 }

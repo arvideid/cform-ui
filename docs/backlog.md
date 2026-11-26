@@ -9,21 +9,21 @@ and this file is the record.
 
 | what is missing | what that means on screen | how it gets closed |
 |---|---|---|
-| **Tab order** | focus follows the pointer. A keyboard-only user cannot reach a field at all | a focus walk over the declared tree in order, shift reversing it, skipping boxes that take no focus and retired nodes. Cases in `node_input`; a golden of the focused box's paint |
-| **The clipboard** | a field cannot copy, cut or paste | one backend slot for reading and writing UTF-8 text, an answer from the headless recorder, and `CF_MOD_CONTROL`/`CF_MOD_META` paths in the field |
+| **Focus put back** | a dialog that opens takes the keyboard and leaves it nowhere when it closes | the shell remembers the box that held focus when the dialog opened and restores it with `cf_focus` — the widget side wants a container that owns the ask |
 | **A multiline field** | a value is one row: Enter types nothing and Up/Down do nothing | the field drops `nowrap` when its box is taller than one row, keeps a vertical slide beside the horizontal one, and names the rows its arrows move between. A golden of a caret below the fold |
-| **Undo** | a mistyped run is gone for good | a ring of (bytes, caret, mark) in the field's own state block. Unit cases: type, undo, redo, and an undo that stops at the buffer's edge |
-| **IME composition** | typing Japanese, Chinese or accented-by-composition characters sends nothing | a composition event pair from the backend and a marked span the field paints differently. This one needs a real desktop to test, so it needs a plan before code |
+| **IME composition** | the committed words reach the field, but the text still being composed is never drawn and the platform is never told where the caret is, so a candidate window lands wherever the desk decides | a composition event pair from the backend and a marked span the field paints differently, plus the text area the platform asks for. Opening the service is done — `set_text_input` — so what is left is the marked span, and it needs a real desktop to test, so it needs a plan before code |
 
 ## Rough edges that will bite a user
 
 | item | detail |
 |---|---|
 | A full field ignores the keystroke | the buffer's capacity is the caller's and a run that will not fit whole is refused, so typing into a full field looks dead. Either truncate at a scalar boundary or show the refusal; today neither is stated |
+| Undo is bounded by copying | the ring holds whole images of the buffer, sixteen of them inside four KiB, so a long value walks back through fewer steps and one past about two KiB keeps none — `widget_field` proves both edges. Closing it wants images of the edits rather than the bytes, which needs an offset that stays meaningful across them |
 | A state block can move | growing a block hands back a new pointer and the old one dangles. The framework no longer reads through the freed pointer itself (the use-after-free in `cf_state_grow` is repaired), but a host that caches a `cf_state` pointer across a growth is still the hazard the API warns about |
-| Textures are never reclaimed | `create_texture` hands back an id and nothing frees it. A screen that loads images as it goes grows until the device stops it |
-| The cursor is dead API | `cf_frame_cursor` answers an I-beam over a field and no backend can act on it, because the surface contract has no slot for the ask |
+| A lost device is not recovered | a refused present now ends the drawing: the backend says so once, submits nothing and takes no further upload, and still answers a release and a teardown. Nothing re-creates the device or re-uploads what was in flight, and no headless tier can make SDL refuse a frame, so recovery stays a desktop case a human qualifies (or a Wasm context-restart fixture) with the host closing and opening a backend |
 | A caret is a solid bar | it does not blink, because a blinking caret wants a frame every 500 ms and the idle-frame invariant is the number the bench rig prints. The frame clock exists now (`cf_frame_seconds`, and the loop runs another frame when a build asks for one), so this is a decision to make rather than a wall |
+| Which shape arrives under the pointer is unqualified | the shell asks and the SDL port maps the three shapes onto SDL's own, but SDL's dummy driver makes no cursor at all: the headless case only proves that a refused ask leaves the window drawing. Reading the mapping needs a gallery window — the hand over a button, the I-beam in a field, the arrow elsewhere |
+| Whether a keyboard appears is unqualified | the shell's ask reaches SDL's `SDL_StartTextInput` and `SDL_StopTextInput`, and the dummy driver takes both because it keeps that state for the window rather than for the hardware — so what no tier can see is a screen keyboard rising on a device that has one to show, which is a touch platform's check |
 | Selection is by character | no double-click to select a word and no triple-click for the line, though a drag that strays past the box keeps selecting because the press holds the pointer |
 | Image loading is BMP | `SDL_LoadBMP` and nothing else, and the web build ships no file dialog to name a path with |
 
@@ -59,11 +59,20 @@ it. Each needs a design conversation before a line of code:
 
 ## Before a 1.0 freezes the ABI
 
-`CF_BACKEND_ABI_VERSION` is 7 and every number after it has been broken on
-purpose. Three slots are already wanted by rows above — clipboard, texture
-release, cursor — and each one is a reason to say *now* rather than after a
-release. Enum values are append-only, so the same pressure does not apply to
-`cf_role`, `cf_key` or `cf_intrinsic`.
+`CF_BACKEND_ABI_VERSION` is 11 and every number after it has been broken on
+purpose. A texture release and a backend teardown are what 8 added; 9 added
+`size`, a second number at the front of the struct, so a backend compiled against
+another revision of the header is refused rather than misread; 10 added the cursor, the
+slot `cf_frame_cursor` had been answering into nowhere, and 11 the written-text ask,
+which had the same problem on the keyboard's side — `cf_frame_takes_text` knew the
+field was focused and had nowhere to say so. A change that adds no slot needs no
+number of its own — a font close is one, since the font is not part of the struct, and
+so is the clipboard, which went onto the context as a host-owned pair (`cf_clipboard`)
+instead of into the backend. Composition events are the row left that would want a
+slot, and that row is the one to decide about *now* rather than after a release, because
+a marked span cannot be added from a text event that was already dropped. Enum values
+are append-only, so the same pressure does not apply to `cf_role`, `cf_key` or
+`cf_intrinsic`.
 
 Also worth deciding while the surface is still soft:
 

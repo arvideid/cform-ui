@@ -20,14 +20,31 @@
  */
 #define IDLE_WAIT_MS 16
 
+/*
+ * One entry per shape cf_cursor names. The count is written here rather than read
+ * off the enum because the array is what a stale shape would run past, and the
+ * bound in sdl_set_cursor is what keeps it inside; the assert below is what keeps
+ * the two from drifting apart silently when a shape is appended to the enum.
+ */
+#define CURSOR_SHAPES 3u
+_Static_assert((uint32_t)CF_CURSOR_TEXT + 1u == CURSOR_SHAPES,
+               "the cursor table and cf_cursor disagree");
+
 typedef struct sdl_state {
     SDL_Window *window;
     SDL_Renderer *renderer;
-    /* The uploads the stream's image commands name, by id minus one. The
-     * table lives as long as the window does, outside every frame arena. */
+    /* The uploads the stream's image commands name, by id minus one. A slot
+     * holds a texture until the host retires it and NULL afterwards, so a
+     * retired id draws nothing and the next upload is handed the number back.
+     * The table lives as long as the window does, outside every frame arena. */
     SDL_Texture **textures;
-    uint32_t texture_count;
+    uint32_t texture_slots;
     uint32_t texture_capacity;
+    /* The pointer shapes this window has been asked to show, made the first time
+     * the desk is asked for one and kept until the teardown. A driver that makes no
+     * cursor answers NULL, and the next ask tries again rather than remembering a
+     * refusal forever. */
+    SDL_Cursor *cursors[CURSOR_SHAPES];
     /* A submit has drawn into the target and no swap has shown it yet. */
     bool damaged;
     /* Events have been handed to the shell that no drawn frame carries yet. */
@@ -37,6 +54,16 @@ typedef struct sdl_state {
      * one clip down a whole column of boxes, and the state call is not free. */
     SDL_Rect clip;
     bool clip_set;
+    /* This backend asked for the video subsystem rather than found it already
+     * there, so stopping it on the way out is this backend's duty and not a
+     * host's surprise. */
+    bool owns_platform;
+    /* A present that the output refused. The window is then showing a frame older
+     * than every one after it, and nothing here can put it right: drawing on costs
+     * a failing call per shape, so the backend stops drawing and stops taking
+     * uploads and leaves the recovery - close this backend, open another - to the
+     * host that owns the device. */
+    bool output_lost;
 } sdl_state;
 
 /*
@@ -228,16 +255,46 @@ static void draw_command(sdl_state *state, const cf_command *command, float scal
     if (command->kind == CF_COMMAND_IMAGE) {
         const uint32_t id = command->texture;
 
-        if (id != 0u && id <= state->texture_count) {
+        /* An id outside the table, or one in a slot the host has handed back,
+         * names nothing to draw: the rect is left as the frame had it rather
+         * than read through a pointer that is no longer there. */
+        if (id != 0u && id <= state->texture_slots && state->textures[id - 1u] != NULL) {
             SDL_RenderTexture(state->renderer, state->textures[id - 1u], NULL, &rect);
         }
     }
+}
+
+/* Room for more slots, doubling from eight. The base allocator zeroes what a
+ * growth adds, which is what makes an untouched slot read as free. */
+static bool grow_textures(sdl_state *state) {
+    const uint32_t capacity = state->texture_capacity == 0u ? 8u : state->texture_capacity * 2u;
+    const size_t held = (size_t)state->texture_capacity * sizeof *state->textures;
+    const size_t wanted = (size_t)capacity * sizeof(SDL_Texture *);
+    SDL_Texture **textures = cf_resize_block(state->textures, held, wanted);
+
+    if (textures == NULL) {
+        return false;
+    }
+
+    state->textures = textures;
+    state->texture_capacity = capacity;
+
+    return true;
 }
 
 /* RGBA8888, one byte per channel, row after row - the layout create_texture
  * promises. SDL's own RGBA8888 is that as a 32-bit value with red in the high
  * bits, which on a little-endian machine is a buffer whose first byte is
  * alpha: RGBA32 is the alias that follows the bytes the upload hands over. */
+
+/* The longest side an upload may claim. The row stride is handed to SDL as an int
+ * and the multiply that makes it is 32-bit, so a width past a quarter of that
+ * range wraps into a stride narrower than the row it describes - and the copy then
+ * walks out of the caller's buffer instead of refusing the ask. A device could not
+ * carry the texture either. 16384 is above any window this backend opens and above
+ * any image a page draws at its own size, so a real upload never meets the cap. */
+#define TEXTURE_MAX_SIDE 16384u
+
 uint32_t sdl_create_texture(void *user_data, uint32_t width, uint32_t height, const void *pixels) {
     sdl_state *state = user_data;
 
@@ -245,18 +302,32 @@ uint32_t sdl_create_texture(void *user_data, uint32_t width, uint32_t height, co
         return 0u;
     }
 
-    if (state->texture_count == state->texture_capacity) {
-        const uint32_t capacity = state->texture_capacity == 0u ? 8u : state->texture_capacity * 2u;
-        const size_t held = (size_t)state->texture_capacity * sizeof *state->textures;
-        const size_t wanted = (size_t)capacity * sizeof(SDL_Texture *);
-        SDL_Texture **textures = cf_resize_block(state->textures, held, wanted);
+    /* Bytes behind a texture that can never be drawn are bytes the host has to
+     * chase later, and a refusal is an answer the image widget already handles. */
+    if (state->output_lost) {
+        return 0u;
+    }
 
-        if (textures == NULL) {
-            return 0u;
-        }
+    /* Logged, unlike the asks a caller can see it making: the size an image file
+     * carries is not something the page chose, and a silent refusal there reads as
+     * a broken decoder. */
+    if (width > TEXTURE_MAX_SIDE || height > TEXTURE_MAX_SIDE) {
+        cf_logf(CF_LOG_BACKEND, "backend: a %ux%u upload is past the %u side this device holds",
+                width, height, TEXTURE_MAX_SIDE);
+        return 0u;
+    }
 
-        state->textures = textures;
-        state->texture_capacity = capacity;
+    /* The lowest retired slot is the next id handed out, so a page that loads
+     * and drops an image a thousand times holds one texture rather than a
+     * thousand and no number outlives the bytes behind it. */
+    uint32_t at = 0u;
+
+    while (at < state->texture_slots && state->textures[at] != NULL) {
+        ++at;
+    }
+
+    if (at == state->texture_slots && at == state->texture_capacity && !grow_textures(state)) {
+        return 0u;
     }
 
     SDL_Texture *texture = SDL_CreateTexture(state->renderer, SDL_PIXELFORMAT_RGBA32,
@@ -273,8 +344,72 @@ uint32_t sdl_create_texture(void *user_data, uint32_t width, uint32_t height, co
         return 0u;
     }
 
-    state->textures[state->texture_count++] = texture;
-    return state->texture_count;
+    state->textures[at] = texture;
+
+    if (at == state->texture_slots) {
+        state->texture_slots = at + 1u;
+    }
+
+    return at + 1u;
+}
+
+/* The host's ask to forget an upload. An id outside the table and one already
+ * retired are the same nothing: the call has no answer to give, so a host that
+ * releases a texture twice, or after the window took it back, is not a host
+ * that has to check first. */
+static void sdl_release_texture(void *user_data, uint32_t texture) {
+    sdl_state *state = user_data;
+
+    if (state == NULL || texture == 0u || texture > state->texture_slots) {
+        return;
+    }
+
+    SDL_Texture *held = state->textures[texture - 1u];
+
+    if (held != NULL) {
+        SDL_DestroyTexture(held);
+        state->textures[texture - 1u] = NULL;
+    }
+}
+
+/* Everything the backend took for itself, in the order it was taken. The
+ * window was the first thing opened and is the last thing closed, because a
+ * renderer or a texture destroyed under a live window is fine while a window
+ * that outlives its renderer is not. */
+static void sdl_destroy(void *user_data) {
+    sdl_state *state = user_data;
+
+    if (state == NULL) {
+        return;
+    }
+
+    for (uint32_t at = 0u; at < state->texture_slots; ++at) {
+        if (state->textures != NULL && state->textures[at] != NULL) {
+            SDL_DestroyTexture(state->textures[at]);
+        }
+    }
+
+    cf_free_block(state->textures);
+
+    /* Before the window and the platform go: a cursor belongs to the mouse, and
+     * the mouse belongs to a video subsystem this teardown may be about to stop. */
+    for (uint32_t shape = 0u; shape < CURSOR_SHAPES; ++shape) {
+        if (state->cursors[shape] != NULL) {
+            SDL_DestroyCursor(state->cursors[shape]);
+            state->cursors[shape] = NULL;
+        }
+    }
+
+    SDL_StopTextInput(state->window);
+    SDL_DestroyRenderer(state->renderer);
+    SDL_DestroyWindow(state->window);
+    /* Only the backend that started the platform may stop it: a host that had
+     * SDL up before this window - an engine drawing its own frame beside it -
+     * would lose its subsystems to a teardown it never asked for. */
+    if (state->owns_platform) {
+        SDL_Quit();
+    }
+    cf_free_block(state);
 }
 
 /* The density the window is drawing at, so an extent measured in device pixels
@@ -298,15 +433,29 @@ static void draw_submit(void *user_data, const cf_command *commands, uint32_t co
         return;
     }
 
+    /* The message is the failed present's to give, once. Here the ask is simply
+     * dropped: the stream would fail shape by shape against an output that took
+     * no frame, and the screen would keep being shown the last one it took. */
+    if (state->output_lost) {
+        return;
+    }
+
     /* From here the target holds a frame the output has not shown, and the
      * events that produced it are inside it: the swap may run, and the poll
      * may sleep again. */
     state->damaged = true;
     state->pending = false;
 
-    /* The frame starts from black: what the stream does not cover is the
-     * window's own color, not the last frame's leftovers. */
+    /* The frame starts from black on a native window: what the stream does not
+     * cover is the window's own color, not the last frame's leftovers. In a
+     * browser the canvas carries an alpha channel and its own CSS backdrop, so
+     * the uncovered color is that backdrop and clearing to transparent is what
+     * lets it show through instead of a black hole around the page. */
+#ifdef __EMSCRIPTEN__
+    SDL_SetRenderDrawColorFloat(state->renderer, 0.0f, 0.0f, 0.0f, 0.0f);
+#else
     SDL_SetRenderDrawColorFloat(state->renderer, 0.0f, 0.0f, 0.0f, 1.0f);
+#endif
     SDL_RenderClear(state->renderer);
 
     /* A resize can hand the renderer a new target with the state that went
@@ -327,7 +476,9 @@ static void draw_submit(void *user_data, const cf_command *commands, uint32_t co
 /*
  * A device's code for a key into the number the tree reads. One it has no word
  * for keeps its own code: no widget above this file reads that, and inventing a
- * number for it would be worse than passing the platform's through.
+ * number for it would be worse than passing the platform's through. A Latin letter
+ * is the case where passing it through is the answer - SDL's code for one is its
+ * ASCII code, and event.h names that number the shortcut keys read.
  */
 static uint32_t named_key(SDL_Keycode key) {
     switch (key) {
@@ -354,6 +505,10 @@ static uint32_t named_key(SDL_Keycode key) {
         return (uint32_t)CF_KEY_ESCAPE;
     case SDLK_TAB:
         return (uint32_t)CF_KEY_TAB;
+    case SDLK_SPACE:
+        /* The bar is a control's ask and a field's character at once: the key
+         * event names the ask, and SDL's text event still carries the space. */
+        return (uint32_t)CF_KEY_SPACE;
     case SDLK_F12:
         return (uint32_t)CF_KEY_F12;
     default:
@@ -401,6 +556,12 @@ static bool take_event(const SDL_Event *event, cf_event *out) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         *out = (cf_event){.type = CF_EVENT_QUIT};
+        return true;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        /* Whichever window takes the hand is the one that will be told about the
+         * release, so a drag this window was holding ends here rather than wait for
+         * an event that cannot arrive any more. */
+        *out = (cf_event){.type = CF_EVENT_POINTER_CANCEL};
         return true;
     case SDL_EVENT_MOUSE_MOTION:
         *out = (cf_event){.type = CF_EVENT_POINTER_MOVE,
@@ -474,6 +635,65 @@ static bool sdl_poll(void *user_data, cf_event *out) {
     }
 }
 
+/*
+ * The shape the frame asked for, put under the pointer. Both halves are
+ * answers the desk may refuse: a driver with no cursor makes none, and one that
+ * cannot show the shape keeps the one it has. Nothing logs either refusal, for
+ * the same reason a window that will not take a resize does not: the ask is a
+ * preference, the page stays legible, and a per-frame word about it would be
+ * noise the host cannot act on. A number the enum does not name arrives as the
+ * default, which is also what it becomes when a shape joins cf_cursor ahead of
+ * its row here.
+ */
+static void sdl_set_cursor(void *user_data, cf_cursor cursor) {
+    /* Named by cf_cursor's own numbers, so a row cannot be filed under the wrong
+     * shape when the enum grows. */
+    static const SDL_SystemCursor system[CURSOR_SHAPES] = {
+        [CF_CURSOR_DEFAULT] = SDL_SYSTEM_CURSOR_DEFAULT,
+        [CF_CURSOR_POINTER] = SDL_SYSTEM_CURSOR_POINTER,
+        [CF_CURSOR_TEXT] = SDL_SYSTEM_CURSOR_TEXT,
+    };
+
+    sdl_state *state = user_data;
+
+    if (state == NULL) {
+        return;
+    }
+
+    const uint32_t shape = (uint32_t)cursor < CURSOR_SHAPES ? (uint32_t)cursor : 0u;
+
+    if (state->cursors[shape] == NULL) {
+        state->cursors[shape] = SDL_CreateSystemCursor(system[shape]);
+    }
+
+    if (state->cursors[shape] != NULL) {
+        (void)SDL_SetCursor(state->cursors[shape]);
+    }
+}
+
+/*
+ * The device's written-text service, opened or shut on the page's ask. SDL takes
+ * both directions in any order and is idempotent either way, so no answer is
+ * cached here: the shell already sends one only when it moves, and a copy of what
+ * SDL keeps for the window would be a second fact to invalidate. A refused ask is
+ * not logged, for the reason the cursor's refusal is not - the words a field
+ * receives still arrive as CF_EVENT_TEXT, so the page works either way and the
+ * host has nothing to do with the line.
+ */
+static void sdl_set_text_input(void *user_data, bool enabled) {
+    sdl_state *state = user_data;
+
+    if (state == NULL) {
+        return;
+    }
+
+    if (enabled) {
+        (void)SDL_StartTextInput(state->window);
+    } else {
+        (void)SDL_StopTextInput(state->window);
+    }
+}
+
 /* The window's own size, which is what logical points lay out against; the
  * pixel density between points and device pixels stays inside the draw. */
 static cf_size sdl_surface(void *user_data) {
@@ -514,7 +734,15 @@ static void sdl_present(void *user_data) {
 
     state->damaged = false;
 
-    SDL_RenderPresent(state->renderer);
+    /* A refused frame is the device saying it cannot show anything - a reset
+     * driver, a taken-away adapter, a window the desktop closed under the
+     * backend. None of that is repairable from inside a draw call, so the
+     * backend says it once and stops pretending to draw. A release and a
+     * teardown still work, so the host can always hand its uploads back. */
+    if (!SDL_RenderPresent(state->renderer)) {
+        cf_logf(CF_LOG_BACKEND, "backend: the output took no frame: %s", SDL_GetError());
+        state->output_lost = true;
+    }
 }
 
 /* The library formats nothing until a sink is installed, and this is the one
@@ -537,7 +765,12 @@ cf_backend cf_backend_sdl(const cf_sdl_config *config) {
         return (cf_backend){0};
     }
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    /* Whether the platform is this backend's to stop is decided here, before the
+     * ask: a host that already had SDL up keeps it, and the failure paths below
+     * and the teardown leave the subsystems exactly as they found them. */
+    const bool started_platform = SDL_WasInit(SDL_INIT_VIDEO) == 0u;
+
+    if (started_platform && !SDL_Init(SDL_INIT_VIDEO)) {
         cf_logf(CF_LOG_BACKEND, "backend: SDL did not start: %s", SDL_GetError());
         return (cf_backend){0};
     }
@@ -553,7 +786,11 @@ cf_backend cf_backend_sdl(const cf_sdl_config *config) {
                                      (int)config->width, (int)config->height, SDL_WINDOW_RESIZABLE,
                                      &window, &renderer)) {
         cf_logf(CF_LOG_BACKEND, "backend: no window: %s", SDL_GetError());
-        SDL_Quit();
+
+        if (started_platform) {
+            SDL_Quit();
+        }
+
         return (cf_backend){0};
     }
 
@@ -568,34 +805,46 @@ cf_backend cf_backend_sdl(const cf_sdl_config *config) {
     }
 
     /* Text events are off until a window asks for them, and a window that
-     * never receives them has no way to say what the keyboard typed. */
+     * never receives them has no way to say what the keyboard typed. A shell that
+     * drives the slot below overrides this on the first frame it lays out; one
+     * that does not leaves the window typing, which is what it did before the
+     * page had a say. */
     SDL_StartTextInput(window);
 
     /* The state and its texture table live as long as the window does,
      * outside every frame arena, so they go through the base allocator -
      * the only seam that asks the heap for bytes a caller hands back.
      * Everything SDL keeps for itself (the window, the renderer, the
-     * per-texture GPU resource) is third-party internal allocation and
-     * stays SDL's to free. cf_backend_sdl has no destroy path yet; F1
-     * reserves one in the backend ABI. */
+     * per-texture GPU resource) is third-party internal allocation and stays
+     * SDL's to free, which the destroy slot below does on the host's ask. */
     sdl_state *state = cf_alloc_block(sizeof *state);
 
     if (state == NULL) {
         SDL_DestroyRenderer(renderer);
         SDL_DestroyWindow(window);
-        SDL_Quit();
+
+        if (started_platform) {
+            SDL_Quit();
+        }
+
         return (cf_backend){0};
     }
 
     state->window = window;
     state->renderer = renderer;
+    state->owns_platform = started_platform;
 
     return (cf_backend){.abi_version = CF_BACKEND_ABI_VERSION,
+                        .size = sizeof(cf_backend),
                         .user_data = state,
                         .submit = draw_submit,
                         .present = sdl_present,
                         .create_texture = sdl_create_texture,
                         .poll_event = sdl_poll,
                         .surface = sdl_surface,
-                        .load_image = sdl_load_image};
+                        .load_image = sdl_load_image,
+                        .release_texture = sdl_release_texture,
+                        .set_cursor = sdl_set_cursor,
+                        .set_text_input = sdl_set_text_input,
+                        .destroy = sdl_destroy};
 }

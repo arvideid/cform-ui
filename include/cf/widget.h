@@ -17,9 +17,10 @@
  */
 
 /*
- * The click a button fires: the slot the button kept this frame, so the
+ * The ask a button answers: the slot the button kept this frame, so the
  * handler can read the interaction state and rects off the context, and the
- * user pointer the build handed the button.
+ * user pointer the build handed the button. A click and a key are the same ask
+ * here, and the callback is not told which one came.
  */
 typedef void (*cf_on_press)(cf_ctx *ctx, uint32_t slot, void *user_data);
 
@@ -36,10 +37,12 @@ cf_node cf_label(cf_ctx *ctx, cf_string text, const cf_text_stack *stack, cf_col
 /*
  * A themed press target. The name keys the button's identity across builds;
  * the children - a label, an icon - sit inside the theme's resting box, and
- * the theme's variants paint hover, press, focus and disabled over it. The
- * click fires on the release that starts on the button and ends inside its
- * rect. A NULL context, name or handler answers a declaration that draws
- * nothing and fires nothing.
+ * the theme's variants paint hover, press, focus and disabled over it. The ask
+ * fires on the release that starts on the button and ends inside its rect, and
+ * on Enter or the space bar while the button holds the focus. The button
+ * declares that focus for its caller, since a role paints a control and does not
+ * make it reachable. A NULL context, name or handler answers a declaration that
+ * draws nothing and fires nothing.
  */
 cf_node cf_button(cf_ctx *ctx, const char *name, cf_on_press on_press, void *user_data,
                   const cf_node *children, uint32_t child_count);
@@ -74,20 +77,30 @@ typedef struct cf_text_edit {
 } cf_text_edit;
 
 /*
- * A themed text box. The press that starts inside books focus through the climb
- * the field's role stops, and the keys the focused field receives edit the buffer
- * in place: what the keyboard wrote lands at the caret over whatever is
- * selected, backspace and delete take the selection or the scalar on the side
- * they name, and left, right, home and end move the caret - holding shift
- * extends the selection instead. A press places the caret under the pointer and
- * a drag from it selects to wherever the pointer went; the value never wraps,
- * so a field keeps its height whatever it holds, and the box slides along the
- * value to keep the caret in view.
+ * A themed text box. The field declares that it takes the keyboard, so the press
+ * that starts inside books focus on the field itself rather than on a box its role
+ * named, and the keys the focused field receives edit the buffer in place: what
+ * the keyboard wrote lands at the caret over whatever is selected, backspace and
+ * delete take the selection or the scalar on the side they name, and left, right,
+ * home and end move the caret - holding shift extends the selection instead. A
+ * press places the caret under the pointer and a drag from it selects to wherever
+ * the pointer went; the value never wraps, so a field keeps its height whatever it
+ * holds, and the box slides along the value to keep the caret in view.
  *
  * The theme's focused variant hands out the caret and selection tones, so an
  * unfocused field shows its bytes and nothing else. A NULL context, name or
  * buffer answers a declaration that draws nothing and edits nothing; without
  * fonts it still edits and only draws nothing.
+ *
+ * Beyond the keys that move the caret and the bytes, the field answers two groups
+ * of chords on either Control or a command key. C, X and V trade the selection with
+ * the host's clipboard, and a host that names none leaves the three to the page. Z
+ * walks back over the field's own edits and Y, or shift with Z, walks them forward
+ * again. That history is a ring of whole copies of the buffer with its marks, keyed
+ * by the field's name and kept for as long as the field is declared. It holds sixteen
+ * copies inside four KiB, so a field over a long value walks back through fewer steps
+ * and one over a buffer past about two KiB keeps no history at all, leaving those two
+ * keys where it leaves the others it cannot serve.
  */
 cf_node cf_field(cf_ctx *ctx, const char *name, cf_text_edit *text, const cf_text_stack *stack);
 

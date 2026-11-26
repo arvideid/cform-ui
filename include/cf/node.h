@@ -5,6 +5,7 @@
 #include "cf/event.h"
 #include "cf/layout.h"
 #include "cf/paint.h"
+#include "cf/text.h"
 
 /*
  * The node's handlers, one table rather than a field per event. The data
@@ -18,6 +19,15 @@ typedef struct cf_handlers {
     void *pointer_data;
     cf_event_fn key;
     void *key_data;
+    /*
+     * "Do the thing this control is for", asked by the keyboard: Enter or the
+     * space bar on the node that holds the focus runs it, and the event still
+     * names which key did. A widget whose action is the same whoever asked hands
+     * its press callback to both doors; a box with no ask of its own leaves it
+     * NULL, and a node that answered the key itself is not asked again.
+     */
+    cf_event_fn activate;
+    void *activate_data;
 } cf_handlers;
 
 /*
@@ -43,6 +53,13 @@ typedef struct cf_node {
      * both after the diff and before the layout. */
     cf_role role;
     bool disabled;
+
+    /* Whether this box takes keyboard focus. A role is not the answer: a box
+     * themed as a button can be a picture of one, and a box with no role at all
+     * can be the field a person types into. The widgets declare it for their
+     * callers; Tab walks the boxes that say yes, a press lands on one only if it
+     * does, and `cf_focus` refuses the ones that do not. */
+    bool focusable;
 
     const struct cf_node *children;
     uint32_t child_count;
@@ -74,6 +91,13 @@ typedef struct cf_ctx {
     /* The design system cf_frame_resolve reads. Borrowed, never copied; a
      * build that styles every box itself leaves it NULL. */
     const cf_theme *theme;
+    /*
+     * What a widget reaches when it is asked to move bytes out of the page: the
+     * host's copy, cut and paste. NULL is a page with no such place to put them,
+     * which a field answers by keeping its selection rather than by failing.
+     * Borrowed the way the theme is, and for as long as the context reads it.
+     */
+    const cf_clipboard *clipboard;
     /* The view cf_layout reads, rebuilt by every diff into the frame arena. */
     cf_tree layout;
     cf_id hover_id;
@@ -87,6 +111,11 @@ typedef struct cf_ctx {
      * one frame: the begin of the next clears them. */
     float frame_seconds;
     bool frame_requested;
+    /* Asked for by a build that wants the run over. Unlike the frame ask, which
+     * the next begin wipes, this one stands: a page that has asked to close has
+     * not un-asked by the frame after, and a host that reads it late must not
+     * miss it. Only freeing the context puts it back. */
+    bool quit_requested;
     /* The reason the last boundary refused since this frame began, or NULL.
      * Every message is a literal the library owns, so the answer outlives the
      * call that recorded it. */
@@ -231,6 +260,21 @@ void cf_request_frame(cf_ctx *ctx);
 bool cf_frame_requested(const cf_ctx *ctx);
 
 /*
+ * Asks the shell running this context to stop: the button that means "quit" has
+ * nowhere else to send the word, and a page should not have to reach past its own
+ * context into a window it does not own. Nothing closes on the spot - the frame
+ * the ask lands in is finished, submitted and shown first, because the press that
+ * asked is the press the user should see answered. cf_app_run leaves after that
+ * frame; a host that runs cf_frame_run itself reads cf_quit_requested and does the
+ * same, which is also how it stays open when the ask means "close this dialog"
+ * rather than "exit" - the shell's owner decides what the ask is worth.
+ */
+void cf_request_quit(cf_ctx *ctx);
+
+/* Whether the page has asked to be done. Sticky: no frame clears it. */
+bool cf_quit_requested(const cf_ctx *ctx);
+
+/*
  * Whether this frame changed the node - a fresh slot, or a declaration
  * whose style, measure, handlers or child count differs from the one the
  * slot held. The bit lives one frame: the next begin clears it, whether
@@ -340,11 +384,26 @@ uint32_t cf_hit_test(const cf_ctx *ctx, cf_point position);
  * focused node. Handlers run target-first and the walk climbs through the
  * parents until a handler stops it or the root ran. Dispatch before
  * cf_frame_layout hit tests nothing: moves, presses and the wheel drop.
+ *
+ * A cancellation reaches the box holding the press or the capture and ends both
+ * without clicking anything: the pointer is gone, so no release followed it into a
+ * rect. The hover the pointer booked goes with it, since a box the hand left behind
+ * has no reason to keep wearing the tone of a pointer resting on it.
+ *
+ * Tab and reverse Tab (the same key with shift held) move focus to the next and
+ * previous box that takes it, in document order, wrapping at the ends - unless
+ * the node holding focus answered the key first, which is how a dialog keeps the
+ * keyboard inside itself. A page with nothing focusable loses focus.
+ *
+ * Enter and the space bar ask the focused node to do its job: its activate
+ * handler runs, and no other node is asked.
  */
 void cf_input(cf_ctx *ctx, cf_event event);
 
-/* Focus follows the press on the node a press landed on; this sets it by
- * hand. A slot that is not live names no node and is refused. */
+/* Focus follows the press onto a box that takes it; this moves focus by hand. A
+ * slot that is not live names no node, and a live box that declares no focus is
+ * refused - the same rule Tab walks, so a host cannot land focus somewhere the
+ * keyboard could not reach. */
 void cf_focus(cf_ctx *ctx, uint32_t slot);
 
 /*
@@ -359,10 +418,21 @@ bool cf_focused(const cf_ctx *ctx, uint32_t slot);
 /*
  * The cursor the hovered node asks for: the pointer hand over a node that acts
  * on the pointer, the I-beam over a field that edits the bytes under it, the
- * default everywhere else. Nothing in the backends applies it yet - the
- * surface has no slot to name the ask through - so the answer is the node
- * layer's and a host reads it when it has a cursor to set.
+ * default everywhere else. cf_app_run puts that answer on the backend's
+ * `set_cursor` whenever it moves, so a shell built on cf_frame_run asks the same
+ * question once per frame and hands it where a cursor can be set.
  */
 cf_cursor cf_frame_cursor(const cf_ctx *ctx);
+
+/*
+ * Whether the box holding the keyboard takes written text: true for a field the
+ * keyboard can reach by Tab, false when focus is on a button, on nothing, or on
+ * a box that has since been switched off or hidden. A device with a screen
+ * keyboard or an input method should be showing one only while the answer is
+ * true, so cf_app_run puts it on the backend's `set_text_input` whenever it
+ * moves; a host that runs the pipeline itself asks the same question in its own
+ * loop.
+ */
+bool cf_frame_takes_text(const cf_ctx *ctx);
 
 #endif

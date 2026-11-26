@@ -51,7 +51,7 @@ rectangles, text and images to a backend that puts them on a surface.
 | the CSS box model, flexbox, grid | `cf_style` and `cf_layout` |
 | the browser's layout pass | step 2 of [how a frame happens](#how-a-frame-happens) |
 | a display list the compositor builds | `cf_command_list`, the shape list `cf_paint` emits |
-| a graphics backend (Skia, ANGLE) | a `cf_backend`: [six functions](docs/backend-abi.md) |
+| a graphics backend (Skia, ANGLE) | a `cf_backend`: [ten functions](docs/backend-abi.md) |
 | React re-rendering your component tree | describing the whole screen every frame and letting the diff decide |
 | a `click` listener on an ancestor | a handler on a parent box: they run from the one the pointer hit up through its parents, and `cf_stop` ends the walk |
 
@@ -126,7 +126,7 @@ Read this list before planning an application around it. None of it is silently
 accepted and ignored — there is no field that pretends to take these things.
 
 - **Not production-ready.** Version 1.0 is in development, and the API numbers
-  still move: the backend contract is at ABI 7 and has been broken on purpose.
+  still move: the backend contract is at ABI 11 and has been broken on purpose.
 - **Six widgets**: label, button, field, list, scroller, image. No checkbox,
   radio, slider, dropdown, tab, menu, tooltip, dialog or table. Building the one
   your app needs is expected and is a few dozen lines.
@@ -139,23 +139,52 @@ accepted and ignored — there is no field that pretends to take these things.
 - **Accessibility is a tree, not a feature.** `cf_semantic_export` writes the
   role, the text and the disabled state of every box — the data a screen reader
   reads — and that is where it stops. Nothing reaches Narrator, VoiceOver or
-  AT-SPI, there is no focus order announced, no live region, no ARIA and no
+  AT-SPI, no focus change is announced, there is no live region, no ARIA and no
   hit-target or contrast checking. A `cf_label` in this project is a box that
   draws glyphs, not an accessible name for the box beside it.
-- **Keyboard focus follows the pointer.** Clicking a box focuses it and
-  `cf_focus` moves it by hand; nothing implements **Tab**, and a field cannot be
-  reached without the mouse.
-- **An editing field has no clipboard.** Cut, copy and paste are not wired to
-  the platform. Enter submits nothing. There is no undo, no selection by word,
-  no caret blink and no IME, so composing Japanese types nothing.
+- **Keyboard focus is declared, not assumed.** A box takes the keyboard when it
+  says so — `cf_node.focusable`, which `cf_button` and `cf_field` state for their
+  callers. A press focuses the box it landed on, **Tab** and shift+**Tab** walk
+  the declared boxes in document order, and **Enter** or the space bar asks the
+  focused box to do its job. A dialog keeps the keyboard by answering **Tab**
+  itself; nothing puts the focus back where a closed dialog found it. The field
+  holding the keyboard is also what asks the device for a way to type: the frame's
+  `cf_frame_takes_text` answer reaches `set_text_input`, so a screen keyboard or an
+  input method is offered while a box can take the words and not while it cannot.
+- **Copy, cut and paste need a clipboard from the host.** The field answers
+  **Ctrl** or **Cmd** with **C**, **X** and **V** through `cf_clipboard`, a read/write
+  pair the shell names in its `cf_app_config`; `cf_clipboard_sdl()` is the desktop's,
+  and a host that names none leaves those keys asking for nothing.
+- **Undo is a ring of copies, not a diff.** The same modifier with **Z** walks back
+  over what the field's own keys took and **Y** puts it forward again — whole copies
+  of the buffer with the caret and the selection where you left them, kept in the
+  field's own state block at sixteen images inside four KiB, so a long value walks
+  back through fewer steps and one too large to copy twice keeps none.
+- **Editing stops where the caret does.** Enter submits nothing, and there is no
+  selection by word and no caret blink. An input method's committed words arrive as
+  ordinary text, but the half-composed text is never drawn and the platform is never
+  told where the caret is, so a candidate window lands wherever the desk decides —
+  the composition row of `docs/backlog.md` is the one that closes it.
 - **Images are BMP, loaded once.** The reference backend reads BMP through SDL's
   own loader and uploads RGBA pixels; PNG, JPEG and WebP are a dependency this
   repository hands to the host, and the `load_image` slot is where your decoder
-  goes. Uploaded textures are never reclaimed, so a screen that keeps loading
-  images keeps growing.
-- **The cursor never changes.** A hovered field reports that it wants an I-beam
-  and the frame carries that as far as the backend, which ignores it: no backend
-  here sets a system cursor.
+  goes. Retiring an upload is the host's call through `release_texture`, which
+  hands the number back to the next image: nothing in the engine decides that a
+  picture is finished with.
+- **Three pointer shapes, and the node layer picks them.** The shell hands the
+  frame's answer to `set_cursor` when it moves: a hand over a box that acts, an
+  I-beam over a field, the arrow elsewhere. Nothing declares a shape — there is no
+  cursor on `cf_style`, no wait or not-allowed shape and no custom image — so a
+  backend that has one shape is only missing the ones the framework never asks for.
+- **A run ends two ways, and one of them is the page's.** A window's close button
+  reaches the shell as `CF_EVENT_QUIT`, which never arrives at the tree. A control
+  inside the page has no event to send, so it asks through its context —
+  `cf_request_quit` — and `cf_app_run` leaves after the frame that answered the press,
+  so the click the user made is the one they see land. The ask stands until the
+  context is freed, and nothing in the framework destroys a window: whether the ask
+  means "exit" or "dismiss this dialog" is the host's call, which is why the gallery's
+  last chapter ends the program and a harness driving the pipeline itself just reads
+  the ask.
 - **Missing CSS, in full:** `calc()`, container queries,
   grid named lines and areas, and every transition and animation but the
   ones you write in C against the frame's elapsed seconds.
@@ -198,11 +227,15 @@ The same page runs in a browser tab, through
 ```sh
 cmake --preset web                                # needs EMSDK in the environment
 cmake --build --preset web
-python -m http.server 8033 --directory build/wasm/bin
 ```
 
-and then open <http://localhost:8033/gallery.html>. It has to be served rather
-than opened, because a browser will not fetch a `.wasm` over `file://`.
+The build emits one self-contained `build/wasm/bin/gallery.html` - the JS, the
+wasm and the preloaded font are base64-embedded - so a double-click opens it.
+Serving the directory over HTTP still works and is what CI does:
+
+```sh
+python -m http.server 8033 --directory build/wasm/bin
+```
 
 ## What using it looks like
 
@@ -284,9 +317,11 @@ Four steps, and each one can be used on its own:
    screen emits the same shapes as the one before. It costs nothing only because
    the shell stops calling the pipeline once it sees nothing moved.
 4. **Draw.** A backend turns that list onto a real surface, reports clicks and
-   keystrokes back, answers how big the surface is and reads an image file. One
-   over SDL3 ships here, a headless recorder exists for tests, and writing your
-   own means filling in [six functions](docs/backend-abi.md).
+   keystrokes back, answers how big the surface is, reads an image file, puts the
+   shape the frame asked for under the pointer and opens or shuts the service that
+   takes written text. One over SDL3 ships here, a headless recorder exists for
+   tests, and writing your own means filling in
+   [ten functions](docs/backend-abi.md).
 
 ## Words this repository uses
 
@@ -378,13 +413,20 @@ temporary directory rather than the environment the preset reads `EMSDK` from:
 ```sh
 emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCFORM_WITH_SDL_BACKEND=ON -DCFORM_BUILD_EXAMPLES=ON
 cmake --build build-wasm
-python -m http.server 8080 --directory build-wasm/bin   # then open http://localhost:8080/gallery.html
 ```
 
-Serving it is required — a tab won't load a `.wasm` from a `file://` path. The
-page draws into the canvas `examples/web/shell.html` states (960×600): resizing
-the browser window scales that picture rather than re-flowing it, so the
-drag-the-edge story belongs to the desktop gallery.
+The page fills the browser viewport. `examples/web/shell.html` pins the canvas'
+CSS box to the layout viewport with `position: fixed; inset: 0`, and SDL's
+Emscripten video driver reads that box on every resize and matches the drawing
+buffer to it, so the layout re-flows against whatever the tab is rather than
+scaling a fixed picture. The same script asks the browser for a WebGL context
+that keeps its drawing buffer between composites: SDL asks for one that does
+not, and a buffer a browser has cleared shows as black on any frame the shell
+presents without redrawing - the idle frame, the wait for the next event. The
+build passes `-sSINGLE_FILE=1`, which base64-embeds the wasm and the font into
+the emitted JS, so a `file://` tab can open the page directly - without it, the
+Same-Origin Policy refuses to fetch the sibling `.wasm` and `.data` and the page
+never boots.
 
 ### The three scripts
 

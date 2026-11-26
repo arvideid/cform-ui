@@ -57,6 +57,33 @@ int main(int argc, char **argv) {
                                   .height = 32.0f};
     }
 
-    cf_app_run(
-        &(cf_app_config){.build = build, .backend = backend, .theme = theme, .fonts = &body});
+    /* The desk's clipboard, named for the page: the field in chapter two copies,
+     * cuts and pastes through it, and a host that named none would leave those keys
+     * asking for nothing. The shell borrows the pair, so it lives as long as the run.
+     */
+    const cf_clipboard clipboard = cf_clipboard_sdl();
+
+    cf_app_run(&(cf_app_config){.build = build,
+                                .backend = backend,
+                                .theme = theme,
+                                .fonts = &body,
+                                .clipboard = &clipboard});
+
+    /* The shell borrowed the backend and has returned, so the upload the page
+     * made and the window the backend opened are the host's to hand back. A
+     * window that is closed without this keeps its device bytes until the
+     * process ends, which is what a long-lived host cannot afford.
+     */
+    if (backend.release_texture != NULL) {
+        backend.release_texture(backend.user_data, logo.texture);
+    }
+
+    /* The fonts go before the window: both were opened on the same platform, and
+     * a teardown that stops it leaves a font with nothing to close through. */
+    cf_font_sdl_close(&body_font);
+    cf_font_sdl_close(&title_font);
+
+    if (backend.destroy != NULL) {
+        backend.destroy(backend.user_data);
+    }
 }

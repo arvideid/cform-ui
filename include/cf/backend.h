@@ -10,14 +10,27 @@
 
 /*
  * The one boundary a renderer crosses to draw a frame. `abi_version` names the
- * stream layout the backend reads and the event struct it writes; a caller
- * checks it before the first submit, because data the backend misreads draws
- * wrong rather than failing.
+ * stream layout the backend reads and the event struct it writes, and
+ * `cf_backend.size` names how big the struct was where the backend was compiled;
+ * a caller checks both before the first submit, because data the backend misreads
+ * draws wrong rather than failing. A number a porter can copy and a size only the
+ * compiler knows catch different mistakes, which is why the struct carries both.
+ *
+ * 10 added the cursor: a shape to show, which an output that has no pointer can
+ * leave unanswered.
+ *
+ * 11 added the text-input ask: whether the page currently has a box that takes
+ * written text, which a device with no keyboard to show can leave unanswered.
  */
-#define CF_BACKEND_ABI_VERSION 7u
+#define CF_BACKEND_ABI_VERSION 11u
 
 typedef struct cf_backend {
     uint32_t abi_version;
+    /* Set this to `sizeof(cf_backend)` as your translation unit sees it. Slots
+     * are appended, never reordered, so a struct of the wrong size is a library
+     * built against another revision of this header whatever its version number
+     * says. */
+    uint32_t size;
     void *user_data;
     /* Hands the frame's stream over. The commands are borrowed for the call
      * alone - a backend that draws after it returns copies them first. */
@@ -28,8 +41,11 @@ typedef struct cf_backend {
      * backend's. */
     void (*present)(void *user_data);
     /* Uploads RGBA8888 pixels, one byte per channel, row after row, as a
-     * texture the stream's image commands name. Zero names a texture the
-     * backend refused: nothing was uploaded, nothing will draw. */
+     * texture the stream's image commands name. The buffer has to hold
+     * width*height*4 bytes, and both sides have to be real: zero, absent pixels
+     * and a side no display can carry are refused rather than half-uploaded.
+     * Zero names a texture the backend refused: nothing was uploaded, nothing
+     * will draw. */
     uint32_t (*create_texture)(void *user_data, uint32_t width, uint32_t height,
                                const void *pixels);
     /* Moves one device event into `out` and answers whether it took one.
@@ -45,21 +61,82 @@ typedef struct cf_backend {
      * the formats the backend decodes; a file that will not open, a format it
      * cannot read or a backend with no decoder answers false and leaves `out`
      * alone. Load once and keep the answer: an upload per frame is a texture per
-     * frame, and nothing here reclaims one. */
+     * frame, and the id the answer carries is the host's to retire below. */
     bool (*load_image)(void *user_data, const char *path, cf_image_content *out);
+    /*
+     * Retires a texture the stream no longer needs. The id is the host's to
+     * track and the backend's to forget: after the call an image command that
+     * still names it draws nothing, and a later upload may be handed the same
+     * number. A host therefore releases a texture only once no frame in flight
+     * can name it - a backend that defers its drawing past submit keeps the
+     * bytes alive until it has drawn them, so releasing earlier would draw a
+     * texture the host believes it handed back. Zero, and an id retired
+     * already, ask for nothing and say so.
+     */
+    void (*release_texture)(void *user_data, uint32_t texture);
+    /*
+     * Frees what the backend took for itself: the uploads, the window, the
+     * bytes beside them. The host calls it once, after the shell it was handed
+     * to has returned, because the shell borrows the backend and leaves the
+     * host's window standing. Nothing may be submitted through a destroyed
+     * backend, and a backend built as a zero struct has nothing here to call.
+     */
+    void (*destroy)(void *user_data);
+    /*
+     * Shows the pointer shape the frame asks for: the hand over a box that acts,
+     * the I-beam over a field, the arrow elsewhere. The shell calls this only when
+     * the answer moves, so a page at rest costs no platform call per frame, and an
+     * output with no cursor to set - offscreen, a headless run, a desk that refuses
+     * the shape - leaves the slot NULL and is no worse for it. The ask is "show this
+     * if you can": a backend that has one shape and no more says nothing and keeps
+     * the one it has.
+     */
+    void (*set_cursor)(void *user_data, cf_cursor cursor);
+    /*
+     * Opens or shuts off the device's service that turns keys into written text -
+     * the screen keyboard, the input method, whatever the platform calls it. The
+     * page's answer is `cf_frame_takes_text`, and the shell calls this only when the
+     * answer moves, so a page the keyboard is resting on costs no platform call per
+     * frame. It is the pair the platform documents as one: a device where the text
+     * arrives whatever it is told, and one with nothing to show, both leave the slot
+     * NULL and are no worse for it - the words a field receives come through the same
+     * `CF_EVENT_TEXT` either way.
+     */
+    void (*set_text_input)(void *user_data, bool enabled);
 } cf_backend;
+
+/*
+ * An output that stops taking frames - a reset driver, a window the desktop took
+ * away - leaves the backend with nothing to draw into. It then draws nothing, takes
+ * no further upload, and says so once instead of once per shape, because a page
+ * that keeps asking shows the screen an older frame and buries the reason. It still
+ * answers `release_texture` and `destroy`: a host that cannot finish a teardown has
+ * bytes it has no way to reach. Nothing across this boundary wins a device back -
+ * recovery is the host closing this backend and opening another, which is why a
+ * texture id never outlives the backend that made it.
+ */
 
 /*
  * The headless backend: it keeps the last submitted stream in its own arena
  * so a test reads what a device would have drawn. The store it hands back is
  * owned, so the stream survives the caller rewinding the arena the paint list
- * came out of. The zero state is an empty recorder.
+ * came out of. The zero state is an empty recorder. It takes no uploads and no
+ * device state of its own, so the two resource slots stay NULL: a host that
+ * releases through this backend has to ask the slot first, exactly as it does
+ * for a third-party backend that reclaims nothing. It keeps the last cursor it
+ * was asked to show, which is how a test tells "the shell applied the frame's
+ * answer" from "someone read the frame's answer", and it keeps the last
+ * text-input ask for the same reason.
  */
 typedef struct cf_recorder {
     cf_arena *arena;
     cf_command *commands;
     uint32_t count;
     uint32_t capacity;
+    /* The shape the shell last asked this device to put under the pointer. */
+    cf_cursor cursor;
+    /* Whether the shell last asked this device to take written text. */
+    bool text_input;
 } cf_recorder;
 
 /* A backend that records instead of draws. A NULL recorder submits nothing. */
@@ -73,10 +150,11 @@ cf_backend cf_backend_recorder(cf_recorder *recorder);
  * Rects arrive in logical points; the window's pixel density is the
  * backend's to apply.
  *
- * The three SDL-shaped names below (cf_backend_sdl, cf_sdl_install_log_sink
- * and cf_font_sdl) belong to the source tree. cmake --install packages the
- * headless backend only, because the SDL target's interface names SDL3::SDL3,
- * a FetchContent artifact that lives inside a build tree and nowhere else.
+ * The four SDL-shaped names below (cf_backend_sdl, cf_sdl_install_log_sink,
+ * cf_clipboard_sdl and cf_font_sdl) belong to the source tree. cmake --install
+ * packages the headless backend only, because the SDL target's interface names
+ * SDL3::SDL3, a FetchContent artifact that lives inside a build tree and nowhere
+ * else.
  * A consumer taking the installed package either builds cform with
  * CFORM_WITH_SDL_BACKEND=ON and links cf_backend_sdl from the same tree, or
  * writes its own backend against the cf_backend struct above. The
@@ -111,6 +189,15 @@ cf_backend cf_backend_sdl(const cf_sdl_config *config);
 void cf_sdl_install_log_sink(void);
 
 /*
+ * The desk's clipboard as the pair a field reads and writes, built when
+ * CFORM_WITH_SDL_BACKEND is on. Hand it to cf_app_config.clipboard, or to a
+ * context's own slot, and the page's copy, cut and paste reach the desktop; leave
+ * it out and those keys move nothing. Nothing is remembered between the calls, so
+ * the pair needs no closing: a page that stops using it has nothing to hand back.
+ */
+cf_clipboard cf_clipboard_sdl(void);
+
+/*
  * The SDL font table over a TrueType or OpenType file, built when
  * CFORM_WITH_SDL_BACKEND is on. Measuring never rasterizes: the file is
  * read for its metrics alone, and the pen distances it answers are the ones
@@ -119,5 +206,19 @@ void cf_sdl_install_log_sink(void);
  * reported once on CF_LOG_BACKEND.
  */
 cf_font cf_font_sdl(const char *file_path, float point_size);
+
+/*
+ * Hands back what cf_font_sdl took: the font file's metrics and the platform
+ * reference the constructor held beside them. The font is the caller's, so
+ * nothing above the theme asks for this; a theme that keeps a font keeps it
+ * for the run. After the call the struct is the zero one, which measures and
+ * draws nothing, so a page that still names it shows blanks instead of reading
+ * through bytes that are no longer a font - and a second call on it is
+ * nothing.
+ *
+ * Close the fonts before destroying the backend they were drawn with: a font
+ * belongs to the platform, and the teardown may be the thing that stops it.
+ */
+void cf_font_sdl_close(cf_font *font);
 
 #endif
