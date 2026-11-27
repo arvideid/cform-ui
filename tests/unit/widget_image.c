@@ -6,6 +6,14 @@
 
 #include "cform_test.h"
 
+/* The box this frame laid for a slot, or a rect of no extent where it laid none. A caller outside
+ * src/node cannot index rect storage, so the tier reads the answer the frame gives. */
+static cf_rect box_of(const cf_ctx *ctx, uint32_t slot) {
+    const cf_rect *box = cf_frame_rect(ctx, slot);
+
+    return box != NULL ? *box : (cf_rect){0.0f, 0.0f, 0.0f, 0.0f};
+}
+
 /*
  * The image is the first widget whose paint is not its own box's: the case
  * checks what it declares, what the theme resolves over it, and the extent
@@ -32,7 +40,7 @@ static void the_image_declares_its_texture_and_rests_on_the_theme(void) {
         return;
     }
 
-    ctx.theme = cf_theme_default();
+    cf_use_theme(&ctx, cf_theme_default());
 
     cf_frame_begin(&ctx);
     cf_node image = cf_image(&ctx, "logo", &image_content);
@@ -49,7 +57,7 @@ static void the_image_declares_its_texture_and_rests_on_the_theme(void) {
     cf_frame_layout(&ctx, (cf_available){.width = CF_PX(100.0f), .height = CF_PX(100.0f)},
                     (cf_point){.x = 0.0f, .y = 0.0f});
 
-    const uint32_t slot = child_of(&ctx, ctx.root_slot, 0u);
+    const uint32_t slot = child_of(&ctx, cf_frame_root(&ctx), 0u);
     const cf_tree *tree = cf_frame_tree(&ctx);
 
     CF_CHECK(slot != CF_NO_LINK && tree != NULL, "the image took a slot in the frame");
@@ -58,10 +66,10 @@ static void the_image_declares_its_texture_and_rests_on_the_theme(void) {
              "and the content the measure answers");
     /* The content's extent answers the main axis; the cross axis stretches
      * to the container, as a replaced element does. */
-    CF_NEAR(ctx.rects[slot].height, 24.0f);
-    CF_NEAR(ctx.rects[slot].width, 100.0f);
+    CF_NEAR(box_of(&ctx, slot).height, 24.0f);
+    CF_NEAR(box_of(&ctx, slot).width, 100.0f);
 
-    const cf_style resting = ctx.layout.styles[slot];
+    const cf_style resting = tree->styles[slot];
 
     CF_CHECK(resting.background.present, "the theme's image box rests on its own tone");
 
@@ -94,9 +102,10 @@ static cf_image_content loaded;
  * once the page that built it has returned, so the children ride the frame
  * arena beside it rather than the builder's stack.
  */
-static cf_node declare_loaded(cf_ctx *ctx) {
+static cf_node declare_loaded(cf_ctx *ctx, void *user_data) {
+    (void)user_data;
     const cf_node image = cf_image(ctx, "hero", &loaded);
-    cf_node *children = cf_alloc(&ctx->frame, sizeof *children);
+    cf_node *children = cf_frame_alloc(ctx, sizeof *children);
     cf_node root = {.style = cf_style_default()};
 
     if (children == NULL) {
@@ -121,7 +130,7 @@ static void a_loaded_image_paints_the_texture_and_the_extent_the_loader_answered
         return;
     }
 
-    ctx.theme = cf_theme_default();
+    cf_use_theme(&ctx, cf_theme_default());
 
     uint32_t calls = 0u;
     const cf_backend backend = (cf_backend){.abi_version = CF_BACKEND_ABI_VERSION,
@@ -142,7 +151,7 @@ static void a_loaded_image_paints_the_texture_and_the_extent_the_loader_answered
              "the loader answers a texture and an extent");
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, declare_loaded, (cf_size){100.0f, 100.0f}, 0.016f, &list);
+    cf_frame_run(&ctx, declare_loaded, NULL, (cf_size){100.0f, 100.0f}, 0.016f, &list);
 
     const cf_command *image = NULL;
 

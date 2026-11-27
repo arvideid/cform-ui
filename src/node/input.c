@@ -27,6 +27,26 @@ static bool holds_slot(const cf_ctx *ctx, cf_id id, uint32_t slot) {
            cf_store_get(&ctx->nodes, id) != NULL;
 }
 
+/* Whether a booked state sits on the node a reference names: an id the store has let go names
+ * none, so a box that left the tree reads as unfocused rather than as whoever took its slot. */
+static bool holds_id(const cf_ctx *ctx, cf_id held, cf_id asked) {
+    return cf_id_equal(held, asked) && cf_store_get(&ctx->nodes, asked) != NULL;
+}
+
+cf_id cf_node_id(const cf_ctx *ctx, uint32_t slot) {
+    if (ctx == NULL) {
+        return CF_NO_ID;
+    }
+
+    const cf_id id = cf_store_id(&ctx->nodes, slot);
+
+    return cf_store_get(&ctx->nodes, id) != NULL ? id : CF_NO_ID;
+}
+
+uint32_t cf_node_slot(const cf_ctx *ctx, cf_id id) {
+    return ctx == NULL ? CF_NO_LINK : live_slot(ctx, id);
+}
+
 /*
  * The node an interaction books its state on: the nearest record that acts on
  * the pointer - its own handler, or a themed family the resolver paints by
@@ -103,7 +123,9 @@ static uint32_t hit_walk(const cf_ctx *ctx, uint32_t slot, cf_point position, cf
     return slot;
 }
 
-uint32_t cf_hit_test(const cf_ctx *ctx, cf_point position) {
+/* The slot the point lands on, for dispatch, which works in this frame's arrays
+ * and never keeps the number past the event it came from. */
+static uint32_t hit_slot(const cf_ctx *ctx, cf_point position) {
     if (ctx == NULL || ctx->rects == NULL || ctx->root_slot == CF_NO_LINK) {
         return CF_NO_LINK;
     }
@@ -112,6 +134,12 @@ uint32_t cf_hit_test(const cf_ctx *ctx, cf_point position) {
      * so a box off-screen cannot hold it, and only a clips_content ancestor
      * narrows the region a click is allowed to land in. */
     return hit_walk(ctx, ctx->root_slot, position, (cf_rect){0.0f, 0.0f, 0.0f, 0.0f}, false);
+}
+
+cf_id cf_hit_test(const cf_ctx *ctx, cf_point position) {
+    const uint32_t found = hit_slot(ctx, position);
+
+    return found != CF_NO_LINK ? cf_node_id(ctx, found) : CF_NO_ID;
 }
 
 /* Whether the box is hidden from every system that reads the view: the same
@@ -240,13 +268,18 @@ static uint32_t focus_neighbor(const cf_ctx *ctx, uint32_t from, bool backward) 
  * the one the key fired in. Only a CF_ROLE_SCROLL ancestor qualifies - the
  * widget guarantees the block under its key is a cf_scroll, so the walk never
  * grows state some nameless node owns.
+ *
+ * A pane that moved is a page in motion the shell cannot see from an event, so the walk asks
+ * for the frame that will show it: a keyboard reveal is already woken by its own key, and a
+ * reveal honoured at the end of a layout pass has nothing else to wake the run.
  */
-static void reveal_slot(cf_ctx *ctx, uint32_t slot) {
+void cf_reveal_slot(cf_ctx *ctx, uint32_t slot) {
     if (ctx->rects == NULL || slot == CF_NO_LINK) {
         return;
     }
 
     const cf_rect target = ctx->rects[slot];
+    bool moved = false;
 
     for (uint32_t at = record_of(ctx, slot)->parent; at != CF_NO_LINK;
          at = record_of(ctx, at)->parent) {
@@ -266,7 +299,8 @@ static void reveal_slot(cf_ctx *ctx, uint32_t slot) {
         const cf_rect view = ctx->rects[at];
         const float top = target.y - view.y;
         const float bottom = top + target.height;
-        float walked = held->offset;
+        const float before = held->offset;
+        float walked = before;
 
         /* The shortest nudge in. A box taller than its pane can never sit
          * wholly inside, so it is brought to the top - where its reading
@@ -278,7 +312,52 @@ static void reveal_slot(cf_ctx *ctx, uint32_t slot) {
         }
 
         held->offset = cf_scroll_clamp(walked, view.height, ctx->rects[content].height);
+        moved = moved || held->offset != before;
     }
+
+    if (moved) {
+        cf_request_frame(ctx);
+    }
+}
+
+bool cf_reveal(cf_ctx *ctx, uint32_t slot) {
+    if (ctx == NULL || slot == CF_NO_LINK || !slot_is_live(ctx, slot)) {
+        return false;
+    }
+
+    /* Between frames, where an event's handler stands, the last layout is still measured: the box
+     * can be brought in now and the next build draws it there. */
+    if (ctx->rects != NULL) {
+        ctx->reveal_key = CF_NO_NAME;
+        cf_reveal_slot(ctx, slot);
+
+        return true;
+    }
+
+    /* Mid-build, which is where a page noticing something outside its own frames has to act: no
+     * box has been measured yet this frame, so the ask waits for the pass that will measure it.
+     * It is held as the key rather than the slot, because the diff running in between matches a
+     * declaration onto whatever slot the identity lands on. A box with no key cannot be found
+     * again, and an ask that cannot be honoured is not one the caller succeeded in making. */
+    const cf_name key = record_of(ctx, slot)->key;
+
+    if (key == CF_NO_NAME) {
+        return false;
+    }
+
+    ctx->reveal_key = key;
+
+    return true;
+}
+
+/*
+ * The claim, the box it stands in and the run inside it are one state, written and cleared whole:
+ * a reader that finds no claim finds no numbers to place, and a run is never left held by nobody.
+ */
+static void drop_composition(cf_ctx *ctx) {
+    ctx->composing = CF_NO_NAME;
+    ctx->composition_box = (cf_rect){0.0f, 0.0f, 0.0f, 0.0f};
+    ctx->composition_id = CF_NO_ID;
 }
 
 /*
@@ -289,9 +368,7 @@ static void reveal_slot(cf_ctx *ctx, uint32_t slot) {
  * goes empty in the same frame, since cf_frame_composition_rect reads the same claim.
  */
 static void hand_keyboard_back(cf_ctx *ctx) {
-    ctx->composing = CF_NO_NAME;
-    ctx->composition_box = (cf_rect){0.0f, 0.0f, 0.0f, 0.0f};
-    ctx->composition_id = CF_NO_ID;
+    drop_composition(ctx);
 }
 
 /*
@@ -397,7 +474,7 @@ void cf_input(cf_ctx *ctx, cf_event event) {
             return;
         }
 
-        const uint32_t hit = cf_hit_test(ctx, event.position);
+        const uint32_t hit = hit_slot(ctx, event.position);
 
         /* A move over nothing leaves the pointer hovering nothing. */
         const uint32_t hover = hit != CF_NO_LINK ? interactive_of(ctx, hit) : CF_NO_LINK;
@@ -417,7 +494,7 @@ void cf_input(cf_ctx *ctx, cf_event event) {
             return;
         }
 
-        const uint32_t hit = cf_hit_test(ctx, event.position);
+        const uint32_t hit = hit_slot(ctx, event.position);
 
         if (hit == CF_NO_LINK) {
             return;
@@ -461,7 +538,7 @@ void cf_input(cf_ctx *ctx, cf_event event) {
         ctx->capture_id = CF_NO_ID;
         ctx->press_id = CF_NO_ID;
 
-        const uint32_t hit = cf_hit_test(ctx, event.position);
+        const uint32_t hit = hit_slot(ctx, event.position);
         const uint32_t hover = hit != CF_NO_LINK ? interactive_of(ctx, hit) : CF_NO_LINK;
 
         ctx->hover_id = hover != CF_NO_LINK ? cf_store_id(&ctx->nodes, hover) : CF_NO_ID;
@@ -504,7 +581,7 @@ void cf_input(cf_ctx *ctx, cf_event event) {
          * hand is knowable without a move having booked a hover first: the
          * notch that comes the moment a window takes focus, with the cursor
          * already resting inside it, has no move ahead of it to lean on. */
-        const uint32_t target = hovered != CF_NO_LINK ? hovered : cf_hit_test(ctx, event.position);
+        const uint32_t target = hovered != CF_NO_LINK ? hovered : hit_slot(ctx, event.position);
 
         if (target != CF_NO_LINK) {
             deliver(ctx, &event, true, target);
@@ -537,7 +614,7 @@ void cf_input(cf_ctx *ctx, cf_event event) {
             /* The new focus is only worth having if the eye can find it, so the
              * page that hides it moves out of the way. */
             if (next != CF_NO_LINK) {
-                reveal_slot(ctx, next);
+                cf_reveal_slot(ctx, next);
             }
         }
 
@@ -593,18 +670,37 @@ void cf_input(cf_ctx *ctx, cf_event event) {
     }
 }
 
-void cf_focus(cf_ctx *ctx, uint32_t slot) {
-    if (ctx == NULL || !holds_slot(ctx, cf_store_id(&ctx->nodes, slot), slot) ||
-        !takes_focus(ctx, slot)) {
+void cf_focus(cf_ctx *ctx, cf_id node) {
+    if (ctx == NULL) {
         return;
     }
 
-    move_focus(ctx, cf_store_id(&ctx->nodes, slot));
-    reveal_slot(ctx, slot);
+    const uint32_t slot = live_slot(ctx, node);
+
+    if (slot == CF_NO_LINK || !takes_focus(ctx, slot)) {
+        return;
+    }
+
+    move_focus(ctx, node);
+    cf_reveal_slot(ctx, slot);
 }
 
-bool cf_hovered(const cf_ctx *ctx, uint32_t slot) {
-    return ctx != NULL && holds_slot(ctx, ctx->hover_id, slot);
+bool cf_hovered(const cf_ctx *ctx, cf_id node) {
+    return ctx != NULL && holds_id(ctx, ctx->hover_id, node);
+}
+
+/* The same three asks read by array slot, for the resolver, which walks every node of the frame
+ * and has no need to turn each slot into a reference on the way past. */
+bool slot_hovered(const cf_ctx *ctx, uint32_t slot) {
+    return holds_slot(ctx, ctx->hover_id, slot);
+}
+
+bool slot_pressed(const cf_ctx *ctx, uint32_t slot) {
+    return holds_slot(ctx, ctx->press_id, slot);
+}
+
+bool slot_focused(const cf_ctx *ctx, uint32_t slot) {
+    return holds_slot(ctx, ctx->focus_id, slot);
 }
 
 /*
@@ -628,12 +724,12 @@ void cf_report_change(cf_ctx *ctx, cf_event *event) {
     record->handlers.change(event, record->handlers.change_data);
 }
 
-bool cf_pressed(const cf_ctx *ctx, uint32_t slot) {
-    return ctx != NULL && holds_slot(ctx, ctx->press_id, slot);
+bool cf_pressed(const cf_ctx *ctx, cf_id node) {
+    return ctx != NULL && holds_id(ctx, ctx->press_id, node);
 }
 
-bool cf_focused(const cf_ctx *ctx, uint32_t slot) {
-    return ctx != NULL && holds_slot(ctx, ctx->focus_id, slot);
+bool cf_focused(const cf_ctx *ctx, cf_id node) {
+    return ctx != NULL && holds_id(ctx, ctx->focus_id, node);
 }
 
 cf_cursor cf_frame_cursor(const cf_ctx *ctx) {
@@ -706,4 +802,39 @@ cf_rect cf_frame_composition_rect(const cf_ctx *ctx) {
 
     return (cf_rect){box.x + ctx->composition_box.x, box.y + ctx->composition_box.y,
                      ctx->composition_box.width, ctx->composition_box.height};
+}
+
+cf_name cf_composing(const cf_ctx *ctx) {
+    return ctx == NULL ? CF_NO_NAME : ctx->composing;
+}
+
+/* The run and the claim on it are staged and cleared together, whole, by the helpers here and
+ * nothing else, so this is the plain read. */
+cf_rect cf_composition_run(const cf_ctx *ctx) {
+    return ctx == NULL ? (cf_rect){0.0f, 0.0f, 0.0f, 0.0f} : ctx->composition_box;
+}
+
+void cf_mark_composition(cf_ctx *ctx, cf_name key, cf_id box, cf_rect run) {
+    if (ctx == NULL) {
+        return;
+    }
+
+    /* A field with no key is a box no name can find again, so the claim it would hold is one no
+     * frame could read back: the run ends rather than going out under a name nobody answers. */
+    if (key == CF_NO_NAME) {
+        drop_composition(ctx);
+        return;
+    }
+
+    ctx->composing = key;
+    ctx->composition_box = run;
+    ctx->composition_id = box;
+}
+
+void cf_release_composition(cf_ctx *ctx, cf_name key) {
+    if (ctx == NULL || key == CF_NO_NAME || ctx->composing != key) {
+        return;
+    }
+
+    drop_composition(ctx);
 }

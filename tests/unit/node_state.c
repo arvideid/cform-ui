@@ -16,6 +16,13 @@ static cf_node node_of(cf_name key) {
     return (cf_node){.key = key};
 }
 
+static cf_node sized(float width, float height) {
+    cf_node node = {.style = cf_style_default()};
+    node.style.width = CF_PX(width);
+    node.style.height = CF_PX(height);
+    return node;
+}
+
 static void a_requested_block_starts_zeroed(void) {
     cf_ctx ctx;
 
@@ -23,7 +30,7 @@ static void a_requested_block_starts_zeroed(void) {
         return;
     }
 
-    const cf_name tab = cf_intern_text(&ctx.names, "tab");
+    const cf_name tab = cf_ctx_key(&ctx, "tab");
 
     cf_frame_begin(&ctx);
 
@@ -41,7 +48,7 @@ static void the_same_key_answers_the_same_memory(void) {
         return;
     }
 
-    const cf_name tab = cf_intern_text(&ctx.names, "tab");
+    const cf_name tab = cf_ctx_key(&ctx, "tab");
 
     cf_frame_begin(&ctx);
 
@@ -59,7 +66,7 @@ static void a_block_survives_rebuilds(void) {
         return;
     }
 
-    const cf_name tab = cf_intern_text(&ctx.names, "tab");
+    const cf_name tab = cf_ctx_key(&ctx, "tab");
 
     cf_frame_begin(&ctx);
     int *block = cf_state(&ctx, tab, sizeof(int));
@@ -87,7 +94,7 @@ static void a_block_outlives_the_node_that_requested_it(void) {
         return;
     }
 
-    const cf_name tab = cf_intern_text(&ctx.names, "tab");
+    const cf_name tab = cf_ctx_key(&ctx, "tab");
     const cf_node with_it = node_of(tab);
 
     cf_frame_begin(&ctx);
@@ -118,7 +125,7 @@ static void an_unrequested_block_retires(void) {
         return;
     }
 
-    const cf_name tab = cf_intern_text(&ctx.names, "tab");
+    const cf_name tab = cf_ctx_key(&ctx, "tab");
 
     cf_frame_begin(&ctx);
     int *block = cf_state(&ctx, tab, sizeof(int));
@@ -149,7 +156,7 @@ static void a_grown_block_keeps_its_contents(void) {
         return;
     }
 
-    const cf_name tab = cf_intern_text(&ctx.names, "tab");
+    const cf_name tab = cf_ctx_key(&ctx, "tab");
 
     cf_frame_begin(&ctx);
     int *small = cf_state(&ctx, tab, sizeof(int));
@@ -174,8 +181,8 @@ static void a_retired_block_returns_its_bytes(void) {
         return;
     }
 
-    const cf_name first = cf_intern_text(&ctx.names, "first");
-    const cf_name second = cf_intern_text(&ctx.names, "second");
+    const cf_name first = cf_ctx_key(&ctx, "first");
+    const cf_name second = cf_ctx_key(&ctx, "second");
 
     cf_frame_begin(&ctx);
     CF_CHECK(cf_state(&ctx, first, 256u) != NULL, "the first block is served");
@@ -216,7 +223,7 @@ static void state_does_not_accrue_as_a_page_runs(void) {
             char name[16];
             snprintf(name, sizeof name, "r%u-%u", round, i);
 
-            if (cf_state(&ctx, cf_intern_text(&ctx.names, name), 64u) == NULL) {
+            if (cf_state(&ctx, cf_ctx_key(&ctx, name), 64u) == NULL) {
                 served = false;
             }
         }
@@ -248,7 +255,7 @@ static void a_block_larger_than_the_context_starts_with_is_served(void) {
     }
 
     cf_frame_begin(&ctx);
-    char *block = cf_state(&ctx, cf_intern_text(&ctx.names, "buffer"), 1024u * 1024u);
+    char *block = cf_state(&ctx, cf_ctx_key(&ctx, "buffer"), 1024u * 1024u);
     CF_CHECK(block != NULL, "a state block is not capped by the arena a context began with");
 
     if (block != NULL) {
@@ -270,8 +277,7 @@ static void a_nameless_request_is_refused(void) {
     cf_frame_begin(&ctx);
 
     CF_CHECK(cf_state(&ctx, CF_NO_NAME, sizeof(int)) == NULL, "CF_NO_NAME names no block");
-    CF_CHECK(cf_state(&ctx, cf_intern_text(&ctx.names, "zero"), 0u) == NULL,
-             "a zero size asks for no block");
+    CF_CHECK(cf_state(&ctx, cf_ctx_key(&ctx, "zero"), 0u) == NULL, "a zero size asks for no block");
 
     cf_ctx_free(&ctx);
 }
@@ -288,7 +294,7 @@ static void a_growth_that_moves_the_block_keeps_its_contents(void) {
         return;
     }
 
-    const cf_name tab = cf_intern_text(&ctx.names, "tab");
+    const cf_name tab = cf_ctx_key(&ctx, "tab");
 
     cf_frame_begin(&ctx);
     uint32_t *block = cf_state(&ctx, tab, sizeof(uint32_t));
@@ -309,6 +315,178 @@ static void a_growth_that_moves_the_block_keeps_its_contents(void) {
     cf_ctx_free(&ctx);
 }
 
+/* The two ways a build reaches what the context owns without holding it: a name the
+ * context knows a string by, and bytes the next frame wipes. Both refuse the way every
+ * other boundary here does - a key that names nothing, a block that was not asked for. */
+static void the_context_answers_its_own_key_and_frame_bytes(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    cf_frame_begin(&ctx);
+
+    const cf_name clicks = cf_ctx_key(&ctx, "clicks");
+    CF_CHECK(clicks != CF_NO_NAME, "a named string is given a key");
+    CF_CHECK(cf_ctx_key(&ctx, "clicks") == clicks,
+             "the same characters in the same context are one key");
+    CF_CHECK(cf_ctx_key(&ctx, "counts") != clicks, "and different characters are another");
+
+    CF_CHECK(cf_ctx_key(&ctx, "") == CF_NO_NAME, "an empty string names nothing");
+    CF_CHECK(cf_ctx_key(NULL, "clicks") == CF_NO_NAME,
+             "and a context that was not given answers no key");
+
+    /* The key is what cf_state is asked with, so the accessor has to answer the name the
+     * store keeps - a key that named nothing the frame after would retire a page's state. */
+    uint32_t *held = cf_state(&ctx, clicks, sizeof(uint32_t));
+    CF_CHECK(held != NULL, "the key the context gave opens a state block");
+
+    if (held != NULL) {
+        *held = 7u;
+        cf_frame_begin(&ctx);
+        const uint32_t *again = cf_state(&ctx, cf_ctx_key(&ctx, "clicks"), sizeof(uint32_t));
+        CF_CHECK(again != NULL && *again == 7u, "and a frame later the same word is still there");
+    }
+
+    float *box = cf_frame_alloc(&ctx, 4u * sizeof *box);
+    CF_CHECK(box != NULL, "the frame hands out the bytes it will wipe");
+    CF_CHECK(cf_frame_alloc(&ctx, 0u) == NULL, "a request for nothing is answered with nothing");
+    CF_CHECK(cf_frame_alloc(NULL, 16u) == NULL,
+             "and a context that was not given hands out nothing");
+
+    /* Past the frame's size the arena refuses rather than running off its end, which is the
+     * answer every build here already knows how to give. */
+    CF_CHECK(cf_frame_alloc(&ctx, 64u * 1024u) == NULL,
+             "a request larger than the context was sized for is refused");
+
+    cf_ctx_free(&ctx);
+}
+
+/* What a frame answers about itself: the root its diff settled on, the box its layout measured,
+ * and the run a field staged. Before the work is done each one is answered with nothing, because a
+ * number read out of storage nobody wrote is indistinguishable from a real one by the host that
+ * gets it. */
+static void the_frame_answers_its_root_its_box_and_its_claim(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    CF_CHECK(cf_frame_root(&ctx) == CF_NO_LINK, "a context that has diffed nothing names no root");
+    CF_CHECK(cf_frame_rect(&ctx, 0u) == NULL, "and a frame that laid nothing hands out no box");
+    CF_CHECK(cf_theme_of(&ctx) == NULL, "a page that set no theme styles every box it declares");
+    CF_CHECK(cf_clipboard_of(&ctx) == NULL, "and a host that offered no board trades nothing");
+    CF_CHECK(cf_composing(&ctx) == CF_NO_NAME, "with nothing staged the page is deciding nothing");
+    CF_CHECK(cf_composition_run(&ctx).width == 0.0f, "so there is no run for a band to stand on");
+    CF_CHECK(cf_frame_root(NULL) == CF_NO_LINK, "a context that was not given answers no root");
+    CF_CHECK(cf_frame_rect(NULL, 0u) == NULL, "no box and no theme and no board");
+    CF_CHECK(cf_theme_of(NULL) == NULL, "a context that was not given hands out no theme");
+    CF_CHECK(cf_clipboard_of(NULL) == NULL, "and points at no clipboard");
+    CF_CHECK(cf_composing(NULL) == CF_NO_NAME, "and decides nothing for a page it was not given");
+    CF_CHECK(cf_composition_run(NULL).width == 0.0f, "so a run asked of nothing has no extent");
+
+    cf_node kids[] = {sized(60.0f, 20.0f)};
+    cf_node root = sized(200.0f, 100.0f);
+    root.children = kids;
+    root.child_count = 1u;
+
+    cf_frame_begin(&ctx);
+    const uint32_t answered = cf_diff(&ctx, &root);
+
+    CF_CHECK(cf_frame_root(&ctx) == answered, "the root the diff answered is the frame's root");
+    CF_CHECK(cf_frame_rect(&ctx, answered) == NULL, "and before the layout there is still no box");
+
+    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(100.0f)},
+                    (cf_point){0.0f, 0.0f});
+
+    const cf_rect *page = cf_frame_rect(&ctx, answered);
+    CF_CHECK(page != NULL, "the laid frame hands out its root's box");
+    CF_CHECK(page != NULL && page->width == 200.0f && page->height == 100.0f,
+             "and the box is the one the layout measured");
+    CF_CHECK(cf_frame_rect(&ctx, answered + 8u) == NULL,
+             "a slot the frame never declared is answered as no box");
+
+    /* The claim a field stages, read back the way a second box and the shell read it. */
+    const cf_name entry = cf_ctx_key(&ctx, "entry");
+    const cf_id held = cf_node_id(&ctx, answered);
+
+    /* Staged at no context, both doors leave this page as they found it. */
+    cf_mark_composition(NULL, entry, held, (cf_rect){0.0f, 0.0f, 1.0f, 1.0f});
+    cf_release_composition(NULL, entry);
+    CF_CHECK(cf_composing(&ctx) == CF_NO_NAME, "a claim written to no context is not this page's");
+
+    cf_mark_composition(&ctx, entry, held, (cf_rect){4.0f, 2.0f, 50.0f, 18.0f});
+
+    CF_CHECK(cf_composing(&ctx) == entry, "the staged run is held under the field's own name");
+    CF_CHECK(cf_composition_run(&ctx).x == 4.0f && cf_composition_run(&ctx).width == 50.0f,
+             "and where it sits inside its box is what was staged");
+
+    cf_release_composition(&ctx, cf_ctx_key(&ctx, "other"));
+    CF_CHECK(cf_composing(&ctx) == entry, "somebody else's name cannot cancel this claim");
+
+    cf_release_composition(&ctx, entry);
+    CF_CHECK(cf_composing(&ctx) == CF_NO_NAME, "the field that holds it hands it back");
+    CF_CHECK(cf_composition_run(&ctx).width == 0.0f, "and the run is gone along with the claim");
+
+    cf_mark_composition(&ctx, entry, held, (cf_rect){1.0f, 1.0f, 9.0f, 9.0f});
+    CF_CHECK(cf_composing(&ctx) == entry, "a run staged again is held again");
+
+    /* A commit that arrived with no bytes left has no key to answer with, and the run that was
+     * staged under a name nobody holds goes with the name - the numbers mean nothing once no
+     * field is deciding them. */
+    cf_mark_composition(&ctx, CF_NO_NAME, held, (cf_rect){7.0f, 7.0f, 30.0f, 12.0f});
+    CF_CHECK(cf_composing(&ctx) == CF_NO_NAME, "a name that was not given ends the run");
+    CF_CHECK(cf_composition_run(&ctx).width == 0.0f, "and the numbers staged with no name go too");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * The two things a context borrows are named, replaced and given back through the context's own
+ * door, and a name handed to no context is thrown away rather than crashing: a host that walks
+ * possible contexts cannot be the one that has to know which of them is real.
+ */
+static void a_borrowed_pair_is_named_through_the_context(void) {
+    cf_ctx ctx;
+
+    if (!cf_ctx_init(&ctx, 64u * 1024u)) {
+        CF_CHECK(false, "the context starts");
+        return;
+    }
+
+    const cf_clipboard nowhere = {0};
+    const cf_clipboard board = {0};
+    /* Two design systems the page could be wearing, so "replaced" is something this case can
+     * see rather than a claim about which theme the library ships with. */
+    static const cf_theme plain = {0};
+    static const cf_theme other = {0};
+
+    CF_CHECK(cf_theme_of(&ctx) == NULL, "a context starts with no design system named");
+    CF_CHECK(cf_clipboard_of(&ctx) == NULL, "and nowhere to send a copy");
+
+    cf_use_theme(&ctx, &plain);
+    cf_use_clipboard(&ctx, &board);
+    CF_CHECK(cf_theme_of(&ctx) == &plain, "the theme named is the theme answered");
+    CF_CHECK(cf_clipboard_of(&ctx) == &board, "and so is the board");
+
+    cf_use_theme(&ctx, &other);
+    CF_CHECK(cf_theme_of(&ctx) == &other, "naming a second theme replaces the first");
+
+    cf_use_theme(NULL, &plain);
+    cf_use_clipboard(NULL, &nowhere);
+    CF_CHECK(cf_theme_of(&ctx) == &other, "a name handed to no context leaves this one's");
+    CF_CHECK(cf_clipboard_of(&ctx) == &board, "and this one's board where it was");
+
+    cf_use_theme(&ctx, NULL);
+    cf_use_clipboard(&ctx, NULL);
+    CF_CHECK(cf_theme_of(&ctx) == NULL, "a named theme can be given back");
+    CF_CHECK(cf_clipboard_of(&ctx) == NULL, "and so can a named board");
+
+    cf_ctx_free(&ctx);
+}
+
 int main(void) {
     printf("node state\n");
 
@@ -323,6 +501,9 @@ int main(void) {
     CF_RUN(state_does_not_accrue_as_a_page_runs);
     CF_RUN(a_block_larger_than_the_context_starts_with_is_served);
     CF_RUN(a_nameless_request_is_refused);
+    CF_RUN(the_context_answers_its_own_key_and_frame_bytes);
+    CF_RUN(the_frame_answers_its_root_its_box_and_its_claim);
+    CF_RUN(a_borrowed_pair_is_named_through_the_context);
 
     return CF_REPORT();
 }

@@ -221,37 +221,75 @@ static const api_symbol node_symbols[] = {
     {"cf_frame_begin", "void cf_frame_begin(cf_ctx *ctx);",
      "Starts a frame: the arena is emptied and the counter advances, so a node the build does not "
      "redeclare is one the diff retires."},
+    {"cf_ctx_key", "cf_name cf_ctx_key(cf_ctx *ctx, const char *chars);",
+     "The name this context knows a string by, so the same characters asked twice are one state "
+     "block rather than two."},
+    {"cf_frame_alloc", "void *cf_frame_alloc(cf_ctx *ctx, size_t size);",
+     "Bytes the frame owns and the next cf_frame_begin wipes, or NULL when the frame has taken "
+     "more than it was sized for."},
+    {"cf_use_theme", "void cf_use_theme(cf_ctx *ctx, const cf_theme *theme);",
+     "Names the design system the page's roles are styled from, borrowed for as long as the "
+     "context reads it; NULL is a page that styles every box itself."},
+    {"cf_use_clipboard", "void cf_use_clipboard(cf_ctx *ctx, const cf_clipboard *clipboard);",
+     "Names where a widget may put bytes a person asked out of the page; NULL leaves the copy "
+     "and cut chords unserved."},
+    {"cf_theme_of", "const cf_theme *cf_theme_of(const cf_ctx *ctx);",
+     "The design system this frame's roles are styled from, or NULL for a page that styles every "
+     "box it declares."},
+    {"cf_clipboard_of", "const cf_clipboard *cf_clipboard_of(const cf_ctx *ctx);",
+     "Where a widget may put bytes a person asked out of the page, or NULL for a host that offers "
+     "no such place."},
     {"cf_diff", "uint32_t cf_diff(cf_ctx *ctx, const cf_node *root);",
      "Reconciles a declaration against the retained tree and answers the root's slot."},
     {"cf_frame_tree", "const cf_tree *cf_frame_tree(const cf_ctx *ctx);",
      "The view the layout reads, or NULL before this frame's diff built one."},
+    {"cf_frame_root", "uint32_t cf_frame_root(const cf_ctx *ctx);",
+     "The slot this frame's root was declared at, and no link at all while nothing has been "
+     "diffed."},
+    {"cf_frame_rect", "const cf_rect *cf_frame_rect(const cf_ctx *ctx, uint32_t slot);",
+     "Where this frame laid a box, or NULL when the frame laid nothing and for a slot it never "
+     "declared - so a stale number reads as no box rather than as someone else's rectangle."},
+    {"cf_slot_named", "uint32_t cf_slot_named(const cf_ctx *ctx, cf_name name);",
+     "The box a key names: the slot the retained tree holds it at, which is how an address's "
+     "fragment or a dialog's title reaches the box it was written for."},
+    {"cf_reveal", "bool cf_reveal(cf_ctx *ctx, uint32_t slot);",
+     "Brings a box inside the panes that scroll it, asking of the frame that measures it when a "
+     "build has nothing measured yet - the move a deep link and the Tab key share."},
     {"cf_frame_resolve", "void cf_frame_resolve(cf_ctx *ctx);",
      "Applies the theme to the view, between the diff that built it and the layout that reads it."},
     {"cf_frame_layout",
      "void cf_frame_layout(cf_ctx *ctx, cf_available available, cf_point origin);",
      "Lays this frame's tree into rect storage the context owns."},
     {"cf_frame_run",
-     "void cf_frame_run(cf_ctx *ctx, cf_build_fn build, cf_size offer, float seconds, "
-     "cf_command_list *out);",
-     "One frame end to end, and the whole reason a refused arena yields an empty list rather than "
-     "a half-laid screen."},
+     "void cf_frame_run(cf_ctx *ctx, cf_build_fn build, void *user_data, cf_size offer, "
+     "float seconds, cf_command_list *out);",
+     "One frame end to end, with the host's pointer handed to the build unread, and the whole "
+     "reason a refused arena yields an empty list rather than a half-laid screen."},
     {"cf_error_message", "const char *cf_error_message(const cf_ctx *ctx);",
      "Why the last boundary refused since the frame began, or NULL when nothing has."},
     {"cf_input", "void cf_input(cf_ctx *ctx, cf_event event);",
      "Dispatches one event to the node under it, climbing through the parents until a handler "
      "stops it."},
-    {"cf_hit_test", "uint32_t cf_hit_test(const cf_ctx *ctx, cf_point position);",
-     "The topmost box whose rect holds a point, in paint order read backwards."},
-    {"cf_focus", "void cf_focus(cf_ctx *ctx, uint32_t slot);",
+    {"cf_node_id", "cf_id cf_node_id(const cf_ctx *ctx, uint32_t slot);",
+     "The number to keep: the node a frame's array slot holds, which stops naming a box the moment "
+     "the tree lets it go instead of naming whoever got the slot."},
+    {"cf_node_slot", "uint32_t cf_node_slot(const cf_ctx *ctx, cf_id id);",
+     "This frame's place for a node, for reading its rect; no place at all when the reference "
+     "names "
+     "a box the page no longer has."},
+    {"cf_hit_test", "cf_id cf_hit_test(const cf_ctx *ctx, cf_point position);",
+     "The topmost box whose rect holds a point, in paint order read backwards, as the reference a "
+     "caller may hold on to."},
+    {"cf_focus", "void cf_focus(cf_ctx *ctx, cf_id node);",
      "Moves the keyboard by hand, refusing a box that declared it takes none."},
     {"cf_report_change", "void cf_report_change(cf_ctx *ctx, cf_event *event);",
      "Runs the node's own change handler with the event that moved its bytes, so a widget "
      "reports a value without asking anything above it to look."},
-    {"cf_hovered", "bool cf_hovered(const cf_ctx *ctx, uint32_t slot);",
+    {"cf_hovered", "bool cf_hovered(const cf_ctx *ctx, cf_id node);",
      "Whether the pointer rests on this node."},
-    {"cf_pressed", "bool cf_pressed(const cf_ctx *ctx, uint32_t slot);",
+    {"cf_pressed", "bool cf_pressed(const cf_ctx *ctx, cf_id node);",
      "Whether a press began here and has not ended."},
-    {"cf_focused", "bool cf_focused(const cf_ctx *ctx, uint32_t slot);",
+    {"cf_focused", "bool cf_focused(const cf_ctx *ctx, cf_id node);",
      "Whether this node holds the keyboard."},
     {"cf_frame_cursor", "cf_cursor cf_frame_cursor(const cf_ctx *ctx);",
      "The cursor the hovered node asks for, which a shell hands to its backend once per frame."},
@@ -262,6 +300,20 @@ static const api_symbol node_symbols[] = {
      "Where the run an input method is still deciding stands, taken from the box this frame laid "
      "under it - the number a candidate window is placed with, and one that follows a page that "
      "moves."},
+    {"cf_composing", "cf_name cf_composing(const cf_ctx *ctx);",
+     "The field holding a run that has not been settled, so two boxes on one page never both "
+     "underline a run the method only means one of them."},
+    {"cf_composition_run", "cf_rect cf_composition_run(const cf_ctx *ctx);",
+     "Where the undecided run sits inside its box, which is the half a build can know before the "
+     "box has been laid."},
+    {"cf_mark_composition",
+     "void cf_mark_composition(cf_ctx *ctx, cf_name key, cf_id box, "
+     "cf_rect run);",
+     "Stages a run an input method has not finished, under the field's own name; a name that was "
+     "not given ends the run instead."},
+    {"cf_release_composition", "void cf_release_composition(cf_ctx *ctx, cf_name key);",
+     "Hands the run back, and only when this field is the one holding it, so a box that lost the "
+     "keyboard cannot cancel somebody else's claim."},
     {"cf_state", "void *cf_state(cf_ctx *ctx, cf_name key, size_t size);",
      "A block of build state under a name, zeroed once, kept while it is asked for and retired a "
      "frame after it is not."},
@@ -384,6 +436,7 @@ static const api_symbol widget_symbols[] = {
 static const api_symbol app_symbols[] = {
     {"cf_app_run", "void cf_app_run(const cf_app_config *config);",
      "Every frame: drain the backend's events, run the pipeline against the surface offered now, "
+     "handing the build the config's build_user_data, "
      "submit what was painted, until the run is over."},
 };
 
@@ -499,9 +552,9 @@ static const api_group groups[] = {
  * lines the names up on one edge. */
 static cf_node api_group_block(cf_ctx *ctx, const site_view *view, const api_group *group) {
     const uint32_t count = group->count;
-    const char **lines = cf_alloc(&ctx->frame, (size_t)count * sizeof *lines);
-    const char **names = cf_alloc(&ctx->frame, (size_t)count * sizeof *names);
-    const char **contracts = cf_alloc(&ctx->frame, (size_t)count * sizeof *contracts);
+    const char **lines = cf_frame_alloc(ctx, (size_t)count * sizeof *lines);
+    const char **names = cf_frame_alloc(ctx, (size_t)count * sizeof *names);
+    const char **contracts = cf_frame_alloc(ctx, (size_t)count * sizeof *contracts);
 
     if (lines == NULL || names == NULL || contracts == NULL) {
         return (cf_node){.style = cf_style_default()};
@@ -523,8 +576,8 @@ static cf_node api_group_block(cf_ctx *ctx, const site_view *view, const api_gro
 }
 
 cf_node site_page_api(cf_ctx *ctx, const site_view *view) {
-    cf_node *sections = cf_alloc(&ctx->frame, SITE_COUNT(groups) * sizeof *sections);
-    cf_node *blocks = cf_alloc(&ctx->frame, (SITE_COUNT(groups) + 2u) * sizeof *blocks);
+    cf_node *sections = cf_frame_alloc(ctx, SITE_COUNT(groups) * sizeof *sections);
+    cf_node *blocks = cf_frame_alloc(ctx, (SITE_COUNT(groups) + 2u) * sizeof *blocks);
 
     if (sections == NULL || blocks == NULL) {
         return site_page(ctx, view, SITE_GROUP_DOCS, "API reference", "api",

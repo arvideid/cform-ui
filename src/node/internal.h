@@ -133,12 +133,29 @@ typedef struct claim_entry {
 bool tree_rebuild(cf_ctx *ctx, const claim_entry *flat, uint32_t declared);
 
 /*
+ * Brings the box at this slot inside every scrolling pane above it, measured against the rects
+ * the frame last laid out. The keyboard's walk calls it where it lands, and the layout pass
+ * honours a reveal a build asked for with it. The rects have to exist: cf_reveal is the public
+ * door that waits for them.
+ */
+void cf_reveal_slot(cf_ctx *ctx, uint32_t slot);
+
+/*
  * Puts the keyboard back where it came from when the box holding it left the view -
  * retired, hidden or switched off - so a diff that ends a dialog does not end the
  * page's ability to answer a key. Called once the new view exists, because the
  * box's reachability is read from it.
  */
 void cf_focus_repair(cf_ctx *ctx);
+
+/*
+ * The booked interaction state, read by this frame's array slot. The resolver walks every node of
+ * the view and asks about each in turn, so it reads the state where it is held instead of turning
+ * each slot into a reference on the way past; anyone outside the frame asks the public query by id.
+ */
+bool slot_hovered(const cf_ctx *ctx, uint32_t slot);
+bool slot_pressed(const cf_ctx *ctx, uint32_t slot);
+bool slot_focused(const cf_ctx *ctx, uint32_t slot);
 
 /*
  * One state block, addressed by store slot. The block's bytes are the heap's and

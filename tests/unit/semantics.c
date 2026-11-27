@@ -4,6 +4,14 @@
 
 #include "cform_test.h"
 
+/* The box this frame laid for a slot, or a rect of no extent where it laid none. A caller outside
+ * src/node cannot index rect storage, so the tier reads the answer the frame gives. */
+static cf_rect box_of(const cf_ctx *ctx, uint32_t slot) {
+    const cf_rect *box = cf_frame_rect(ctx, slot);
+
+    return box != NULL ? *box : (cf_rect){0.0f, 0.0f, 0.0f, 0.0f};
+}
+
 /*
  * The two contracts this tier covers. The export is the diagnostic: a bounded, printable dump a
  * developer reads. The visit is the bridge protocol: whole UTF-8, an identity a caller may hold,
@@ -426,7 +434,7 @@ static void a_wrapper_is_passed_through_and_a_box_that_means_something_is_announ
              "a group that was never named announces no bytes");
     CF_CHECK(group != NULL && group->actions == 0u,
              "a box with no handler and no focus declares no door to open");
-    CF_CHECK(group != NULL && group->rect.width == ctx.rects[group->slot].width &&
+    CF_CHECK(group != NULL && group->rect.width == box_of(&ctx, group->slot).width &&
                  group->rect.width == 120.0f,
              "the rect a bridge is handed is the one this frame laid out");
 
@@ -702,25 +710,27 @@ static void the_box_holding_the_keyboard_is_the_one_announced_focused(void) {
     announce(&ctx);
     CF_CHECK(spoken_count == 3u, "three named boxes are announced");
 
-    /* Read the slots out once: `announce` rewrites the collected rows, and a bridge that meant to
-     * hold a slot would be holding a number this frame is free to hand someone else. */
+    /* Read the rows out once, both ways: `announce` rewrites the collected rows, so asking later
+     * means naming the box by the reference a bridge would keep and reading this frame's rect by
+     * the place the arrays hold it at. */
     const uint32_t first_slot = spoken[0].slot;
     const uint32_t second_slot = spoken[1].slot;
-    const uint32_t third_slot = spoken[2].slot;
+    const cf_id second_id = spoken[1].id;
+    const cf_id third_id = spoken[2].id;
     CF_CHECK((spoken[0].states & (uint32_t)CF_SEMANTIC_FOCUSED) == 0u,
              "a page nobody has tabbed through focuses nothing");
     CF_CHECK((spoken[2].states & (uint32_t)CF_SEMANTIC_FOCUSABLE) == 0u &&
                  (spoken[2].actions & (uint32_t)CF_SEMANTIC_SET_FOCUS) == 0u,
              "a box that takes no focus says so and offers no ask to move it");
 
-    cf_focus(&ctx, second_slot);
+    cf_focus(&ctx, second_id);
     announce(&ctx);
     CF_CHECK((spoken[1].states & (uint32_t)CF_SEMANTIC_FOCUSED) != 0u,
              "the box the keyboard stands on is announced focused");
     CF_CHECK((spoken[0].states & (uint32_t)CF_SEMANTIC_FOCUSED) == 0u,
              "and the one it left is not");
 
-    cf_focus(&ctx, third_slot);
+    cf_focus(&ctx, third_id);
     announce(&ctx);
     CF_CHECK((spoken[1].states & (uint32_t)CF_SEMANTIC_FOCUSED) != 0u,
              "a box that takes no focus cannot be moved onto, so the keyboard stays");
@@ -728,8 +738,10 @@ static void the_box_holding_the_keyboard_is_the_one_announced_focused(void) {
     /* The press and the release are states the frame knows and a bridge cannot guess: the box under
      * a held pointer is the one wearing the pressed paint, and the hand leaving it takes that paint
      * and the resting tone with it. */
-    const cf_point on_first = {ctx.rects[first_slot].x + 10.0f, ctx.rects[first_slot].y + 10.0f};
-    const cf_point on_second = {ctx.rects[second_slot].x + 10.0f, ctx.rects[second_slot].y + 10.0f};
+    const cf_point on_first = {box_of(&ctx, first_slot).x + 10.0f,
+                               box_of(&ctx, first_slot).y + 10.0f};
+    const cf_point on_second = {box_of(&ctx, second_slot).x + 10.0f,
+                                box_of(&ctx, second_slot).y + 10.0f};
     cf_input(&ctx,
              (cf_event){.type = CF_EVENT_POINTER_DOWN, .target = first_slot, .position = on_first});
     announce(&ctx);
@@ -991,8 +1003,8 @@ static void a_relation_names_the_box_the_build_keyed(void) {
         return;
     }
 
-    const cf_name caption_key = cf_intern_text(&ctx.names, "signature-caption");
-    const cf_name note_key = cf_intern_text(&ctx.names, "signature-note");
+    const cf_name caption_key = cf_ctx_key(&ctx, "signature-caption");
+    const cf_name note_key = cf_ctx_key(&ctx, "signature-note");
 
     cf_node field = box_node(CF_ACCESS_TEXT_BOX);
     state_named(&field, "Signature");
@@ -1061,7 +1073,7 @@ static void a_relation_to_a_box_that_is_not_declared_yet_answers_none(void) {
         return;
     }
 
-    const cf_name note_key = cf_intern_text(&ctx.names, "note");
+    const cf_name note_key = cf_ctx_key(&ctx, "note");
 
     cf_node opener = box_node(CF_ACCESS_BUTTON);
     state_named(&opener, "Show note");
@@ -1119,8 +1131,8 @@ static void a_key_held_by_a_wrapper_or_a_switched_off_box_is_no_relation(void) {
         return;
     }
 
-    const cf_name wrapper_key = cf_intern_text(&ctx.names, "wrapper");
-    const cf_name note_key = cf_intern_text(&ctx.names, "gone-note");
+    const cf_name wrapper_key = cf_ctx_key(&ctx, "wrapper");
+    const cf_name note_key = cf_ctx_key(&ctx, "gone-note");
 
     /* Announced by nothing: the box is in the tree and out of the reading. */
     cf_node wrapper = box_node(CF_ACCESS_NONE);
@@ -1179,8 +1191,8 @@ static void naming_another_box_is_a_change_the_diff_sees(void) {
         return;
     }
 
-    const cf_name first_key = cf_intern_text(&ctx.names, "first-note");
-    const cf_name second_key = cf_intern_text(&ctx.names, "second-note");
+    const cf_name first_key = cf_ctx_key(&ctx, "first-note");
+    const cf_name second_key = cf_ctx_key(&ctx, "second-note");
 
     cf_node first = box_node(CF_ACCESS_LABEL);
     state_named(&first, "first note");

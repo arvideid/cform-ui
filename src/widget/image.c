@@ -7,7 +7,7 @@ cf_node cf_image(cf_ctx *ctx, const char *name, const cf_image_content *content)
         return node;
     }
 
-    node.key = cf_intern_text(&ctx->names, name);
+    node.key = cf_ctx_key(ctx, name);
     node.measure = cf_image_measure;
     /* The tree hands the content back to the paint walk, which reads it as
      * const; the declaration type keeps one pointer for every measure. */
@@ -17,6 +17,8 @@ cf_node cf_image(cf_ctx *ctx, const char *name, const cf_image_content *content)
      * sentence for the picture sets `cf_node.name` on the returned box. One without it is
      * announced as an image that says nothing, which is the honest reading of an unlabeled one. */
     node.access = CF_ACCESS_IMAGE;
-    node.style = ctx->theme != NULL ? ctx->theme->variants[CF_ROLE_IMAGE].base : cf_style_default();
+    const cf_theme *theme = cf_theme_of(ctx);
+
+    node.style = theme != NULL ? theme->variants[CF_ROLE_IMAGE].base : cf_style_default();
     return node;
 }

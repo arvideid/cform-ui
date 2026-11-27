@@ -41,6 +41,7 @@ static void on_pointer(cf_event *event, void *user_data) {
     case CF_EVENT_KEY_DOWN:
     case CF_EVENT_KEY_UP:
     case CF_EVENT_TEXT:
+    case CF_EVENT_COMPOSITION:
     case CF_EVENT_QUIT:
         break;
     }
@@ -129,7 +130,13 @@ static uint32_t child_of(const cf_ctx *ctx, uint32_t slot, uint32_t index) {
 }
 
 static uint32_t child_slot(const cf_ctx *ctx, uint32_t index) {
-    return child_of(ctx, ctx->root_slot, index);
+    return child_of(ctx, cf_frame_root(ctx), index);
+}
+
+/* The box under that index, as the reference a caller keeps: the number that still names the
+ * same node after the next rebuild, which is what the interaction asks are answered with. */
+static cf_id child_id(const cf_ctx *ctx, uint32_t index) {
+    return cf_node_id(ctx, child_slot(ctx, index));
 }
 
 static void a_move_hovers_the_topmost_child_at_the_point(void) {
@@ -154,19 +161,21 @@ static void a_move_hovers_the_topmost_child_at_the_point(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t left = child_slot(&ctx, 0u);
-    const uint32_t right = child_slot(&ctx, 1u);
+    const cf_id left = child_id(&ctx, 0u);
+    const cf_id right = child_id(&ctx, 1u);
     const cf_point at = {.x = 60.0f, .y = 10.0f};
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = at});
 
-    CF_CHECK(cf_hit_test(&ctx, at) == right, "the topmost node answers the point");
+    CF_CHECK(cf_id_equal(cf_hit_test(&ctx, at), right), "the topmost node answers the point");
     CF_CHECK(cf_hovered(&ctx, right), "the move hovers the child under the pointer");
     CF_CHECK(!cf_hovered(&ctx, left), "the child beside it stays out");
-    CF_CHECK(!cf_hovered(&ctx, ctx.root_slot), "the container behind it stays out");
+    CF_CHECK(!cf_hovered(&ctx, cf_node_id(&ctx, cf_frame_root(&ctx))),
+             "the container behind it stays out");
     CF_CHECK(second.moves == 1 && first.moves == 0 && root_log.moves == 1,
              "the move runs the hovered node's handler and bubbles");
-    CF_CHECK(second.last_target == right, "the event names the node whose handler ran");
+    CF_CHECK(cf_id_equal(cf_node_id(&ctx, second.last_target), right),
+             "the event names the node whose handler ran");
 
     cf_ctx_free(&ctx);
 }
@@ -193,7 +202,7 @@ static void the_cursor_names_the_pointer_only_over_a_handler(void) {
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 10.0f, .y = 10.0f}});
 
-    CF_CHECK(!cf_hovered(&ctx, child_slot(&ctx, 0u)), "a box that acts on nothing books no hover");
+    CF_CHECK(!cf_hovered(&ctx, child_id(&ctx, 0u)), "a box that acts on nothing books no hover");
     CF_CHECK(cf_frame_cursor(&ctx) == CF_CURSOR_DEFAULT, "no handler, no pointer cursor");
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 60.0f, .y = 10.0f}});
@@ -230,8 +239,8 @@ static void only_a_reachable_field_asks_for_written_text(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t field = child_slot(&ctx, 0u);
-    const uint32_t button = child_slot(&ctx, 1u);
+    const cf_id field = child_id(&ctx, 0u);
+    const cf_id button = child_id(&ctx, 1u);
 
     CF_CHECK(!cf_frame_takes_text(NULL), "no context asks the device for nothing");
     CF_CHECK(!cf_frame_takes_text(&ctx), "a page the keyboard has not reached wants no text");
@@ -303,13 +312,14 @@ static void a_press_marks_and_focuses_the_node_it_hit(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t child = child_slot(&ctx, 0u);
+    const cf_id child = child_id(&ctx, 0u);
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
 
     CF_CHECK(cf_pressed(&ctx, child), "the press lands on the child");
     CF_CHECK(cf_focused(&ctx, child), "focus follows the press");
-    CF_CHECK(!cf_pressed(&ctx, ctx.root_slot), "the container is not pressed");
+    CF_CHECK(!cf_pressed(&ctx, cf_node_id(&ctx, cf_frame_root(&ctx))),
+             "the container is not pressed");
     CF_CHECK(child_log.downs == 1 && root_log.downs == 1,
              "the press reaches the child and bubbles to the container");
 
@@ -350,7 +360,7 @@ static void a_release_off_the_pressed_node_still_reaches_it(void) {
 
     CF_CHECK(first.ups == 1, "the release reaches the node the press landed on");
     CF_CHECK(second.ups == 0, "the node under the release does not take it");
-    CF_CHECK(cf_hovered(&ctx, child_slot(&ctx, 1u)), "the hover follows the pointer again");
+    CF_CHECK(cf_hovered(&ctx, child_id(&ctx, 1u)), "the hover follows the pointer again");
 
     cf_ctx_free(&ctx);
 }
@@ -418,14 +428,15 @@ static void a_press_on_a_plain_child_lands_on_the_button_around_it(void) {
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
 
-    CF_CHECK(cf_pressed(&ctx, button_slot), "the press lands on the button the label sits in");
-    CF_CHECK(!cf_pressed(&ctx, label_slot), "the label itself holds none of it");
+    CF_CHECK(cf_pressed(&ctx, cf_node_id(&ctx, button_slot)),
+             "the press lands on the button the label sits in");
+    CF_CHECK(!cf_pressed(&ctx, cf_node_id(&ctx, label_slot)), "the label itself holds none of it");
     CF_CHECK(button_log.downs == 1 && button_log.last_target == button_slot,
              "the button's handler still sees the press the label took");
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 10.0f, .y = 10.0f}});
 
-    CF_CHECK(!cf_pressed(&ctx, button_slot), "the release clears the press");
+    CF_CHECK(!cf_pressed(&ctx, cf_node_id(&ctx, button_slot)), "the release clears the press");
     CF_CHECK(button_log.ups == 1, "the release reaches the button too");
 
     cf_ctx_free(&ctx);
@@ -457,11 +468,11 @@ static void a_disabled_button_takes_no_press_and_silences_its_handlers(void) {
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
 
     CF_CHECK(button_log.downs == 0, "a switched-off node runs no handler");
-    CF_CHECK(!cf_pressed(&ctx, child_slot(&ctx, 0u)), "the press books nothing on it");
+    CF_CHECK(!cf_pressed(&ctx, child_id(&ctx, 0u)), "the press books nothing on it");
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 10.0f, .y = 10.0f}});
 
-    CF_CHECK(!cf_hovered(&ctx, child_slot(&ctx, 0u)), "the hover skips it as well");
+    CF_CHECK(!cf_hovered(&ctx, child_id(&ctx, 0u)), "the hover skips it as well");
     CF_CHECK(cf_frame_cursor(&ctx) == CF_CURSOR_DEFAULT, "and asks for no pointer cursor");
 
     cf_ctx_free(&ctx);
@@ -494,8 +505,9 @@ static void a_role_stops_the_climb_where_a_handler_would(void) {
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 10.0f, .y = 10.0f}});
 
-    CF_CHECK(cf_hovered(&ctx, row_slot), "the themed family holds the hover for its states");
-    CF_CHECK(!cf_hovered(&ctx, leaf_slot), "the leaf inside holds none of it");
+    CF_CHECK(cf_hovered(&ctx, cf_node_id(&ctx, row_slot)),
+             "the themed family holds the hover for its states");
+    CF_CHECK(!cf_hovered(&ctx, cf_node_id(&ctx, leaf_slot)), "the leaf inside holds none of it");
     CF_CHECK(cf_frame_cursor(&ctx) == CF_CURSOR_DEFAULT, "no handler, no pointer cursor");
 
     cf_ctx_free(&ctx);
@@ -567,7 +579,7 @@ static void a_captured_pointer_keeps_its_events_until_the_release(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t left = child_slot(&ctx, 0u);
+    const cf_id left = child_id(&ctx, 0u);
 
     first.capture = true;
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
@@ -591,7 +603,7 @@ static void a_captured_pointer_keeps_its_events_until_the_release(void) {
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 60.0f, .y = 10.0f}});
 
-    CF_CHECK(cf_hovered(&ctx, child_slot(&ctx, 1u)), "hit testing resumes once the hold ends");
+    CF_CHECK(cf_hovered(&ctx, child_id(&ctx, 1u)), "hit testing resumes once the hold ends");
 
     cf_ctx_free(&ctx);
 }
@@ -621,7 +633,7 @@ static void a_cancellation_ends_the_hold_a_release_would_have_ended(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t left = child_slot(&ctx, 0u);
+    const cf_id left = child_id(&ctx, 0u);
 
     first.capture = true;
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
@@ -667,7 +679,7 @@ static void a_cancellation_clicks_nothing_where_a_release_would(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t child = child_slot(&ctx, 0u);
+    const cf_id child = child_id(&ctx, 0u);
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
 
@@ -709,7 +721,7 @@ static void a_cancellation_with_nothing_held_reaches_no_handler(void) {
 
     CF_CHECK(child_log.cancels == 0 && root_log.cancels == 0,
              "a cancellation with no press in flight reaches no handler");
-    CF_CHECK(!cf_hovered(&ctx, child_slot(&ctx, 0u)), "and the hover it ends is the one it took");
+    CF_CHECK(!cf_hovered(&ctx, child_id(&ctx, 0u)), "and the hover it ends is the one it took");
 
     cf_ctx_free(&ctx);
 }
@@ -736,14 +748,15 @@ static void a_key_reaches_the_focused_node_and_bubbles(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t child = child_slot(&ctx, 0u);
+    const cf_id child = child_id(&ctx, 0u);
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
     cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = 41u});
 
     CF_CHECK(child_log.keys == 1 && root_log.keys == 1,
              "the key runs the focused node's handler and bubbles");
-    CF_CHECK(child_log.last_target == child, "the event names the focused node");
+    CF_CHECK(cf_id_equal(cf_node_id(&ctx, child_log.last_target), child),
+             "the event names the focused node");
 
     child_log.stop = true;
     cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_UP, .key = 41u});
@@ -776,14 +789,15 @@ static void what_the_keyboard_wrote_goes_to_whoever_holds_focus(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t child = child_slot(&ctx, 0u);
+    const cf_id child = child_id(&ctx, 0u);
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
     cf_input(&ctx, (cf_event){.type = CF_EVENT_TEXT, .text = {.chars = "hi", .length = 2u}});
 
     CF_CHECK(child_log.keys == 1 && root_log.keys == 1,
              "a written run reaches the focused node and bubbles like a key does");
-    CF_CHECK(child_log.last_target == child, "the run names the focused node");
+    CF_CHECK(cf_id_equal(cf_node_id(&ctx, child_log.last_target), child),
+             "the run names the focused node");
 
     cf_ctx_free(&ctx);
 }
@@ -813,17 +827,17 @@ static void focus_set_by_hand_reaches_a_node_no_press_touched(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t right = child_slot(&ctx, 1u);
+    const cf_id right = child_id(&ctx, 1u);
 
     cf_focus(&ctx, right);
 
     CF_CHECK(cf_focused(&ctx, right), "the focus lands where it was set");
-    CF_CHECK(!cf_focused(&ctx, child_slot(&ctx, 0u)), "the sibling stays out");
-    CF_CHECK(!cf_focused(&ctx, ctx.root_slot), "the container stays out");
+    CF_CHECK(!cf_focused(&ctx, child_id(&ctx, 0u)), "the sibling stays out");
+    CF_CHECK(!cf_focused(&ctx, cf_node_id(&ctx, cf_frame_root(&ctx))), "the container stays out");
 
-    cf_focus(&ctx, CF_NO_LINK);
+    cf_focus(&ctx, CF_NO_ID);
 
-    CF_CHECK(cf_focused(&ctx, right), "a slot that names no node is refused");
+    CF_CHECK(cf_focused(&ctx, right), "a reference that names no node is refused");
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = 41u});
 
@@ -850,8 +864,9 @@ static void a_recycled_slot_reads_as_nothing(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t child = child_slot(&ctx, 0u);
-    const uint32_t child_generation = cf_store_id(&ctx.nodes, child).generation;
+    const cf_id child = child_id(&ctx, 0u);
+    const uint32_t held_slot = cf_node_slot(&ctx, child);
+    const uint32_t child_generation = cf_store_id(&ctx.nodes, held_slot).generation;
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 10.0f, .y = 10.0f}});
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
@@ -865,7 +880,7 @@ static void a_recycled_slot_reads_as_nothing(void) {
 
     CF_CHECK(!cf_hovered(&ctx, child) && !cf_pressed(&ctx, child) && !cf_focused(&ctx, child),
              "a retired node keeps none of it");
-    CF_CHECK(cf_store_id(&ctx.nodes, child).generation != child_generation,
+    CF_CHECK(cf_store_id(&ctx.nodes, held_slot).generation != child_generation,
              "retirement turns the slot's identity over");
 
     /* A fresh build reclaims the store's slots; whatever lands where, the
@@ -880,10 +895,94 @@ static void a_recycled_slot_reads_as_nothing(void) {
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 10.0f, .y = 10.0f}});
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
 
-    const uint32_t fresh = child_slot(&ctx, 0u);
+    const cf_id fresh = child_id(&ctx, 0u);
 
     CF_CHECK(cf_hovered(&ctx, fresh) && cf_pressed(&ctx, fresh) && cf_focused(&ctx, fresh),
              "the new node answers for itself");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * The hazard a caller meets rather than the framework: a page keeps the number this frame indexes a
+ * box by, the box goes away, and the store hands that same place to the next box the build
+ * declares. The reference the page should have kept names nothing by then, so the states, the rects
+ * and the keyboard all stay with the box that is actually there.
+ */
+static void the_number_a_caller_kept_follows_the_box_that_took_the_place(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    recorder root_log = {0};
+    cf_node elder[] = {focus_box(50.0f, 50.0f, on_pointer, &root_log)};
+    cf_node first = box(200.0f, 200.0f, on_pointer, &root_log);
+    first.children = elder;
+    first.child_count = 1u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &first);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const uint32_t kept_slot = child_slot(&ctx, 0u);
+    const cf_id kept = child_id(&ctx, 0u);
+
+    /* The page rebuilds without the box: its place in the arrays is retired with it. */
+    cf_node second = box(200.0f, 200.0f, on_pointer, &root_log);
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &second);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    CF_CHECK(cf_id_is_none(cf_node_id(&ctx, kept_slot)),
+             "the place is emptied, so a bridge reading it now is handed no reference");
+
+    /* Two boxes arrive, and the store's free list is last-out: the first one stands where the kept
+     * number points. That is the collision, stated rather than assumed. */
+    cf_node younger[] = {
+        focus_box(50.0f, 50.0f, on_pointer, &root_log),
+        focus_box(50.0f, 50.0f, on_pointer, &root_log),
+    };
+    cf_node third = box(200.0f, 200.0f, on_pointer, &root_log);
+    third.children = younger;
+    third.child_count = 2u;
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &third);
+    lay_out(&ctx, 200.0f, 200.0f);
+
+    const cf_id newcomer = child_id(&ctx, 0u);
+    const cf_id sibling = child_id(&ctx, 1u);
+
+    CF_CHECK(child_slot(&ctx, 0u) == kept_slot,
+             "the recycled box sits exactly where the kept number points");
+    CF_CHECK(!cf_id_equal(kept, newcomer), "and yet the two are not the same reference");
+
+    const cf_point at = {.x = 10.0f, .y = 10.0f};
+
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = at});
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = at});
+
+    CF_CHECK(cf_hovered(&ctx, newcomer) && cf_pressed(&ctx, newcomer),
+             "the press books the box that stands under the pointer");
+    CF_CHECK(!cf_hovered(&ctx, kept) && !cf_pressed(&ctx, kept) && !cf_focused(&ctx, kept),
+             "the number the page kept answers none of it");
+    CF_CHECK(cf_id_equal(cf_hit_test(&ctx, at), newcomer),
+             "and the point is answered by the box that is there now");
+    CF_CHECK(cf_node_slot(&ctx, kept) == CF_NO_LINK,
+             "the retired reference asks for no rect at all");
+    CF_CHECK(cf_node_slot(&ctx, newcomer) == kept_slot,
+             "while the live one reads back the place it took");
+
+    /* The ask a stale reference carries is refused outright: it cannot move the keyboard onto the
+     * box that happens to share its old number. */
+    cf_focus(&ctx, sibling);
+    cf_focus(&ctx, kept);
+
+    CF_CHECK(cf_focused(&ctx, sibling) && !cf_focused(&ctx, newcomer),
+             "a reference the tree let go hands the keyboard to nobody");
 
     cf_ctx_free(&ctx);
 }
@@ -905,14 +1004,14 @@ static void dispatch_before_a_layout_hits_nothing(void) {
     cf_frame_begin(&ctx);
     cf_diff(&ctx, &root);
 
-    const uint32_t child = child_slot(&ctx, 0u);
+    const cf_id child = child_id(&ctx, 0u);
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 10.0f, .y = 10.0f}});
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 10.0f, .y = 10.0f}});
     cf_input(&ctx, (cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = 1.0f}});
     cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = 41u});
 
-    CF_CHECK(cf_hit_test(&ctx, (cf_point){.x = 10.0f, .y = 10.0f}) == CF_NO_LINK,
+    CF_CHECK(cf_id_is_none(cf_hit_test(&ctx, (cf_point){.x = 10.0f, .y = 10.0f})),
              "nothing answers a point before the rects exist");
     CF_CHECK(!cf_hovered(&ctx, child) && !cf_pressed(&ctx, child) && !cf_focused(&ctx, child),
              "no state settles before the rects exist");
@@ -971,17 +1070,17 @@ static void a_point_past_a_clipping_ancestor_skips_the_child_it_cut_out(void) {
     lay_out(&ctx, 200.0f, 200.0f);
 
     const uint32_t scroller_slot = child_slot(&ctx, 0u);
-    const uint32_t first = child_of(&ctx, scroller_slot, 0u);
-    const uint32_t third = child_of(&ctx, scroller_slot, 2u);
+    const cf_id first = cf_node_id(&ctx, child_of(&ctx, scroller_slot, 0u));
+    const cf_id third = cf_node_id(&ctx, child_of(&ctx, scroller_slot, 2u));
 
     const cf_point over_visible = {.x = 25.0f, .y = 50.0f};
     const cf_point over_hidden = {.x = 125.0f, .y = 50.0f};
 
-    CF_CHECK(cf_hit_test(&ctx, over_visible) == first,
+    CF_CHECK(cf_id_equal(cf_hit_test(&ctx, over_visible), first),
              "a child still inside the clip answers the point");
-    CF_CHECK(cf_hit_test(&ctx, over_hidden) != third,
+    CF_CHECK(!cf_id_equal(cf_hit_test(&ctx, over_hidden), third),
              "a child cut out by the clip no longer answers it");
-    CF_CHECK(cf_hit_test(&ctx, over_hidden) == ctx.root_slot,
+    CF_CHECK(cf_id_equal(cf_hit_test(&ctx, over_hidden), cf_node_id(&ctx, cf_frame_root(&ctx))),
              "the point falls through to what shows beside the scroller");
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = over_hidden});
@@ -1034,12 +1133,12 @@ static void a_point_past_an_overflow_axis_uses_the_same_rule(void) {
     lay_out(&ctx, 200.0f, 200.0f);
 
     const uint32_t rail_slot = child_slot(&ctx, 0u);
-    const uint32_t first = child_of(&ctx, rail_slot, 0u);
-    const uint32_t second = child_of(&ctx, rail_slot, 1u);
+    const cf_id first = cf_node_id(&ctx, child_of(&ctx, rail_slot, 0u));
+    const cf_id second = cf_node_id(&ctx, child_of(&ctx, rail_slot, 1u));
 
-    CF_CHECK(cf_hit_test(&ctx, (cf_point){25.0f, 50.0f}) == first,
+    CF_CHECK(cf_id_equal(cf_hit_test(&ctx, (cf_point){25.0f, 50.0f}), first),
              "the child inside the axis clip answers the point");
-    CF_CHECK(cf_hit_test(&ctx, (cf_point){75.0f, 50.0f}) != second,
+    CF_CHECK(!cf_id_equal(cf_hit_test(&ctx, (cf_point){75.0f, 50.0f}), second),
              "the child past the axis clip does not");
 
     cf_ctx_free(&ctx);
@@ -1081,10 +1180,11 @@ static void a_hidden_box_takes_no_input_and_yields_its_place(void) {
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = at});
 
-    CF_CHECK(cf_hit_test(&ctx, at) == visible_slot,
+    CF_CHECK(cf_id_equal(cf_hit_test(&ctx, at), cf_node_id(&ctx, visible_slot)),
              "the hidden box yields its slot to the visible one");
-    CF_CHECK(cf_pressed(&ctx, visible_slot), "the press lands on the visible box");
-    CF_CHECK(!cf_pressed(&ctx, hidden_slot), "the hidden box books nothing");
+    CF_CHECK(cf_pressed(&ctx, cf_node_id(&ctx, visible_slot)),
+             "the press lands on the visible box");
+    CF_CHECK(!cf_pressed(&ctx, cf_node_id(&ctx, hidden_slot)), "the hidden box books nothing");
     CF_CHECK(visible_log.downs == 1 && hidden_log.downs == 0,
              "only the visible box's handler runs");
 
@@ -1128,14 +1228,15 @@ static void tab_walks_the_boxes_that_take_focus_in_document_order(void) {
     lay_out(&ctx, 200.0f, 200.0f);
 
     const uint32_t group_slot = child_slot(&ctx, 0u);
-    const uint32_t a = child_of(&ctx, group_slot, 0u);
-    const uint32_t b = child_of(&ctx, group_slot, 1u);
-    const uint32_t c = child_slot(&ctx, 1u);
+    const cf_id a = cf_node_id(&ctx, child_of(&ctx, group_slot, 0u));
+    const cf_id b = cf_node_id(&ctx, child_of(&ctx, group_slot, 1u));
+    const cf_id c = child_id(&ctx, 1u);
 
     tab(&ctx, false);
 
     CF_CHECK(cf_focused(&ctx, a), "the first Tab enters at the first box in the tree");
-    CF_CHECK(!cf_focused(&ctx, group_slot), "a container that took no focus is passed over");
+    CF_CHECK(!cf_focused(&ctx, cf_node_id(&ctx, group_slot)),
+             "a container that took no focus is passed over");
 
     tab(&ctx, false);
     CF_CHECK(cf_focused(&ctx, b), "Tab goes on to the box declared inside the same container");
@@ -1197,7 +1298,7 @@ static void tab_skips_the_boxes_the_keyboard_cannot_use(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t reachable = child_slot(&ctx, 4u);
+    const cf_id reachable = child_id(&ctx, 4u);
 
     tab(&ctx, false);
 
@@ -1211,9 +1312,9 @@ static void tab_skips_the_boxes_the_keyboard_cannot_use(void) {
     tab(&ctx, true);
     CF_CHECK(cf_focused(&ctx, reachable), "and reverse from it stays there too");
 
-    cf_focus(&ctx, child_of(&ctx, child_slot(&ctx, 1u), 0u));
+    cf_focus(&ctx, cf_node_id(&ctx, child_of(&ctx, child_slot(&ctx, 1u), 0u)));
 
-    CF_CHECK(!cf_focused(&ctx, child_of(&ctx, child_slot(&ctx, 1u), 0u)),
+    CF_CHECK(!cf_focused(&ctx, cf_node_id(&ctx, child_of(&ctx, child_slot(&ctx, 1u), 0u))),
              "a box inside a switched-off container is refused by hand as well");
 
     cf_ctx_free(&ctx);
@@ -1244,8 +1345,8 @@ static void a_press_on_a_box_that_takes_no_focus_leaves_the_keyboard_alone(void)
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t control = child_slot(&ctx, 0u);
-    const uint32_t plain = child_slot(&ctx, 1u);
+    const cf_id control = child_id(&ctx, 0u);
+    const cf_id plain = child_id(&ctx, 1u);
 
     cf_focus(&ctx, plain);
 
@@ -1295,8 +1396,8 @@ static void a_box_that_answers_tab_keeps_the_move_to_itself(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t first = child_slot(&ctx, 0u);
-    const uint32_t second = child_slot(&ctx, 1u);
+    const cf_id first = child_id(&ctx, 0u);
+    const cf_id second = child_id(&ctx, 1u);
 
     cf_focus(&ctx, first);
 
@@ -1339,7 +1440,7 @@ static void a_ring_that_empties_loses_the_focus(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t only = child_slot(&ctx, 0u);
+    const cf_id only = child_id(&ctx, 0u);
 
     cf_focus(&ctx, only);
 
@@ -1398,8 +1499,8 @@ static void the_box_that_leaves_hands_the_keyboard_back(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t holder = child_slot(&ctx, 0u);
-    const uint32_t dialog = child_slot(&ctx, 1u);
+    const cf_id holder = child_id(&ctx, 0u);
+    const cf_id dialog = child_id(&ctx, 1u);
 
     cf_focus(&ctx, holder);
     tab(&ctx, false);
@@ -1453,8 +1554,8 @@ static void a_box_the_page_hides_hands_the_keyboard_back(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t holder = child_slot(&ctx, 0u);
-    const uint32_t panel = child_slot(&ctx, 1u);
+    const cf_id holder = child_id(&ctx, 0u);
+    const cf_id panel = child_id(&ctx, 1u);
 
     cf_focus(&ctx, holder);
     tab(&ctx, false);
@@ -1528,9 +1629,9 @@ static void the_keyboard_is_handed_back_once(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t first = child_slot(&ctx, 0u);
-    const uint32_t second = child_slot(&ctx, 1u);
-    const uint32_t third = child_slot(&ctx, 2u);
+    const cf_id first = child_id(&ctx, 0u);
+    const cf_id second = child_id(&ctx, 1u);
+    const cf_id third = child_id(&ctx, 2u);
 
     cf_focus(&ctx, first);
     tab(&ctx, false);
@@ -1586,8 +1687,8 @@ static void a_press_that_moves_nothing_keeps_where_it_came_from(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t holder = child_slot(&ctx, 0u);
-    const uint32_t panel = child_slot(&ctx, 1u);
+    const cf_id holder = child_id(&ctx, 0u);
+    const cf_id panel = child_id(&ctx, 1u);
 
     cf_focus(&ctx, holder);
     tab(&ctx, false);
@@ -1640,8 +1741,8 @@ static void a_keyboard_with_nowhere_to_go_is_dropped(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t holder = child_slot(&ctx, 0u);
-    const uint32_t panel = child_slot(&ctx, 1u);
+    const cf_id holder = child_id(&ctx, 0u);
+    const cf_id panel = child_id(&ctx, 1u);
 
     cf_focus(&ctx, holder);
     tab(&ctx, false);
@@ -1690,8 +1791,8 @@ static void a_box_that_cannot_be_returned_to_hands_the_keyboard_to_no_one(void) 
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t first = child_slot(&ctx, 0u);
-    const uint32_t second = child_slot(&ctx, 1u);
+    const cf_id first = child_id(&ctx, 0u);
+    const cf_id second = child_id(&ctx, 1u);
 
     cf_focus(&ctx, first);
     tab(&ctx, false);
@@ -1742,8 +1843,8 @@ static void nothing_becomes_focused_by_itself(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t first = child_slot(&ctx, 0u);
-    const uint32_t second = child_slot(&ctx, 1u);
+    const cf_id first = child_id(&ctx, 0u);
+    const cf_id second = child_id(&ctx, 1u);
 
     cf_focus(&ctx, first);
     tab(&ctx, false);
@@ -1810,7 +1911,7 @@ static void the_focused_box_is_the_one_the_key_asks(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t a = child_slot(&ctx, 0u);
+    const cf_id a = child_id(&ctx, 0u);
 
     cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
 
@@ -1822,7 +1923,8 @@ static void the_focused_box_is_the_one_the_key_asks(void) {
 
     CF_CHECK(first.keys == 1, "the focused box is handed the key");
     CF_CHECK(first.activates == 1, "and then asked to do its job");
-    CF_CHECK(first.last_target == a, "the event names the box being asked");
+    CF_CHECK(cf_id_equal(cf_node_id(&ctx, first.last_target), a),
+             "the event names the box being asked");
     CF_CHECK(second.activates == 0, "the box ahead of it on the ring is not asked");
     CF_CHECK(container.activates == 0, "and the ask does not climb to the container");
 
@@ -1931,14 +2033,15 @@ static void a_report_asks_the_door_the_node_declared(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    const uint32_t a = child_slot(&ctx, 0u);
-    const uint32_t b = child_slot(&ctx, 1u);
+    const cf_id a = child_id(&ctx, 0u);
+    const cf_id b = child_id(&ctx, 1u);
 
     cf_focus(&ctx, a);
     cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = 'a'});
 
     CF_CHECK(typed.keys == 1 && typed.changes == 1, "the edit reports through its own door");
-    CF_CHECK(typed.last_target == a, "on the event that named the node");
+    CF_CHECK(cf_id_equal(cf_node_id(&ctx, typed.last_target), a),
+             "on the event that named the node");
     CF_CHECK(page.changes == 0, "and the container above is not asked as well");
 
     /* The box with no door: the report is the widget's habit, not a question it has to
@@ -1956,7 +2059,7 @@ static void a_report_asks_the_door_the_node_declared(void) {
     cf_diff(&ctx, &root);
     lay_out(&ctx, 200.0f, 200.0f);
 
-    cf_report_change(&ctx, &(cf_event){.target = a});
+    cf_report_change(&ctx, &(cf_event){.target = cf_node_slot(&ctx, a)});
 
     CF_CHECK(typed.changes == 1 && page.changes == 0, "a node switched off reports nothing");
 
@@ -1964,7 +2067,7 @@ static void a_report_asks_the_door_the_node_declared(void) {
      * behind it: both are the no-op the API promises. */
     cf_report_change(&ctx, &(cf_event){.target = 4096u});
     cf_report_change(&ctx, NULL);
-    cf_report_change(NULL, &(cf_event){.target = a});
+    cf_report_change(NULL, &(cf_event){.target = cf_node_slot(&ctx, a)});
 
     CF_CHECK(typed.changes == 1 && bare.changes == 0 && page.changes == 0,
              "a report nobody can answer changes nothing");
@@ -1978,6 +2081,179 @@ static void a_report_asks_the_door_the_node_declared(void) {
     cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = 'a'});
 
     CF_CHECK(typed.changes == 2, "and a box that comes back answers its door again");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * One pane over content three times its height, built by hand because this tier links no widget:
+ * the role is what makes an ancestor worth walking, the pane's key is where its offset is kept, and
+ * the last row carries the key a reveal is asked with. Nothing here reads the offset back into the
+ * layout the way cf_scroller does - the assertions are about the move the frame makes, not about
+ * where the rows end up next frame.
+ */
+typedef struct scroll_page {
+    cf_node rows[3];
+    cf_node content;
+    cf_node pane;
+    cf_node root;
+    cf_name pane_key;
+    cf_name deep_key;
+} scroll_page;
+
+static void scroll_page_of(cf_ctx *ctx, scroll_page *page) {
+    page->pane_key = cf_ctx_key(ctx, "pane");
+    page->deep_key = cf_ctx_key(ctx, "deep");
+
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        page->rows[i] = box(200.0f, 100.0f, NULL, NULL);
+    }
+
+    page->rows[2].key = page->deep_key;
+
+    page->content = box(200.0f, 300.0f, NULL, NULL);
+    page->content.style.direction = CF_DIRECTION_COLUMN;
+    page->content.style.flex_shrink = 0.0f;
+    page->content.children = page->rows;
+    page->content.child_count = 3u;
+
+    page->pane = box(200.0f, 100.0f, NULL, NULL);
+    page->pane.key = page->pane_key;
+    page->pane.role = CF_ROLE_SCROLL;
+    page->pane.style.direction = CF_DIRECTION_COLUMN;
+    page->pane.style.clips_content = true;
+    page->pane.children = &page->content;
+    page->pane.child_count = 1u;
+
+    page->root = box(200.0f, 100.0f, NULL, NULL);
+    page->root.children = &page->pane;
+    page->root.child_count = 1u;
+}
+
+/* The row three panes deep, its pane, and the content box between them. */
+static void slots_of(const cf_ctx *ctx, uint32_t *pane, uint32_t *content, uint32_t *deep,
+                     uint32_t *first) {
+    *pane = child_slot(ctx, 0u);
+    *content = child_of(ctx, *pane, 0u);
+    *first = child_of(ctx, *content, 0u);
+    *deep = child_of(ctx, *content, 2u);
+}
+
+/*
+ * The way back from a word to a box, and the move a word can ask for: a key is what a build
+ * declares and what a caller keeps, so an address's fragment or a dialog's title is enough to reach
+ * the box it named - and reaching it means bringing it into the pane that was scrolling past it.
+ */
+static void a_box_named_by_its_key_is_brought_into_the_pane_above_it(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    scroll_page page;
+    scroll_page_of(&ctx, &page);
+
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &page.root);
+    lay_out(&ctx, 200.0f, 100.0f);
+
+    uint32_t pane_slot;
+    uint32_t content_slot;
+    uint32_t deep_slot;
+    uint32_t first_slot;
+    slots_of(&ctx, &pane_slot, &content_slot, &deep_slot, &first_slot);
+
+    CF_CHECK(cf_slot_named(&ctx, page.deep_key) == deep_slot,
+             "a key answers with the box it was declared on");
+    CF_CHECK(cf_slot_named(&ctx, page.pane_key) == pane_slot,
+             "and finds the pane by the word its offset is kept under");
+    CF_CHECK(cf_slot_named(&ctx, cf_ctx_key(&ctx, "nowhere")) == CF_NO_LINK,
+             "a key no box carries answers nothing");
+    CF_CHECK(cf_slot_named(&ctx, CF_NO_NAME) == CF_NO_LINK, "no key is no answer");
+    CF_CHECK(cf_slot_named(NULL, page.deep_key) == CF_NO_LINK,
+             "a lookup handed no context reaches no box");
+
+    CF_CHECK(cf_reveal(&ctx, deep_slot), "a row measured below its pane is brought in");
+
+    const cf_scroll *held = cf_scroll_of(&ctx, page.pane_key);
+
+    CF_CHECK(held != NULL && held->offset == 200.0f,
+             "the pane walked the whole distance from the row's bottom edge to its own");
+    CF_CHECK(cf_frame_requested(&ctx), "and asked for the frame that will show the move");
+
+    CF_CHECK(!cf_reveal(&ctx, CF_NO_LINK), "no box is nothing to bring in");
+    CF_CHECK(!cf_reveal(NULL, deep_slot), "as is a reveal handed no context");
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * The page noticing something outside its own frames - an address pasted into a bar, a message that
+ * landed - asks while it is declaring, before anything it has just built has been measured. The ask
+ * waits for the pass that measures the frame, is honoured by the key rather than by the slot held
+ * when it was made, and belongs to that one frame: a reveal is a place to put a box, not a wish
+ * that outlives the run that could not carry it.
+ */
+static void a_reveal_asked_before_the_page_is_measured_lands_with_the_frame_that_measures_it(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    scroll_page page;
+    scroll_page_of(&ctx, &page);
+
+    /* The first frame of a run holds no boxes yet, so the name a caller has is not one the tree
+     * can answer, and an ask with nothing behind it is refused rather than kept. */
+    cf_frame_begin(&ctx);
+    CF_CHECK(!cf_reveal(&ctx, cf_slot_named(&ctx, page.deep_key)),
+             "a tree that holds nothing brings in nothing");
+    cf_diff(&ctx, &page.root);
+    lay_out(&ctx, 200.0f, 100.0f);
+
+    uint32_t pane_slot;
+    uint32_t content_slot;
+    uint32_t deep_slot;
+    uint32_t first_slot;
+    slots_of(&ctx, &pane_slot, &content_slot, &deep_slot, &first_slot);
+
+    /* An ask that never reaches a layout pass dies with the frame that made it: the pass that
+     * would have honoured it is this one, not some later one where the reader has moved on. */
+    cf_frame_begin(&ctx);
+    CF_CHECK(cf_reveal(&ctx, deep_slot), "the row a build names is taken as an ask");
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &page.root);
+    lay_out(&ctx, 200.0f, 100.0f);
+
+    CF_CHECK(cf_scroll_of(&ctx, page.pane_key) != NULL &&
+                 cf_scroll_of(&ctx, page.pane_key)->offset == 0.0f,
+             "and a frame that measured nothing leaves the pane where it was");
+
+    cf_frame_begin(&ctx);
+    CF_CHECK(cf_reveal(&ctx, deep_slot), "asked again, the row is taken");
+    CF_CHECK(!cf_reveal(&ctx, first_slot),
+             "while a box no key names cannot be found again, so it is no ask at all");
+    cf_diff(&ctx, &page.root);
+    lay_out(&ctx, 200.0f, 100.0f);
+
+    const cf_scroll *held = cf_scroll_of(&ctx, page.pane_key);
+
+    CF_CHECK(held != NULL && held->offset == 200.0f,
+             "the pass that measured the page brought the row in by its name");
+    CF_CHECK(cf_frame_requested(&ctx), "and asked for the frame that paints the move");
+
+    /* The other half of the contract: a key from a page that is gone reads as absent, so a caller
+     * holding an old slug is told there is no such box instead of being shown wherever the row
+     * used to be. */
+    page.content.child_count = 1u;
+    cf_frame_begin(&ctx);
+    cf_diff(&ctx, &page.root);
+    lay_out(&ctx, 200.0f, 100.0f);
+
+    CF_CHECK(cf_slot_named(&ctx, page.deep_key) == CF_NO_LINK,
+             "a box the last frame retired answers no lookup");
 
     cf_ctx_free(&ctx);
 }
@@ -2003,6 +2279,7 @@ int main(void) {
     CF_RUN(what_the_keyboard_wrote_goes_to_whoever_holds_focus);
     CF_RUN(focus_set_by_hand_reaches_a_node_no_press_touched);
     CF_RUN(a_recycled_slot_reads_as_nothing);
+    CF_RUN(the_number_a_caller_kept_follows_the_box_that_took_the_place);
     CF_RUN(dispatch_before_a_layout_hits_nothing);
     CF_RUN(a_point_past_a_clipping_ancestor_skips_the_child_it_cut_out);
     CF_RUN(a_point_past_an_overflow_axis_uses_the_same_rule);
@@ -2021,6 +2298,8 @@ int main(void) {
     CF_RUN(nothing_becomes_focused_by_itself);
     CF_RUN(the_focused_box_is_the_one_the_key_asks);
     CF_RUN(a_report_asks_the_door_the_node_declared);
+    CF_RUN(a_box_named_by_its_key_is_brought_into_the_pane_above_it);
+    CF_RUN(a_reveal_asked_before_the_page_is_measured_lands_with_the_frame_that_measures_it);
 
     return CF_REPORT();
 }

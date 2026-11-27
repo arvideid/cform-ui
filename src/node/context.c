@@ -79,6 +79,9 @@ void cf_frame_begin(cf_ctx *ctx) {
      * arena just cleared. */
     ctx->rejection = NULL;
     ctx->rects = NULL;
+    /* So does an ask: a build that wanted a box seen and never got a layout pass
+     * for it is not owed a move two frames later. */
+    ctx->reveal_key = CF_NO_NAME;
 
     /* The dirty bits answer one frame's changes; the coming build's diff
      * sets them again where the declaration moved. */
@@ -87,12 +90,88 @@ void cf_frame_begin(cf_ctx *ctx) {
     }
 }
 
+cf_name cf_ctx_key(cf_ctx *ctx, const char *chars) {
+    if (ctx == NULL || chars == NULL || chars[0] == '\0') {
+        return CF_NO_NAME;
+    }
+
+    return cf_intern_text(&ctx->names, chars);
+}
+
+void *cf_frame_alloc(cf_ctx *ctx, size_t size) {
+    if (ctx == NULL) {
+        return NULL;
+    }
+
+    return cf_alloc(&ctx->frame, size);
+}
+
 const cf_tree *cf_frame_tree(const cf_ctx *ctx) {
     if (ctx == NULL || !ctx->layout_ready) {
         return NULL;
     }
 
     return &ctx->layout;
+}
+
+uint32_t cf_frame_root(const cf_ctx *ctx) {
+    if (ctx == NULL || !ctx->layout_ready) {
+        return CF_NO_LINK;
+    }
+
+    return ctx->root_slot;
+}
+
+const cf_rect *cf_frame_rect(const cf_ctx *ctx, uint32_t slot) {
+    if (ctx == NULL || ctx->rects == NULL || slot >= ctx->layout.node_count) {
+        return NULL;
+    }
+
+    return &ctx->rects[slot];
+}
+
+uint32_t cf_slot_named(const cf_ctx *ctx, cf_name name) {
+    if (ctx == NULL || name == CF_NO_NAME) {
+        return CF_NO_LINK;
+    }
+
+    /* The store, not this frame's view: a build asks while it is still declaring, and the boxes
+     * it can name are the ones the frame before it left behind. A slot the store has let go is
+     * not answered even though its bytes are still addressable, so a key from a page nobody is
+     * showing reads as absent rather than as a slot someone else now holds. */
+    for (uint32_t slot = 0u; slot < ctx->nodes.extent; ++slot) {
+        const node_record *record = record_of(ctx, slot);
+
+        if (record != NULL && record->key == name && slot_is_live(ctx, slot)) {
+            return slot;
+        }
+    }
+
+    return CF_NO_LINK;
+}
+
+void cf_use_theme(cf_ctx *ctx, const cf_theme *theme) {
+    if (ctx == NULL) {
+        return;
+    }
+
+    ctx->theme = theme;
+}
+
+void cf_use_clipboard(cf_ctx *ctx, const cf_clipboard *clipboard) {
+    if (ctx == NULL) {
+        return;
+    }
+
+    ctx->clipboard = clipboard;
+}
+
+const cf_theme *cf_theme_of(const cf_ctx *ctx) {
+    return ctx == NULL ? NULL : ctx->theme;
+}
+
+const cf_clipboard *cf_clipboard_of(const cf_ctx *ctx) {
+    return ctx == NULL ? NULL : ctx->clipboard;
 }
 
 void cf_frame_layout(cf_ctx *ctx, cf_available available, cf_point origin) {
@@ -127,6 +206,18 @@ void cf_frame_layout(cf_ctx *ctx, cf_available available, cf_point origin) {
     }
 
     ctx->rects = rects;
+
+    /* The first moment this frame's boxes have places to be, which is when a reveal asked for
+     * during the build can be measured. Finding the box by key rather than holding the slot is
+     * what makes this safe: the diff between the ask and here may have moved it. */
+    if (ctx->reveal_key != CF_NO_NAME) {
+        const uint32_t asked = cf_slot_named(ctx, ctx->reveal_key);
+        ctx->reveal_key = CF_NO_NAME;
+
+        if (asked != CF_NO_LINK) {
+            cf_reveal_slot(ctx, asked);
+        }
+    }
 }
 
 const char *cf_error_message(const cf_ctx *ctx) {

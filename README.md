@@ -94,8 +94,10 @@ The things this repository is trying to do, in the order it tries them:
 2. **A screen that costs nothing at rest.** The shell notices when nothing moved
    and skips the frame whole: nothing laid out, emitted or allocated. That saving
    is `cf_app_run`'s idle test, not the pipeline's - call `cf_frame_run` on an
-   unchanged screen and it runs the full build-diff-layout-paint. Numbers, not a
-   claim: [bench.md](docs/bench.md).
+   unchanged screen and it runs the full build-diff-layout-paint. A host that owns
+   its loop makes that test for itself, which is what
+   [`examples/host_loop.c`](examples/host_loop.c) is for. Numbers, not a claim:
+   [bench.md](docs/bench.md).
 3. **Readable end to end.** C17, no templates, no code generation, no reflection.
    Every layer is a CMake target you can open and finish reading.
 4. **Runs where C runs**, including a browser tab through WebAssembly.
@@ -168,6 +170,16 @@ accepted and ignored — there is no field that pretends to take these things.
   way to type: the frame's
   `cf_frame_takes_text` answer reaches `set_text_input`, so a screen keyboard or an
   input method is offered while a box can take the words and not while it cannot.
+- **A box a key names can be reached.** `cf_slot_named` answers a key a build
+  declared with the slot the retained tree carries that box at, and `cf_reveal`
+  brings it inside every pane which scrolls it — the move **Tab** makes when the
+  ring lands on a control below the fold. A build runs before the frame has been
+  measured, so an ask made there waits for the layout pass that measures it and
+  the frame after shows it, while a handler running between frames moves the page
+  at once. Every heading on the documentation site is keyed by the slug of its
+  title, so an address with a
+  [fragment](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment)
+  ending in `#backend` lands on that heading rather than at the top of the page.
 - **Copy, cut and paste need a clipboard from the host.** The field answers
   **Ctrl** or **Cmd** with **C**, **X** and **V** through `cf_clipboard`, a read/write
   pair the shell names in its `cf_app_config`; `cf_clipboard_sdl()` is the desktop's,
@@ -269,7 +281,7 @@ and a C17 compiler ([GCC](https://gcc.gnu.org/) or
 ```sh
 cmake --preset dev -DCFORM_WITH_SDL_BACKEND=ON   # set up a Debug build
 cmake --build --preset dev                        # compile everything
-ctest --preset dev                                # run the 39 headless checks
+ctest --preset dev                                # run the 38 tiers and the 4 benches
 build/dev/bin/gallery                             # open the demo window
 ```
 
@@ -313,29 +325,38 @@ This is a complete program: a button that prints when you click it.
 #include "cf/build.h"   /* CF_COL, CF_ROW        */
 #include "cf/widget.h"  /* cf_label, cf_button   */
 
-static const cf_theme *theme;   /* the stock colors and spacing */
-static cf_font font;            /* one loaded typeface          */
-static cf_text_stack fonts;     /* the stack a walk reads it through */
+/* What the run owns and a frame does not: the colors, the face, the stack a label
+   measures through. A local main hands to every frame, not a file-scope variable a
+   second window in the same process would have to share. */
+typedef struct hello {
+    const cf_theme *theme;
+    cf_font font;
+    cf_text_stack fonts;
+} hello;
 
-static void say_hello(cf_ctx *ctx, uint32_t slot, void *user_data) {
-    (void)ctx, (void)slot, (void)user_data;
+static void say_hello(cf_ctx *ctx, cf_id node, void *user_data) {
+    (void)ctx, (void)node, (void)user_data;
     printf("hello\n");
 }
 
-/* Runs whenever cform needs to know what the screen should look like. */
-static cf_node build(cf_ctx *ctx) {
-    const cf_node text = cf_label(ctx, cf_string_of("press me"), &fonts, theme->on_ink);
+/* Runs whenever cform needs to know what the screen should look like, and is handed
+   the pointer the program gave the run. */
+static cf_node build(cf_ctx *ctx, void *user_data) {
+    const hello *const host = user_data;
+    const cf_node text = cf_label(ctx, cf_string_of("press me"), &host->fonts,
+                                 host->theme->on_ink);
     const cf_node button = cf_button(ctx, "greet", say_hello, NULL, &text, 1u);
 
-    return CF_COL(ctx, theme->page, button);
+    return CF_COL(ctx, host->theme->page, button);
 }
 
 int main(void) {
-    theme = cf_theme_default();
-    font = cf_font_sdl("Lato-Regular.ttf", 14.0f);
-    fonts = (cf_text_stack){.fonts = &font, .count = 1u};
+    hello host = {.theme = cf_theme_default()};
+    host.font = cf_font_sdl("Lato-Regular.ttf", 14.0f);
+    host.fonts = (cf_text_stack){.fonts = &host.font, .count = 1u};
 
-    cf_app_run(&(cf_app_config){.build = build, .theme = theme, .fonts = &fonts,
+    cf_app_run(&(cf_app_config){.build = build, .build_user_data = &host,
+                                .theme = host.theme, .fonts = &host.fonts,
                                 .backend = cf_backend_sdl(&(cf_sdl_config){
                                     .title = "hello", .width = 480u, .height = 320u})});
 }
@@ -343,13 +364,19 @@ int main(void) {
 
 That is the `<div>` above in C: a column, and inside it a button holding a label.
 `cf_app_run` opens the window and keeps calling `build` as often as the screen
-needs. The string `"greet"` is the button's name: it is how cform recognises the
+needs, handing it the pointer the config kept - which is how `host` reaches the
+page. The string `"greet"` is the button's name: it is how cform recognises the
 same button from one frame to the next, so the count of clicks, the scroll
 position and the keyboard focus survive a rebuild.
 
 [`examples/gallery.c`](examples/gallery.c) is the same API stretched over every
-widget, and [`examples/layout_only.c`](examples/layout_only.c) is the layout
-engine as a program that links nothing else.
+widget, [`examples/layout_only.c`](examples/layout_only.c) is the layout engine as
+a program that links nothing else, and
+[`examples/host_loop.c`](examples/host_loop.c) is the framework without the
+framework's loop: the program keeps its own `cf_ctx`, fills `cf_backend` with its own
+submit, present, surface and service answers, and calls `cf_frame_run` when it decides
+a frame is worth running. That route opens no window and reads no font file, so it
+builds and is asserted over (`host_loop_headless`) wherever the library does.
 
 > `cf_font_sdl` takes a path to a `.ttf` you actually have. A file that won't open
 > measures nothing — logged once on `CF_LOG_BACKEND` — so the window, the button
@@ -392,7 +419,9 @@ Four steps, and each one can be used on its own:
 
 | Word | What it means here |
 | --- | --- |
-| **node** | One box in the tree. An integer, not a pointer, so an out-of-date handle fails safely. |
+| **node** | One box in the tree, named by a number rather than a pointer, so an out-of-date handle fails safely. Two numbers: see **slot** and **id**. |
+| **slot** | Where a box sits in this frame's arrays, and the number the rects and the view are addressed by. The store hands a retired one to the next box the build declares, so it is only good until the next rebuild. |
+| **id** | The reference a caller keeps: a slot plus a version, so it either still names the same box or names nothing. `cf_node_id` turns this frame's slot into one, `cf_node_slot` reads the place back. |
 | **ctx** | Everything a frame is allowed to keep: its memory, its state, its events. |
 | **arena** | Memory handed out in one block and thrown away in one block, so a frame cannot leak. [Region-based allocation](https://en.wikipedia.org/wiki/Region-based_memory_management). |
 | **state** | What a named box keeps across frames: a click count, a scroll offset, a typed buffer. It lives in `ctx`, not in your node, because your node is thrown away every frame. |
@@ -432,8 +461,8 @@ SDL itself.
 
 | Option | Default | Does |
 | --- | --- | --- |
-| `CFORM_BUILD_TESTS` | `OFF` (`dev` turns it on) | the test tiers `ctest` runs — 37 checks, 39 once the SDL backend is on |
-| `CFORM_BUILD_EXAMPLES` | `OFF` (`dev` turns it on) | `gallery` and `layout_only` |
+| `CFORM_BUILD_TESTS` | `OFF` (`dev` turns it on) | the test tiers `ctest` runs — 36 checks, 38 once the SDL backend is on |
+| `CFORM_BUILD_EXAMPLES` | `OFF` (`dev` turns it on) | `layout_only` and `host_loop`, and beside the SDL backend `gallery` and `site` |
 | `CFORM_WITH_SDL_BACKEND` | `OFF` | the SDL window backend, and the SDL download |
 | `CFORM_WITH_SANITIZERS` | `OFF` | memory and undefined-behaviour checkers |
 

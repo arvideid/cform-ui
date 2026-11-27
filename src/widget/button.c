@@ -23,22 +23,28 @@ static void button_pointer(cf_event *event, void *user_data) {
         return;
     }
 
-    if (event->type != CF_EVENT_POINTER_UP || button->ctx->rects == NULL) {
+    if (event->type != CF_EVENT_POINTER_UP) {
         return;
     }
 
-    if (!cf_pressed(button->ctx, event->target)) {
+    /* A frame that laid nothing has no box a release could land inside, and a slot this frame
+     * did not declare reads the same way. */
+    const cf_rect *rect = cf_frame_rect(button->ctx, event->target);
+
+    if (rect == NULL) {
         return;
     }
 
-    const cf_rect rect = button->ctx->rects[event->target];
-
-    if (event->position.x < rect.x || event->position.x >= rect.x + rect.width ||
-        event->position.y < rect.y || event->position.y >= rect.y + rect.height) {
+    if (!cf_pressed(button->ctx, cf_node_id(button->ctx, event->target))) {
         return;
     }
 
-    button->on_press(button->ctx, event->target, button->user_data);
+    if (event->position.x < rect->x || event->position.x >= rect->x + rect->width ||
+        event->position.y < rect->y || event->position.y >= rect->y + rect->height) {
+        return;
+    }
+
+    button->on_press(button->ctx, cf_node_id(button->ctx, event->target), button->user_data);
 }
 
 /* The keyboard asks for the same thing a release inside the rect asks. No rect is
@@ -47,7 +53,7 @@ static void button_pointer(cf_event *event, void *user_data) {
 static void button_activate(cf_event *event, void *user_data) {
     button_data *button = user_data;
 
-    button->on_press(button->ctx, event->target, button->user_data);
+    button->on_press(button->ctx, cf_node_id(button->ctx, event->target), button->user_data);
 }
 
 cf_node cf_button(cf_ctx *ctx, const char *name, cf_on_press on_press, void *user_data,
@@ -58,7 +64,7 @@ cf_node cf_button(cf_ctx *ctx, const char *name, cf_on_press on_press, void *use
         return node;
     }
 
-    button_data *data = cf_alloc(&ctx->frame, sizeof *data);
+    button_data *data = cf_frame_alloc(ctx, sizeof *data);
 
     if (data == NULL) {
         return node;
@@ -69,9 +75,10 @@ cf_node cf_button(cf_ctx *ctx, const char *name, cf_on_press on_press, void *use
     /* The declared style is the resting box: the resolver reads the theme's
      * variants over it by interaction state, so the widget only has to start
      * from the family's base. */
-    node.style =
-        ctx->theme != NULL ? ctx->theme->variants[CF_ROLE_BUTTON].base : cf_style_default();
-    node.key = cf_intern_text(&ctx->names, name);
+    const cf_theme *theme = cf_theme_of(ctx);
+
+    node.style = theme != NULL ? theme->variants[CF_ROLE_BUTTON].base : cf_style_default();
+    node.key = cf_ctx_key(ctx, name);
     node.role = CF_ROLE_BUTTON;
     /* The family above is what the painter reads; this is what a bridge calls the box. */
     node.access = CF_ACCESS_BUTTON;

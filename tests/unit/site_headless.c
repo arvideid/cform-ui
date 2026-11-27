@@ -102,14 +102,18 @@ static void bind_view(void) {
  * scroller. Driving a bare page would measure it against a window it never gets. */
 static const site_entry *showing;
 
+/* The address the reader is on, fragment and all. Left unset, a case is on the page's own route -
+ * the bare address a press writes - and only the deep-link case names a section in it. */
+static const char *address;
+
 /* Where a press was aimed. This build has no address bar to write to, so the route the
  * row carries is recorded instead - which is the whole of what pressing a row is owed,
  * and the one thing about a press a tier with no browser can still read back. */
 static char chosen[64];
 
-static void go_to(cf_ctx *ctx, uint32_t slot, void *user_data) {
+static void go_to(cf_ctx *ctx, cf_id node, void *user_data) {
     (void)ctx;
-    (void)slot;
+    (void)node;
 
     const site_entry *entry = user_data;
 
@@ -118,8 +122,11 @@ static void go_to(cf_ctx *ctx, uint32_t slot, void *user_data) {
     }
 }
 
-static cf_node build(cf_ctx *ctx) {
-    return site_document(ctx, &view, showing, showing->page(ctx, &view), go_to);
+static cf_node build(cf_ctx *ctx, void *user_data) {
+    (void)user_data;
+
+    return site_document(ctx, &view, showing, showing->page(ctx, &view), go_to,
+                         address != NULL ? address : showing->route);
 }
 
 /* ---------- the recorder, and what the last frame submitted ------------------ */
@@ -220,7 +227,7 @@ static void start(cf_size size) {
         return;
     }
 
-    session.theme = cf_theme_default();
+    cf_use_theme(&session, cf_theme_default());
     recorder.arena = &store;
     recorder.commands = NULL;
     recorder.count = 0u;
@@ -230,7 +237,7 @@ static void start(cf_size size) {
     viewport = (cf_rect){0.0f, 0.0f, size.width, size.height};
 
     cf_command_list list = {0};
-    cf_frame_run(&session, build, size, 1.0f / 60.0f, &list);
+    cf_frame_run(&session, build, NULL, size, 1.0f / 60.0f, &list);
     check_stream(list.commands, list.count, viewport);
 
     recorder.count = 0u;
@@ -254,7 +261,8 @@ static void end(void) {
  * next build is the thing which turns into a moved page. */
 static void frame(void) {
     cf_command_list list = {0};
-    cf_frame_run(&session, build, (cf_size){viewport.width, viewport.height}, 1.0f / 60.0f, &list);
+    cf_frame_run(&session, build, NULL, (cf_size){viewport.width, viewport.height}, 1.0f / 60.0f,
+                 &list);
     check_stream(list.commands, list.count, viewport);
 
     recorder.count = 0u;
@@ -270,7 +278,7 @@ static void step(cf_event event) {
 
 /* The document's own offset, or NULL for a build that stopped carrying a scroller. */
 static cf_scroll *document_scroll(void) {
-    return cf_scroll_of(&session, cf_intern_text(&session.names, "page"));
+    return cf_scroll_of(&session, cf_ctx_key(&session, SITE_PAGE_KEY));
 }
 
 /* ---------- reading the last frame back ------------------------------------- */
@@ -608,6 +616,10 @@ static void the_list_holds_only_the_pages_that_document_the_library(void) {
  * The two halves are counted in two frames, because what is below the fold is culled out
  * of the stream rather than painted and hidden: the top of the document answers the list
  * and the heading, the bottom answers the foot.
+ *
+ * The walk to the bottom runs until the wheel stops moving the page rather than for a fixed
+ * distance, because pages grow as the library gains answers and a wheel given once would read a
+ * foot that has since slid below the fold.
  */
 static void no_label_is_written_twice_on_one_screen(void) {
     for (uint32_t row = 0u; row < SITE_NAV_COUNT; ++row) {
@@ -621,9 +633,22 @@ static void no_label_is_written_twice_on_one_screen(void) {
         CF_CHECK(lines_reading(SITE_FACE_EYEBROW, showing->label) == 0u,
                  "no label says the words the heading under it already says");
 
-        /* A walk past the end of any page the table holds, so the foot is in the frame
-         * that is read whether or not the page reached it. */
-        step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = 200.0f}});
+        /* A walk to the end of whatever the page grew to: the wheel is given until it stops
+         * moving the document, which is the frame where the foot has come into view. The bound is
+         * a guard against a page that never stops moving, not a distance anyone chose. */
+        cf_scroll *page = document_scroll();
+        float walked = page != NULL ? page->offset : 0.0f;
+
+        for (uint32_t stride = 0u; stride < 200u; ++stride) {
+            step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = 200.0f}});
+
+            if (page == NULL || page->offset == walked) {
+                break;
+            }
+
+            walked = page->offset;
+        }
+
         CF_CHECK(lines_reading(SITE_FACE_EYEBROW, SITE_FOOT_LABEL) == 1u,
                  "the foot is labelled once, and by a word of its own");
 
@@ -745,6 +770,113 @@ static void a_tab_past_the_fold_moves_the_page(void) {
     end();
 }
 
+/*
+ * The deep link, which is the one move a page makes for a reader who has touched nothing: a URL
+ * copied out of the bar names a section by the slug its heading carries, and landing on the page
+ * with the heading below the fold is the rule nobody questions in a browser and the rule this
+ * site could only state in words while the tree had no way back from a name to a box.
+ *
+ * Three frames are the whole of it, and they are the framework's rather than the page's trick:
+ * the first declares the headings without being able to find them, the second finds the box, asks
+ * for it and is honoured by its own layout pass, and the third is the build that reads the moved
+ * offset back and paints the heading where the reader asked for it.
+ */
+static void an_address_naming_a_section_walks_the_page_to_it(void) {
+    /* The address decides both halves of where the reader is, so it is asked of the table whole:
+     * a fragment that were read as part of the page would name no row at all, and the reader
+     * would be sent to the first page in the table instead of the one they linked to. */
+    showing = site_entry_for_route(SITE_PREFIX "api#backend");
+    CF_CHECK(showing != NULL, "a section is a place in a page, not a page of its own");
+
+    if (showing == NULL) {
+        address = NULL;
+
+        return;
+    }
+
+    address = SITE_PREFIX "api#backend";
+    start(surfaces[0]);
+
+    CF_CHECK(!text_in_view("Backends"), "the heading the address names starts below the fold");
+
+    frame();
+
+    CF_CHECK(cf_frame_requested(&session),
+             "the frame that moved the page asked for the one that shows it");
+
+    frame();
+
+    const cf_scroll *held = document_scroll();
+
+    CF_CHECK(held != NULL && held->offset > 0.0f,
+             "the document walked to the section it was named");
+    CF_CHECK(text_in_view("Backends"), "and the heading is where the window can read it");
+    CF_CHECK(!cf_frame_requested(&session),
+             "and it stops there: an address already walked asks for no more frames");
+
+    /* The reader takes the wheel back. A page that re-walked its own address on every rebuild
+     * would drag the heading under their hand again with the next frame, which is the difference
+     * between a deep link and a page that will not let go of one. */
+    const float walked_to = held != NULL ? held->offset : 0.0f;
+
+    step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = -2.0f}});
+    frame();
+
+    held = document_scroll();
+
+    CF_CHECK(held != NULL && held->offset < walked_to, "and the reader is allowed to walk away");
+
+    end();
+    address = NULL;
+}
+
+/*
+ * The other half of the same address: a fragment the page holds no heading for is a section this
+ * site does not have, and the page has to be left where it is. Chasing a name nothing answers
+ * would be a build every frame forever - the idle rule is the whole point of the shell, and a
+ * dead link is the one thing a reader can type into a bar.
+ */
+static void an_address_naming_no_section_leaves_the_page_alone(void) {
+    showing = site_entry_for_route(SITE_PREFIX "api");
+    address = SITE_PREFIX "api#nowhere";
+    start(surfaces[0]);
+
+    CF_CHECK(cf_frame_requested(&session), "a heading not yet declared is worth one more frame");
+
+    frame();
+
+    const cf_scroll *held = document_scroll();
+
+    CF_CHECK(!cf_frame_requested(&session), "a heading the standing page does not have is not");
+    CF_CHECK(held != NULL && held->offset == 0.0f, "and the document is left where it was");
+
+    end();
+    address = NULL;
+}
+
+/*
+ * The address read as two halves: the page the table holds and the place inside it to stand at.
+ * Only the bytes after the first `#` are the second, and a fragment that could not be a slug the
+ * pages spell is no place at all - which is what keeps a mistyped link from being read as a
+ * section nobody wrote.
+ */
+static void an_address_names_a_section_only_past_its_hash(void) {
+    char slug[SITE_SLUG_BYTES];
+
+    CF_CHECK(!site_section_of(NULL, slug, sizeof slug), "no address names no section");
+    CF_CHECK(!site_section_of(SITE_PREFIX "api", slug, sizeof slug),
+             "a bare route is a page rather than a place in one");
+    CF_CHECK(!site_section_of(SITE_PREFIX "api#", slug, sizeof slug),
+             "a hash with nothing after it names nothing");
+    CF_CHECK(site_section_of(SITE_PREFIX "api#base", slug, sizeof slug) &&
+                 strcmp(slug, "base") == 0,
+             "the bytes after the hash are the section, in the words the page keyed it with");
+    CF_CHECK(!site_section_of(
+                 "#/too-long-to-be-any-slug-the-documentation-pages-spell-and-so-it-names-nothing",
+                 slug, sizeof slug),
+             "and a fragment no slug could be is no section either");
+}
+
 /* The accessible tree exists as data on every route, which is the mitigation the site
  * makes for being a drawing: whoever writes the ARIA host adapter has the page's own
  * headings to read out of the same build. */
@@ -804,6 +936,9 @@ int main(void) {
     CF_RUN(a_row_in_the_list_names_the_page_it_holds);
     CF_RUN(a_wheel_walks_the_document_wherever_it_lands);
     CF_RUN(a_tab_past_the_fold_moves_the_page);
+    CF_RUN(an_address_naming_a_section_walks_the_page_to_it);
+    CF_RUN(an_address_naming_no_section_leaves_the_page_alone);
+    CF_RUN(an_address_names_a_section_only_past_its_hash);
     CF_RUN(the_semantic_tree_names_each_page);
 
     end();

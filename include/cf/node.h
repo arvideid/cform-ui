@@ -173,13 +173,15 @@ typedef struct cf_ctx {
     cf_store nodes;
     cf_store states;
     /* The design system cf_frame_resolve reads. Borrowed, never copied; a
-     * build that styles every box itself leaves it NULL. */
+     * build that styles every box itself leaves it NULL. cf_use_theme is the
+     * only writer outside src/node. */
     const cf_theme *theme;
     /*
      * What a widget reaches when it is asked to move bytes out of the page: the
-     * host's copy, cut and paste. NULL is a page with no such place to put them,
-     * which a field answers by keeping its selection rather than by failing.
-     * Borrowed the way the theme is, and for as long as the context reads it.
+     * host's copy, cut and paste. NULL is a page with no such place to put them, which
+     * a field answers by keeping its selection rather than by failing. Borrowed the way
+     * the theme is, and for as long as the context reads it; cf_use_clipboard is the only
+     * writer outside src/node.
      */
     const cf_clipboard *clipboard;
     /* The view cf_layout reads, rebuilt by every diff into the frame arena. */
@@ -228,6 +230,13 @@ typedef struct cf_ctx {
     bool layout_ready;
     /* Absolute rects, or nothing before cf_frame_layout ran this frame. */
     cf_rect *rects;
+    /*
+     * The key of a box a build asked to see before this frame had been measured, or CF_NO_NAME.
+     * The layout pass at the end of that same frame brings it in, which is the first moment there
+     * are numbers to measure it against: the ask is kept by key rather than by slot because the
+     * diff running between the two is free to hand the slot to another box.
+     */
+    cf_name reveal_key;
 } cf_ctx;
 
 bool cf_ctx_init(cf_ctx *ctx, size_t frame_bytes);
@@ -239,6 +248,62 @@ void cf_ctx_free(cf_ctx *ctx);
  * retires. A build and its diff run inside a frame.
  */
 void cf_frame_begin(cf_ctx *ctx);
+
+/*
+ * The name this context knows a string by. A key is what cf_state, cf_scroll_of and
+ * cf_tween_of are asked with, and what a declaration names a box by, so the same
+ * characters answered by the same context are the same number: a page that asks for
+ * "clicks" in every frame is asking for one block throughout. Names are kept for the
+ * life of the context rather than the frame, because a number handed to a stored
+ * record has to outlive the call that made it.
+ *
+ * CF_NO_NAME answers a context that was not given, an empty string, or an interner
+ * the heap refused.
+ */
+cf_name cf_ctx_key(cf_ctx *ctx, const char *chars);
+
+/*
+ * Bytes the frame owns: a declaration's payload, a view's array, anything the next
+ * cf_frame_begin wipes. The arena is the context's, so the caller never holds it, and
+ * a frame that has taken more than it was sized for gets NULL rather than a pointer
+ * past its end - the same refusal every allocator here gives, which a build answers
+ * by saying less rather than by failing the frame.
+ */
+void *cf_frame_alloc(cf_ctx *ctx, size_t size);
+
+/*
+ * Names the design system this page's roles are styled from, replacing whatever the context was
+ * using. The theme is borrowed, not copied: it has to stand for as long as the context reads it,
+ * which is every resolve from here until the context is freed or another theme is named. NULL says
+ * the page styles every box it declares, and is what a context that was never configured holds.
+ *
+ * A theme handed over between frames takes effect on the resolve that follows it: a resolved style
+ * lives in the frame that computed it, so there is no cache to invalidate.
+ */
+void cf_use_theme(cf_ctx *ctx, const cf_theme *theme);
+
+/*
+ * Names where a widget may put bytes a person asked out of the page, replacing whatever the context
+ * was using. NULL - what a context starts with - means the host has not decided where the bytes go,
+ * and a field asked to cut then keeps its selection rather than failing the edit.
+ */
+void cf_use_clipboard(cf_ctx *ctx, const cf_clipboard *clipboard);
+
+/*
+ * The design system this frame's roles are styled from, or NULL for a page that styles every
+ * box it declares. Borrowed from whoever set it - a host run through cf_app_run hands the one its
+ * config named, and a host running the pipeline itself sets one when it wants roles to mean
+ * something - so the answer is good for as long as the context is, and a build that keeps a style
+ * around reads it again the frame after.
+ */
+const cf_theme *cf_theme_of(const cf_ctx *ctx);
+
+/*
+ * Where a widget may put bytes a person asked out of the page, or NULL for a host that offers no
+ * such place. A field answers a refusal by keeping its selection rather than by failing, so a
+ * page with no clipboard still types, cuts back to nothing and pastes nothing.
+ */
+const cf_clipboard *cf_clipboard_of(const cf_ctx *ctx);
 
 /*
  * A block of build state keyed by an interned name. Every request under the
@@ -386,6 +451,9 @@ bool cf_quit_requested(const cf_ctx *ctx);
  * or not anything read it. The bytes behind measure_data are borrowed and
  * unread, so a change behind them is the callback's to report, by changing
  * what it answers rather than by setting bits.
+ *
+ * Asked of this frame's slot, the way a build reads the view it just made: the
+ * slot is only good until the next diff, which is what `cf_node_id` is for.
  */
 bool cf_dirty(const cf_ctx *ctx, uint32_t slot);
 
@@ -414,6 +482,51 @@ uint32_t cf_diff(cf_ctx *ctx, const cf_node *root);
 const cf_tree *cf_frame_tree(const cf_ctx *ctx);
 
 /*
+ * The slot this frame's root was declared at, CF_NO_LINK while nothing has been diffed. The same
+ * number cf_diff answered, readable after the declaration is gone: a panel that draws over the
+ * page, or a host that wants the root's box rather than the offer it was laid into, asks here.
+ * Slots are good for this frame only, which is what cf_node_id is for.
+ */
+uint32_t cf_frame_root(const cf_ctx *ctx);
+
+/*
+ * Where this frame laid the box a slot names, in the logical points the layout was given, or NULL
+ * when the frame laid nothing - before its first layout, or after one a refused arena stopped.
+ * A box the frame did not declare is answered the same way, so a stale slot reads as no box
+ * instead of as someone else's rectangle.
+ */
+const cf_rect *cf_frame_rect(const cf_ctx *ctx, uint32_t slot);
+
+/*
+ * The slot the retained tree carries a box keyed `name` at, or CF_NO_LINK when no live box is
+ * keyed that way - the way back from a word a caller owns (an address's fragment, a chapter
+ * number, the title of a dialog) to the box that word named. A key is what the build interned
+ * with cf_ctx_key and declared on a node, and the tree this reads is the store's rather than one
+ * frame's, so a box the build before this one declared is found here even while the coming frame
+ * is still being written. A box the last diff retired answers none: the store stops handing out
+ * its slot, so a key some page held and no longer declares reads as absent instead of as
+ * wherever that page left it. Several boxes can carry one key - a page lists a row and the pager
+ * beside it names the same route - and the answer is then the slot the store hands out first.
+ */
+uint32_t cf_slot_named(const cf_ctx *ctx, cf_name name);
+
+/*
+ * Brings the box at `slot` inside every pane that scrolls it, the way a wheel does and the way
+ * the Tab key does when it walks onto a control the reader cannot see. Answers false for a slot
+ * the tree holds nothing at, and for a keyless box the frame has not measured yet - there is
+ * nothing to find it by again; true when the box is in view, or has been asked of the frame that
+ * measures it.
+ *
+ * The move is measured against a laid-out frame, and a build runs before this frame has been
+ * measured, so an ask made from one is kept until the end of this frame's layout pass - the first
+ * moment the numbers exist. The scrolled offset is read back by the build after that pass, so a
+ * box reached from a build is shown by the frame after the one that asked, and the ask is what
+ * calls for that frame. Nothing moves for a box no scrolling ancestor holds: it is already
+ * wherever the document put it.
+ */
+bool cf_reveal(cf_ctx *ctx, uint32_t slot);
+
+/*
  * Applies the theme to this frame's view: a node that declares a role reads
  * the theme's variant set for that family, its current interaction state
  * picks the variant, and the view's style becomes the declared style with
@@ -439,16 +552,26 @@ void cf_frame_layout(cf_ctx *ctx, cf_available available, cf_point origin);
  * `cf_children` builds a container's children there. A page with no children
  * and a style that paints nothing is what a build says when it has nothing to
  * declare.
+ *
+ * `user_data` is the host's pointer, read once and handed back unchanged every
+ * frame. It is where a driver keeps what the window owns - the faces it opened,
+ * the asset tables, the counters between frames - so a page declares from what
+ * it was handed rather than from a file-scope variable a second context in the
+ * same process would have to share. A build that needs nothing is handed NULL
+ * and must work with it, which is the same rule every other user_data in the
+ * API follows.
  */
-typedef cf_node (*cf_build_fn)(cf_ctx *ctx);
+typedef cf_node (*cf_build_fn)(cf_ctx *ctx, void *user_data);
 
 /*
  * One frame, end to end: begins the frame, runs the build with `seconds` as
- * the interval it may read, diffs its declaration in the scope the build
- * declared it in, resolves the theme over the view, lays it out into the
- * offer's points, and paints the commands into `out`. A build that answers a
- * page that paints nothing, or an offer of nothing, empties the list instead
- * of painting it.
+ * the interval it may read and `user_data` as the pointer the host kept for it,
+ * diffs its declaration in the scope the build declared it in, resolves the
+ * theme over the view, lays it out into the offer's points, and paints the
+ * commands into `out`. A build that answers a page that paints nothing, or an
+ * offer of nothing, empties the list instead of painting it. `user_data` is
+ * passed through unread, so NULL is what a host that keeps nothing outside the
+ * frame hands a build.
  *
  * Failure: when the frame arena cannot hold the declared tree, `cf_diff`
  * refuses, the layout reads no view, and paint writes no commands — `out`
@@ -457,7 +580,7 @@ typedef cf_node (*cf_build_fn)(cf_ctx *ctx);
  * arena, starts clean. No output is presented as complete when the arena
  * said no.
  */
-void cf_frame_run(cf_ctx *ctx, cf_build_fn build, cf_size offer, float seconds,
+void cf_frame_run(cf_ctx *ctx, cf_build_fn build, void *user_data, cf_size offer, float seconds,
                   cf_command_list *out);
 
 /*
@@ -519,8 +642,9 @@ typedef enum cf_semantic_action {
  */
 typedef struct cf_semantic {
     cf_id id;
-    /* This frame's dispatch handle, valid for the visit: `cf_focus` and `cf_input` read a slot,
-     * not an id. Nothing a bridge keeps past the frame should be this number. */
+    /* This frame's array slot, valid for the visit alone: it is the number the rects are indexed
+     * by, not the box. Anything kept past the frame is `id`, which stops naming a node the moment
+     * the box leaves the tree instead of naming whoever took the slot. */
     uint32_t slot;
     cf_access access;
     cf_string name;
@@ -571,11 +695,28 @@ void cf_semantic_visit(const cf_ctx *ctx, void (*visit)(const cf_semantic *node,
                        void *user_data);
 
 /*
- * The topmost node whose rect holds the position - later siblings above
- * earlier ones, children above the parent, paint order read backwards.
- * CF_NO_LINK before cf_frame_layout has run this frame.
+ * The reference to keep: the node this frame's array slot holds, or CF_NO_ID when the slot names
+ * none. A slot is a place in this frame's arrays, and the store hands a retired one to the next
+ * node the build declares, so a number carried across a rebuild can just as well read the box
+ * that took it. Values that leave the frame - what a callback hands over, what a bridge stores,
+ * what focus moves with - are the id, which either still names the same node or names nothing.
  */
-uint32_t cf_hit_test(const cf_ctx *ctx, cf_point position);
+cf_id cf_node_id(const cf_ctx *ctx, uint32_t slot);
+
+/*
+ * The slot this frame indexes a node by, or CF_NO_LINK when the id names a box the tree has let
+ * go. The rects and the view's arrays are addressed by slot, so a caller holding a reference and
+ * wanting this frame's geometry asks here; a handler handed the node in dispatch already has it.
+ */
+uint32_t cf_node_slot(const cf_ctx *ctx, cf_id id);
+
+/*
+ * The topmost node whose rect holds the position - later siblings above
+ * earlier ones, children above the parent, paint order read backwards - as the
+ * reference a caller may keep. CF_NO_ID when no box lies under the point or
+ * cf_frame_layout has not run this frame.
+ */
+cf_id cf_hit_test(const cf_ctx *ctx, cf_point position);
 
 /*
  * Dispatches one event into the tree. A pointer event goes to the node the
@@ -599,14 +740,13 @@ uint32_t cf_hit_test(const cf_ctx *ctx, cf_point position);
  */
 void cf_input(cf_ctx *ctx, cf_event event);
 
-/* Focus follows the press onto a box that takes it; this moves focus by hand. A
- * slot that is not live names no node, and a live box that declares no focus is
- * refused - the same rule Tab walks, so a host cannot land focus somewhere the
- * keyboard could not reach. The box the keyboard leaves is the one it comes back to
- * when the newcomer goes away, which is what lets a dialog close without leaving the
- * page holding a keyboard nobody can answer.
+/* Focus follows the press onto a box that takes it; this moves focus by hand. An id that names no
+ * live node names no box, and a live box that declares no focus is refused - the same rule Tab
+ * walks, so a host cannot land focus somewhere the keyboard could not reach. The box the keyboard
+ * leaves is the one it comes back to when the newcomer goes away, which is what lets a dialog
+ * close without leaving the page holding a keyboard nobody can answer.
  */
-void cf_focus(cf_ctx *ctx, uint32_t slot);
+void cf_focus(cf_ctx *ctx, cf_id node);
 
 /*
  * The ask a widget hands back when it has changed the value its node holds: the node's
@@ -619,13 +759,14 @@ void cf_focus(cf_ctx *ctx, uint32_t slot);
 void cf_report_change(cf_ctx *ctx, cf_event *event);
 
 /*
- * The node's interaction state, asked by slot. Each answer is false for a
- * slot that is not live or not the one the state is held on, which is how a
- * stale id reads as nothing.
+ * The node's interaction state, asked by reference. An id the store no longer holds answers false
+ * for every state, and an id that names a different box than the one a state sits on answers false
+ * for that one: a page that retired its button reads it as unfocused rather than as whoever was
+ * given its slot.
  */
-bool cf_hovered(const cf_ctx *ctx, uint32_t slot);
-bool cf_pressed(const cf_ctx *ctx, uint32_t slot);
-bool cf_focused(const cf_ctx *ctx, uint32_t slot);
+bool cf_hovered(const cf_ctx *ctx, cf_id node);
+bool cf_pressed(const cf_ctx *ctx, cf_id node);
+bool cf_focused(const cf_ctx *ctx, cf_id node);
 
 /*
  * The cursor the hovered node asks for: the pointer hand over a node that acts
@@ -662,5 +803,39 @@ bool cf_frame_takes_text(const cf_ctx *ctx);
  * belongs to. A box that has left the view answers nothing, which is the run leaving with it.
  */
 cf_rect cf_frame_composition_rect(const cf_ctx *ctx);
+
+/*
+ * The field holding the run an input method is still deciding, CF_NO_NAME when the page is
+ * deciding nothing. A field compares this against its own key before it declares a preedit, so
+ * two boxes on one page never both underline a run the method only means one of them.
+ */
+cf_name cf_composing(const cf_ctx *ctx);
+
+/*
+ * Where the run an input method is still deciding sits inside the box it stands in, in the logical
+ * points the field staged, or a rect of no extent while the page is deciding nothing. A build reads
+ * this rather than cf_frame_composition_rect because a build runs before the frame has laid the box
+ * the run lives in: the offset inside the box is already known, the box is not, and a page that
+ * draws its own candidate band lays it from the number it can have.
+ */
+cf_rect cf_composition_run(const cf_ctx *ctx);
+
+/*
+ * Stages a run that has not been settled yet: the field holding it, named by the key its
+ * declaration was given, the box it stands in, and where inside that box the run sits in logical
+ * points. The box is read again on every frame that asks, so a candidate window follows a page
+ * that scrolls under a run the method has not finished.
+ *
+ * A name that was not given ends the run instead, leaving nothing a platform could place a window
+ * beside - which is how a commit that arrived with no bytes left looks to the shell.
+ */
+void cf_mark_composition(cf_ctx *ctx, cf_name key, cf_id box, cf_rect run);
+
+/*
+ * Hands the run back, and only when this field is the one holding it. Somebody else's claim is
+ * not this box's to cancel: the field that owns it ends it in its own handlers, and a box that
+ * lost the keyboard drops its own bytes and leaves the claim standing where it was.
+ */
+void cf_release_composition(cf_ctx *ctx, cf_name key);
 
 #endif

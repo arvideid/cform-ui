@@ -87,17 +87,20 @@ void cf_app_run(const cf_app_config *config) {
     }
 
     cf_ctx ctx;
+    /* 0 is the absence of a preference, not a capacity: an arena of no bytes cannot
+     * start, so a host that named nothing gets the shell's own number. */
+    const size_t frame_bytes = config->frame_bytes != 0u ? config->frame_bytes : APP_FRAME_BYTES;
 
-    if (!cf_ctx_init(&ctx, APP_FRAME_BYTES)) {
+    if (!cf_ctx_init(&ctx, frame_bytes)) {
         return;
     }
 
-    ctx.theme = config->theme;
+    cf_use_theme(&ctx, config->theme);
     /* The clipboard is the host's, not the backend's: a shell that draws through
      * one window can still be asked to move bytes somewhere else entirely, and a
      * host that names nowhere hands NULL. */
-    ctx.clipboard = config->clipboard;
-    const cf_name inspector_key = cf_intern_text(&ctx.names, INSPECTOR_KEY);
+    cf_use_clipboard(&ctx, config->clipboard);
+    const cf_name inspector_key = cf_ctx_key(&ctx, INSPECTOR_KEY);
     bool painted = false;
     /* The shape the backend was last told to show. A window opens as an arrow, so
      * that is what the shell believes it has until a frame says otherwise. */
@@ -174,7 +177,7 @@ void cf_app_run(const cf_app_config *config) {
          * rather than by a guess at the display's rate. */
         const float seconds = frame_interval(&last, &started);
         last = started;
-        cf_frame_run(&ctx, config->build, offer, seconds, &list);
+        cf_frame_run(&ctx, config->build, config->build_user_data, offer, seconds, &list);
         timespec_get(&finished, TIME_UTC);
         const uint32_t frame_us = elapsed_us(&started, &finished);
         painted = true;

@@ -119,7 +119,10 @@ UI sitting in a laptop bag should not be measuring flexbox sixty times a second.
 a timer, and any state a page reports as changed.
 
 **Checked by** the bench suite in `docs/bench.md`, which reports the idle case as a
-number beside the animated one, and `tests/unit/app_run.c`.
+number beside the animated one, and `tests/unit/app_run.c`. The shortcut belongs to the
+shell, so a host that drives `cf_frame_run` writes the test for itself; the one in
+`examples/host_loop.h` is checked by `tests/unit/host_loop.c`, which shows a resting page
+still presenting without building.
 
 ---
 
@@ -127,8 +130,10 @@ number beside the animated one, and `tests/unit/app_run.c`.
 
 Every length a caller writes and every rectangle a test asserts is a logical point. The
 backend is handed points plus a scale and does the rounding into whatever a real device
-owns. A `cf_length` carries the unit in its kind — `CF_PT`, `CF_PX`, `CF_PERCENT`,
-`CF_FR`, `CF_AUTO` — rather than being a float with a convention beside it.
+owns. A `cf_length` carries the unit in its kind — `CF_LENGTH_AUTO`, `CF_LENGTH_PX`,
+`CF_LENGTH_PERCENT`, `CF_LENGTH_FR` and the two intrinsic keywords — rather than being a
+float with a convention beside it. A caller writes the constructor instead: `CF_AUTO`,
+`CF_PT`, `CF_PERCENT`, `CF_FR`, `CF_MAX_CONTENT`, `CF_STRETCH`.
 
 **Why.** A DPI of 1.75 exists. So does a window a drag makes 400 points wide, and a
 golden test that stores numbers a person can read. If the engine rounded to device pixels
@@ -259,6 +264,7 @@ purpose — see `docs/maintenance.md` for where that fits.
 | the site carries no borrowed colour | `tools/check_docs.py`, over `examples/site/` |
 | a page renders at every width | `tests/unit/site_headless.c` |
 | the gallery still draws what it drew | `tests/golden/`, `tests/unit/gallery_headless.c` |
+| a host with its own loop gets the same stream | `tests/unit/host_loop.c` |
 | flexbox is right, not approximately right | `tests/conformance/yoga_cases.c` |
 
 If a rule in this file has no row above, it is a preference and should be argued with.
