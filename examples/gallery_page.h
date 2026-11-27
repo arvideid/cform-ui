@@ -60,6 +60,12 @@
  * keeps open until something is typed into it. */
 #define FIELD_HEIGHT 34.0f
 
+/* The strip chapter fifteen stands under a run an input method is still deciding. Its height is
+ * stated so the headless tier can ask for the strip by the box it was given, and the room under
+ * the field is the same number plus a point or two so the strip lands on the card rather than on
+ * the line below it. */
+#define CANDIDATE_BAND 6.0f
+
 /* What the text demo pinches its well to. Stated in points rather than as a
  * percentage: a percentage declared inside a measuring pass waits for the
  * arranging one, so an auto-height ancestor books the height of the wider run
@@ -98,6 +104,20 @@ static cf_image_content logo;
 static char typed_bytes[64];
 static cf_text_edit typed = {.chars = typed_bytes, .capacity = sizeof typed_bytes};
 
+/* The second field's buffer, in the mode that breaks lines: the same widget, the same
+ * kind of extent, a different word about what Enter means. */
+static char memo_chars[96];
+static cf_text_edit memo = {.chars = memo_chars, .capacity = sizeof memo_chars};
+
+/* The buffer of the box a method is deciding: the run it hands over is kept beside the value
+ * rather than inside it, so committing is the only way the bytes get in. */
+static char composed_chars[48];
+static cf_text_edit composed = {.chars = composed_chars, .capacity = sizeof composed_chars};
+
+/* The buffer of the field that has a caption named rather than drawn inside it. */
+static char related_chars[48];
+static cf_text_edit related = {.chars = related_chars, .capacity = sizeof related_chars};
+
 /* Eight panel boxes and eight list rows are ever named at once, and a ring of
  * eight each never rewrites bytes a label in the same frame still points at.
  * The two keep separate rings because both declare in one frame. */
@@ -120,10 +140,19 @@ static void gallery_init_assets(void) {
  * the bytes is the frame that borrows them. */
 static char status_bytes[32];
 static char echo_bytes[96];
+static char submit_bytes[96];
+static char change_bytes[64];
+static char memo_bytes[96];
 static char list_bytes[64];
 static char motion_bytes[96];
 static char keyboard_bytes[96];
 static char leaving_bytes[96];
+static char spoken_bytes[64];
+static char live_bytes[64];
+static char again_bytes[64];
+static char caption_bytes[96];
+static char relate_bytes[96];
+static char compose_bytes[128];
 
 /*
  * The eight rules a chip picks. The names are what the chips read and the
@@ -182,6 +211,19 @@ static uint32_t *answered_chip(cf_ctx *ctx) {
     return cf_state(ctx, cf_intern_text(&ctx->names, "answered"), sizeof(uint32_t));
 }
 
+/* Whether the keyboard chapter has a second control in its row. One press adds it
+ * and one press takes it away, which is the whole of a dialog as far as the
+ * keyboard is concerned: the box that held the focus stops being declared. */
+static bool *dialog_box(cf_ctx *ctx) {
+    return cf_state(ctx, cf_intern_text(&ctx->names, "dialog"), sizeof(bool));
+}
+
+/* Whether the relation chapter declares its note this frame. The button's own name never changes,
+ * so the box that carries the relation is the same box on both sides of the press. */
+static bool *note_box(cf_ctx *ctx) {
+    return cf_state(ctx, cf_intern_text(&ctx->names, "note"), sizeof(bool));
+}
+
 /* The one tween the motion chapter runs, in the keyed block that outlives the
  * frame it was aimed in. */
 static cf_tween *slide_tween(cf_ctx *ctx) {
@@ -200,12 +242,50 @@ static uint32_t *rows_built(cf_ctx *ctx) {
     return cf_state(ctx, cf_intern_text(&ctx->names, "built"), sizeof(uint32_t));
 }
 
+/* What the field held the last time Enter asked that it be done with. The bytes go
+ * into the keyed block rather than into the frame: the ask happens in a dispatch and
+ * the line that says so is written by whichever build comes after it. */
+static char *submitted(cf_ctx *ctx) {
+    return cf_state(ctx, cf_intern_text(&ctx->names, "submitted"), sizeof typed_bytes);
+}
+
 static void count_click(cf_ctx *ctx, uint32_t slot, void *user_data) {
     (void)slot, (void)user_data;
     uint32_t *clicks = click_count(ctx);
 
     if (clicks != NULL) {
         *clicks += 1u;
+    }
+}
+
+/* The field's submit: Enter on the box that holds the keyboard is asked of the node's
+ * own handler, and the value is copied out of the buffer the field edits in place. */
+static void submit_entry(cf_event *event, void *user_data) {
+    cf_ctx *ctx = user_data;
+    char *saved = submitted(ctx);
+
+    (void)event;
+
+    if (saved != NULL) {
+        snprintf(saved, sizeof typed_bytes, "%.*s", (int)typed.length, typed.chars);
+    }
+}
+
+/* How many times the field's value moved. The door hears the keys that wrote bytes and
+ * not the ones that moved the caret, which is the difference a page that validates as you
+ * type lives on: it re-reads the value here rather than on every arrow key. */
+static uint32_t *change_count(cf_ctx *ctx) {
+    return cf_state(ctx, cf_intern_text(&ctx->names, "changes"), sizeof(uint32_t));
+}
+
+static void note_change(cf_event *event, void *user_data) {
+    cf_ctx *ctx = user_data;
+    uint32_t *count = change_count(ctx);
+
+    (void)event;
+
+    if (count != NULL) {
+        *count += 1u;
     }
 }
 
@@ -227,6 +307,18 @@ static void flip(cf_ctx *ctx, uint32_t slot, void *user_data) {
 
     if (held != NULL) {
         *held = !*held;
+    }
+}
+
+/* The keyboard chapter's way in. It writes the flag instead of turning it because a
+ * button's name is its key in the diff, and a box that renames itself is a box
+ * retired: the opener has to keep standing there while the keyboard comes back to it. */
+static void open_box(cf_ctx *ctx, uint32_t slot, void *user_data) {
+    (void)ctx, (void)slot;
+    bool *held = user_data;
+
+    if (held != NULL) {
+        *held = true;
     }
 }
 
@@ -484,23 +576,79 @@ static cf_node make_buttons_demo(cf_ctx *ctx) {
 
 /* Chapter two: the field, and the same buffer read straight back. */
 static cf_node make_field_demo(cf_ctx *ctx) {
-    cf_node entry = cf_field(ctx, "entry", &typed, &body);
+    cf_node entry = cf_field(ctx, "entry", &typed, &body, CF_FIELD_SINGLE);
+    /* The words a bridge says for this box. The caption below it is what an eye reads, and a walk
+     * cannot pair a field with its sibling, so the build states the name beside the control. */
+    entry.name = (cf_string){"Display name", sizeof("Display name") - 1u};
+    entry.description =
+        (cf_string){"Saved when Enter is pressed", sizeof("Saved when Enter is pressed") - 1u};
+    /* The door cf_field leaves its caller: the keys a field cannot serve for itself are
+     * asked of the node, which is where a page puts what to do with the value. */
+    entry.handlers.activate = submit_entry;
+    entry.handlers.activate_data = ctx;
+    /* The other door on the same node: what the bytes are now, rather than that they
+     * stopped being typed. */
+    entry.handlers.change = note_change;
+    entry.handlers.change_data = ctx;
     entry.style.width = CF_PERCENT(100.0f);
     /* Stated rather than measured: a field with nothing in it would otherwise
      * be a hairline, and the reader cannot click a hairline. */
     entry.style.height = CF_PX(FIELD_HEIGHT);
     entry.style.align_items = CF_ALIGN_CENTER;
 
-    const int length = snprintf(echo_bytes, sizeof echo_bytes, "the buffer holds %u bytes: %.*s",
-                                typed.length, (int)typed.length, typed_bytes);
+    const int length =
+        snprintf(echo_bytes, sizeof echo_bytes, "the buffer holds %u bytes (%u refused): %.*s",
+                 typed.length, typed.refusals, (int)typed.length, typed_bytes);
+
+    const char *saved = submitted(ctx);
+    const int saved_length =
+        snprintf(submit_bytes, sizeof submit_bytes, "asked to save: %s",
+                 saved != NULL && saved[0] != '\0' ? saved : "nothing since the page opened");
+
+    const uint32_t *changes = change_count(ctx);
+    const int moved_length =
+        snprintf(change_bytes, sizeof change_bytes, "changes the page heard: %u",
+                 changes != NULL ? *changes : 0u);
+
+    /* The other mode of the same widget: Enter writes a row instead of asking, so the
+     * page hears no save out of a memo that is still being written. The height is stated
+     * because the mode is, and not because a box measured two rows of bytes. */
+    cf_node block = cf_field(ctx, "memo", &memo, &body, CF_FIELD_MULTILINE);
+    block.name = (cf_string){"Notes", sizeof("Notes") - 1u};
+    block.style.width = CF_PERCENT(100.0f);
+    block.style.height = CF_PX(2.0f * FIELD_HEIGHT);
+    block.style.align_items = CF_ALIGN_START;
+
+    /* The page counts the breaks the keys wrote, which is a fact about the buffer. How many
+     * rows those bytes lay is the widget's own walk and depends on the width the box was
+     * given, so the caption states neither the rows nor a height it read back. */
+    uint32_t breaks = 0u;
+    for (uint32_t i = 0u; i < memo.length; ++i) {
+        if (memo_chars[i] == '\n') {
+            breaks++;
+        }
+    }
+
+    const int memo_length = snprintf(memo_bytes, sizeof memo_bytes,
+                                     "the memo holds %u bytes and %u breaks", memo.length, breaks);
+
+    /* The one line on the page worth interrupting for: its refused count moves only when a key did
+     * nothing, which is the thing to say out loud before the person types another one. The lines
+     * beside it report what already happened, and can wait their turn. */
+    cf_node refusal = cf_label(ctx, (cf_string){echo_bytes, (uint32_t)length}, &body, theme->muted);
+    refusal.announce = CF_ANNOUNCE_ASSERTIVE;
 
     return demo_column(
         ctx, 8.0f,
         (cf_node[]){
             entry,
-            cf_label(ctx, (cf_string){echo_bytes, (uint32_t)length}, &body, theme->muted),
+            refusal,
+            cf_label(ctx, (cf_string){submit_bytes, (uint32_t)saved_length}, &body, theme->muted),
+            cf_label(ctx, (cf_string){change_bytes, (uint32_t)moved_length}, &body, theme->muted),
+            block,
+            cf_label(ctx, (cf_string){memo_bytes, (uint32_t)memo_length}, &body, theme->muted),
         },
-        2u);
+        6u);
 }
 
 /* Chapter three: a paragraph that breaks itself, the same words capped, and the
@@ -714,6 +862,9 @@ static cf_node make_row(cf_ctx *ctx, uint32_t index, void *user_data) {
 
     cf_node box = cf_col(ctx, row, &label, 1u);
     box.role = CF_ROLE_LIST;
+    /* One row of the run: the words written in it are what a person hears for it, so the box says
+     * it is an item rather than leaving the row to read as a box of nothing. */
+    box.access = CF_ACCESS_ITEM;
     return box;
 }
 
@@ -744,6 +895,9 @@ static cf_node make_list_demo(cf_ctx *ctx) {
 /* Chapter seven: a texture, and the badge that leaves the flow to hang off it. */
 static cf_node make_badge_demo(cf_ctx *ctx) {
     cf_node image = cf_image(ctx, "logo", &logo);
+    /* A picture is named by the build or by nothing, and the name is not the key above: this is the
+     * sentence a person who cannot see the mark is told instead of it. */
+    image.name = (cf_string){"The cform mark", sizeof("The cform mark") - 1u};
     image.style.width = CF_PX(64.0f);
     image.style.height = CF_PX(64.0f);
 
@@ -992,10 +1146,23 @@ static const char *keyboard_names[] = {"chip one", "chip two", "switched off", "
 
 /* Chapter ten: which box the keyboard is standing on. The chips do one thing -
  * say which of them last answered - because the rule here is the box a key is
- * asked at rather than what the ask is made of. */
+ * asked at rather than what the ask is made of. The row above them holds the other
+ * half of the rule: a control the keyboard walks onto and the page then loses,
+ * leaving the keyboard standing where it was found. */
 static cf_node make_keyboard_demo(cf_ctx *ctx) {
     const uint32_t *held = answered_chip(ctx);
+    bool *shown = dialog_box(ctx);
+    const bool open = shown != NULL && *shown;
     cf_node chips[KEYBOARD_COUNT];
+    cf_node dialog[2];
+
+    /* Two names that never change, so the button that opened the row is the same box
+     * after it as before: only the second control comes and goes with the flag. */
+    dialog[0] = make_button(ctx, "open the box", open_box, shown);
+
+    if (open) {
+        dialog[1] = make_button(ctx, "close the box", flip, shown);
+    }
 
     for (uint32_t i = 0u; i < KEYBOARD_COUNT; ++i) {
         chips[i] = make_chip(ctx, keyboard_names[i], held != NULL && *held == i, chip_answers, i);
@@ -1015,10 +1182,11 @@ static cf_node make_keyboard_demo(cf_ctx *ctx) {
     const cf_style row = wrap_row(8.0f);
 
     return demo_column(ctx, 8.0f,
-                       (cf_node[]){cf_row(ctx, row, chips, KEYBOARD_COUNT),
+                       (cf_node[]){cf_row(ctx, row, dialog, open ? 2u : 1u),
+                                   cf_row(ctx, row, chips, KEYBOARD_COUNT),
                                    cf_label(ctx, (cf_string){keyboard_bytes, (uint32_t)length},
                                             &body, theme->muted)},
-                       2u);
+                       3u);
 }
 
 /* The press the page's own ending rides on. It is handed the context, which is the
@@ -1043,13 +1211,224 @@ static cf_node make_leaving_demo(cf_ctx *ctx) {
                        2u);
 }
 
+/* Which of the announced controls the page last heard from, so the line under the row can say
+ * that a box with no name anywhere is still a working control. */
+static uint32_t *spoken_control(cf_ctx *ctx) {
+    return cf_state(ctx, cf_intern_text(&ctx->names, "spoken"), sizeof(uint32_t));
+}
+
+static const char *spoken_names[] = {"the one named on its face", "the one named by the build",
+                                     "the one nobody named"};
+
+static void a_control_answers(cf_ctx *ctx, uint32_t slot, void *user_data) {
+    (void)slot, (void)ctx;
+    uint32_t *held = spoken_control(ctx);
+
+    /* One above the index: the keyed block starts zeroed, and a page that has heard from nothing
+     * must not read as a press on the first control. */
+    if (held != NULL) {
+        *held = (uint32_t)(uintptr_t)user_data + 1u;
+    }
+}
+
+/* Chapter twelve: the words a box is announced by. Three controls that sit in one row and are
+ * handed to a bridge three different ways - words on the face of it, words the build stated beside
+ * it, and no words at all. */
+static cf_node make_words_demo(cf_ctx *ctx) {
+    /* Nothing names this box but the label inside it, which is the common case and the one a walk
+     * can work out for itself. */
+    const cf_node labelled = make_button(ctx, "ring the bell", a_control_answers, NULL);
+
+    /* The second carries words on its face as well, and states its own name besides: the stated
+     * name is what a bridge is handed, because a caption a person placed beside a control is a
+     * better answer than whatever the control happens to draw. */
+    const cf_node inner = cf_label(ctx, cf_string_of("save"), &body, theme->on_ink);
+    cf_node stated = cf_button(ctx, "stated", a_control_answers, (void *)(uintptr_t)1u, &inner, 1u);
+    stated.name = cf_string_of("the one named by the build");
+    stated.description = cf_string_of("its name was written beside it, not on it");
+
+    /* And the mistake this chapter exists to show: a control with no words anywhere. It paints as a
+     * button, the keyboard walks onto it and a press works, so only a reader who cannot see the
+     * page loses out - which is why the panel prints what was announced rather than a count. */
+    cf_node unnamed = cf_button(ctx, "unnamed", a_control_answers, (void *)(uintptr_t)2u, NULL, 0u);
+    unnamed.style.width = CF_PX(120.0f);
+    unnamed.style.height = CF_PX(FIELD_HEIGHT);
+
+    const uint32_t *held = spoken_control(ctx);
+    const uint32_t answered = held != NULL ? *held : 0u;
+    const int length = snprintf(
+        spoken_bytes, sizeof spoken_bytes, "the page heard: %s",
+        answered >= 1u && answered <= (uint32_t)(sizeof spoken_names / sizeof spoken_names[0])
+            ? spoken_names[answered - 1u]
+            : "nothing yet");
+
+    const cf_style row = wrap_row(8.0f);
+
+    return demo_column(ctx, 8.0f,
+                       (cf_node[]){cf_row(ctx, row, (cf_node[]){labelled, stated, unnamed}, 3u),
+                                   cf_label(ctx, (cf_string){spoken_bytes, (uint32_t)length}, &body,
+                                            theme->muted)},
+                       2u);
+}
+
+/* How many times the page has made news since it opened, which is the number the live region below
+ * is rewritten from. */
+static uint32_t *news_count(cf_ctx *ctx) {
+    return cf_state(ctx, cf_intern_text(&ctx->names, "news"), sizeof(uint32_t));
+}
+
+static void make_the_news(cf_ctx *ctx, uint32_t slot, void *user_data) {
+    (void)slot, (void)user_data;
+    uint32_t *held = news_count(ctx);
+
+    if (held != NULL) {
+        (*held)++;
+    }
+}
+
+/* Chapter thirteen: which words are worth hearing twice. A region of the page is marked once and
+ * everything inside it is covered, so the lines a control rewrites can be announced without any of
+ * them being named as an announcement. */
+static cf_node make_live_demo(cf_ctx *ctx) {
+    const uint32_t *counted = news_count(ctx);
+    const uint32_t news = counted != NULL ? *counted : 0u;
+    const int length =
+        snprintf(live_bytes, sizeof live_bytes, "the page has made news %u times", news);
+    const int again_length =
+        snprintf(again_bytes, sizeof again_bytes, "and %u of them were this button", news);
+
+    const cf_node again = make_button(ctx, "make news", make_the_news, NULL);
+
+    /* The mark goes on the box that holds the lines, not on the lines: a region is an area of the
+     * page and grows another line without anything being remarked. The holder is announced by
+     * nothing at all - no role, only a direction - so the level has to be read on the way down to
+     * the words that moved, which is what the walk does. */
+    cf_node status = cf_row(
+        ctx, wrap_row(4.0f),
+        (cf_node[]){
+            cf_label(ctx, (cf_string){live_bytes, (uint32_t)length}, &body, theme->muted),
+            cf_label(ctx, (cf_string){again_bytes, (uint32_t)again_length}, &body, theme->muted),
+        },
+        2u);
+    status.announce = CF_ANNOUNCE_POLITE;
+
+    return demo_column(ctx, 8.0f, (cf_node[]){again, status}, 2u);
+}
+
+/* Chapter fourteen: the boxes a person is meant to read together. The walk pairs a control with the
+ * words it carries inside itself and with nothing else, so the caption beside a field and the area
+ * a button brings about have to be named by the build. A name is booked once and resolved every
+ * read, which is what makes a relation to a box that is not declared answer no box at all. */
+static cf_node make_related_demo(cf_ctx *ctx) {
+    bool *shown = note_box(ctx);
+    const bool open = shown != NULL && *shown;
+
+    cf_node entry = cf_field(ctx, "signature", &related, &body, CF_FIELD_SINGLE);
+    entry.name = cf_string_of("Signature");
+    entry.style.width = CF_PERCENT(100.0f);
+    entry.style.height = CF_PX(FIELD_HEIGHT);
+
+    /* The caption's words move with the flag, and the relation does not: the box the field points
+     * at is the same box in every frame, whatever it happens to be saying in it. */
+    const int caption_length =
+        snprintf(caption_bytes, sizeof caption_bytes, "Letters only%s",
+                 open ? ", and the note below says what the button brought about" : "");
+
+    cf_node caption =
+        cf_label(ctx, (cf_string){caption_bytes, (uint32_t)caption_length}, &body, theme->muted);
+    caption.key = cf_intern_text(&ctx->names, "signature-caption");
+    entry.described_by = caption.key;
+
+    cf_node opener = make_button(ctx, "toggle the note", flip, shown);
+    /* The key of the box the press writes in and out of the page. Nothing is stored behind it: the
+     * walk looks the name up in the tree it is already walking, so the answer follows the frame. */
+    opener.controls = cf_intern_text(&ctx->names, "signature-note");
+
+    const int relate_length =
+        snprintf(relate_bytes, sizeof relate_bytes, "the note the button controls is %s",
+                 open ? "in the reading" : "not declared this frame");
+
+    cf_node parts[5];
+    uint32_t count = 0u;
+
+    parts[count++] = entry;
+    parts[count++] = caption;
+    parts[count++] = opener;
+
+    if (open) {
+        cf_node note =
+            cf_label(ctx, cf_string_of("the note the press brings about"), &body, theme->muted);
+        note.key = opener.controls;
+        parts[count++] = note;
+    }
+
+    parts[count++] =
+        cf_label(ctx, (cf_string){relate_bytes, (uint32_t)relate_length}, &body, theme->muted);
+
+    return demo_column(ctx, 8.0f, parts, count);
+}
+
 static cf_node make_note(cf_ctx *ctx, const char *chars) {
     return CF_COL(ctx, inset_style(theme->bar, 12.0f, 0.0f), make_prose(ctx, chars, theme->muted));
 }
 
+/* Chapter fifteen: the run a method has not finished. The bytes arrive through a door of their own,
+ * are ruled under rather than taken in, and the box they stand in is the answer a platform is given
+ * so its candidate list can stand beside the letters. The page lays its strip from the same numbers
+ * the shell is handed, which is the part a person can check without an input method at all. */
+static cf_node make_composed_demo(cf_ctx *ctx) {
+    cf_node entry = cf_field(ctx, "composed", &composed, &body, CF_FIELD_SINGLE);
+    entry.name = cf_string_of("A box to compose in");
+    entry.style.width = CF_PERCENT(100.0f);
+    entry.style.height = CF_PX(FIELD_HEIGHT);
+
+    /* A build runs before the frame has laid anything, so where a run stands on the page is not
+     * knowable here - only where it stands inside its box, which is what the widget staged and
+     * what an out-of-flow child measures its insets from. The shell is handed the sum. */
+    const bool weighing = ctx->composing == entry.key;
+    const cf_rect inside = weighing ? ctx->composition_box : (cf_rect){0.0f, 0.0f, 0.0f, 0.0f};
+
+    cf_style strip = cf_style_default();
+    strip.position = CF_POSITION_ABSOLUTE;
+    strip.inset = (cf_box){CF_PX(inside.x), CF_PX(inside.y + inside.height), CF_AUTO, CF_AUTO};
+    strip.width = CF_PX(inside.width);
+    strip.height = CF_PX(CANDIDATE_BAND);
+    strip.background = (cf_opt_color){.present = true, .value = theme->ink};
+
+    const cf_node band = (cf_node){.style = strip};
+
+    /* Two sentences rather than one format chosen at run time: the line says different things about
+     * a box that is deciding and one that is not, and the numbers only mean something in the first
+     * reading. */
+    const int length =
+        weighing
+            ? snprintf(compose_bytes, sizeof compose_bytes,
+                       "a run stands %g points across its row and %g down, %g wide and %g tall",
+                       inside.x, inside.y, inside.width, inside.height)
+            : snprintf(compose_bytes, sizeof compose_bytes,
+                       "no run is standing in this box, so no strip is laid under it");
+
+    const cf_node caption =
+        cf_label(ctx, (cf_string){compose_bytes, (uint32_t)length}, &body, theme->muted);
+
+    /* The box the strip is placed against: an absolute child counts its insets from the nearest
+     * ancestor that says it frames them, and without the wrapper here the strip would be laid
+     * against the card - a few hundred points from the letters it belongs to. The room underneath
+     * is for the strip, which takes no place in the flow it hangs out of. */
+    cf_style frame = cf_style_default();
+    frame.position = CF_POSITION_RELATIVE;
+    frame.direction = CF_DIRECTION_COLUMN;
+    frame.padding.bottom = CF_PX(CANDIDATE_BAND + 2.0f);
+
+    const cf_node holding = weighing ? cf_col(ctx, frame, (cf_node[]){entry, band}, 2u)
+                                     : cf_col(ctx, frame, &entry, 1u);
+
+    return demo_column(ctx, 8.0f, (cf_node[]){holding, caption}, 2u);
+}
+
 static cf_node make_header(cf_ctx *ctx) {
     const cf_node name = cf_label(ctx, cf_string_of("cform gallery"), &title, theme->ink);
-    const cf_node note = cf_label(ctx, cf_string_of("eleven rules, each with something to try"),
+    const cf_node note = cf_label(ctx, cf_string_of("fifteen rules, each with something to try"),
                                   &body, theme->muted);
 
     cf_style row = cf_style_default();
@@ -1106,13 +1485,34 @@ static cf_node build(cf_ctx *ctx) {
             "moved: shift, caps lock, the layout and an input method are settled before the bytes "
             "arrive, so a capital lands as the capital that was typed. Backspace drops the last "
             "character, and a run too long for the buffer is refused whole rather than cut in "
-            "half. The widget copies the text nowhere, so the line under it reads the same bytes "
-            "back. Hold ctrl (or the command key) and press c to put a selection on the clipboard, "
-            "x to put it there and drop it, v to write what the clipboard holds over the "
-            "selection; "
-            "the three ask the host for its clipboard, and where a host names none they do "
-            "nothing at all. The same key with z hands back what the field's own keys took and "
-            "y takes it away again, caret and selection with them.",
+            "half - the first of the lines under it counts how often that happened, since a "
+            "key that lands nowhere is otherwise indistinguishable from a key nobody sent. The "
+            "widget copies the text nowhere, so the same line reads the buffer back. A character "
+            "is what a reader sees rather than a byte: paste a flag, which two indicator letters "
+            "make, or a family, which is three pictures tied by joiners no font draws, and one "
+            "backspace takes the whole of it - an arrow, a word key and a drag of the pointer "
+            "move over the same boundary. Hold ctrl "
+            "(or the command key) and press c to put a selection on the clipboard, x to put it "
+            "there and drop it, v to write what the clipboard holds over the selection; the three "
+            "ask the host for its "
+            "clipboard, and where a host names none they do nothing at all. The same key with z "
+            "hands back what the field's own keys took and y takes it away again, caret and "
+            "selection with them. Held with the arrows it steps the word the caret stands in "
+            "rather than the character, and shift along with them selects the words it passes; "
+            "held with a it reaches both ends of the value, so the next key typed replaces all "
+            "of it. Enter is the ask that the value is done with, and it is the page's own "
+            "handler on the field that hears it - the line under the first says what was handed "
+            "over - while the space bar stays the character it is, so typing a word never reads "
+            "as a submission. Every key that moved the bytes is reported to a handler on the "
+            "same node before the page is built again, which is where a form validating as you "
+            "type looks; the fourth line counts those reports, and an arrow that moves the caret "
+            "or a ctrl that selects the value adds nothing to it, because neither of them "
+            "changed what the buffer holds. The box under those lines is the same widget named "
+            "the other mode: its Enter writes a row rather than asking the page, up and down step "
+            "the caret between the rows the box lays, and a run that carries a newline is taken in "
+            "whole instead of refused. The mode is the build's word and never a reading of the "
+            "box - the memo is two rows tall because it was declared so, and the field above it "
+            "would break lines just the same if it had been named this way.",
             make_field_demo(ctx)),
         make_chapter(
             ctx, "03", "Text that measures itself",
@@ -1193,9 +1593,17 @@ static cf_node build(cf_ctx *ctx) {
             "hidden is left out of that order, since a control nobody can click is one the "
             "keyboard has no business standing on either. Enter and the space bar then ask the box "
             "the keyboard stands on to do its job, which is the same ask as a release inside its "
-            "rect: the chip's handler is never told which door brought it. Press Tab and watch the "
-            "border darken on the box that took it; the line below names the last chip that "
-            "answered, and the switched-off one never appears in it.",
+            "rect: the chip's handler is never told which door brought it. Press Tab and "
+            "watch the border darken on the box that took it; the line below names the last chip "
+            "that answered, and the switched-off one never appears in it. The first button in the "
+            "row stands a second one beside it, and Tab walks from the opener onto that one, being "
+            "the next box the build wrote. Ask it - the plain Enter - and it goes away, and the "
+            "keyboard is standing on the opener again rather than on nothing: ask once more with "
+            "no "
+            "hand on the mouse and the control is back. Where the keyboard came from is remembered "
+            "one box deep, so a second control lost the same way leaves the page waiting for a "
+            "Tab, "
+            "which enters the ring from its start.",
             make_keyboard_demo(ctx)),
         make_chapter(
             ctx, "11", "The end the page asks for",
@@ -1209,10 +1617,87 @@ static cf_node build(cf_ctx *ctx) {
             "decides what it is worth - this window leaves, a dialog would be dismissed, and "
             "nothing in the framework closes a window a page has no handle on.",
             make_leaving_demo(ctx)),
+        make_chapter(
+            ctx, "12", "The words a box is announced by",
+            "A box can say more than it shows: what it is, what it is called, what it holds. The "
+            "family the theme paints with and the role a bridge reads are two declarations, so a "
+            "box "
+            "painted as a plain bar can still be announced as a button - and a box that declares "
+            "no "
+            "role at all is passed through rather than announced, which is what keeps the wrappers "
+            "a "
+            "layout needs out of the way a person hears the page. The words come from wherever the "
+            "build put them: a name the build stated first, and failing that the label the box "
+            "carries, which the walk pairs and hands back as the label's own identity so a bridge "
+            "can "
+            "follow it. Press F12 to lay the panel over the page, then Tab across the three boxes "
+            "below: the panel's last line prints the words the walk handed back for the box the "
+            "keyboard stands on. The first is announced by its own face, the second by the longer "
+            "name written beside it rather than the word drawn on it, and the third - a control no "
+            "one named - by nothing at all. A box keeps its identity across frames rather than its "
+            "place in the tree, so a page that rebuilds around a control leaves a bridge looking "
+            "at "
+            "the same box instead of a different one in the same slot.",
+            make_words_demo(ctx)),
+        make_chapter(
+            ctx, "13", "The words worth hearing twice",
+            "Most of what a page says is worth saying once. A line that reports what just "
+            "happened is not, and the person who cannot see it needs it the moment the bytes "
+            "move under them - with a word about whether to be interrupted for it. The build "
+            "marks the area rather than the sentence: one field on the box holding the status "
+            "lines, which the walk hands to every box reported inside it, so a region grows "
+            "another line without anything being remarked and the plain wrapper carrying it "
+            "stays out of the reading. There are two levels because a screen reader has two: "
+            "polite waits for the end of what it was saying, assertive says it now. Press the "
+            "button and both lines under it move, so a bridge comparing what it heard "
+            "last finds the same two identities carrying different words. The line under the "
+            "field in chapter two is marked the other way on purpose - its refused count moves "
+            "only when a key did nothing, which is the thing to say before the next one is "
+            "tried. Words that move with no event and no dirty box are the page's own news, and "
+            "asking for a frame is how it says so: the shell's idle rule cannot see a number "
+            "that changed in a block nothing was told about.",
+            make_live_demo(ctx)),
+        make_chapter(
+            ctx, "14", "The boxes meant to be read together",
+            "A walk pairs a control with the words it carries inside itself, and that is as far as "
+            "it can go on its own: the line explaining a field sits beside it rather than under "
+            "it, "
+            "and the area a button opens is nowhere inside the button. So the build names the "
+            "other "
+            "box with the key that box was given, and the walk resolves the name in the frame it "
+            "reads - which is why a relation can point at something that is not there yet and say "
+            "so "
+            "instead of at whatever stood there last. Two directions are booked because they "
+            "answer "
+            "two questions: the box whose words explain this one, and the box this one changes. A "
+            "name carried by a box the page announces nowhere is passed over, since a bridge "
+            "handed "
+            "the identity of a wrapper it was never told about would have nothing to read from it. "
+            "Press the button under the caption and a note joins the reading: the relation above "
+            "it, "
+            "which answered no box a moment ago, now answers the note's own identity - and the "
+            "field "
+            "still names the same caption it did, whatever that line happens to be saying.",
+            make_related_demo(ctx)),
+        make_chapter(
+            ctx, "15", "The run a method has not finished",
+            "What a person types and what a person means are not always the same keystroke. An "
+            "input method offers a syllable first and the character later, so it hands the box the "
+            "run it is holding through a door of its own: the page rules the bytes from under "
+            "without putting them in the value, and the value changes only when a character is "
+            "chosen. Giving up on a run leaves nothing - no bytes, and no rule left behind to "
+            "watch vanish. What comes back the other way is where the run stands, so a platform "
+            "can put its list of candidates beside the letters rather than under the pointer, and "
+            "the box follows a page that scrolls while the method is still weighing the same "
+            "syllable. Turn on the input method your system has and type a syllable in this box: "
+            "the underline the page draws and the strip it lays under the run are the numbers a "
+            "platform is handed, so a machine with no method on it can still see the rule hold.",
+            make_composed_demo(ctx)),
         make_note(ctx,
                   "F12 lays the frame's numbers over the page - the nodes it built, the slots that "
-                  "were dirty, the commands it painted, the offer it laid out against and the "
-                  "microseconds the frame took."),
+                  "were dirty, the commands it painted, the offer it laid out against, the "
+                  "microseconds the frame took, and the words the box holding the keyboard is "
+                  "announced by."),
     };
 
     return make_page(ctx, chapters, (uint32_t)(sizeof chapters / sizeof chapters[0]));

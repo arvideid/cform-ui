@@ -231,6 +231,121 @@ static uint32_t focus_neighbor(const cf_ctx *ctx, uint32_t from, bool backward) 
     return ring.after != CF_NO_LINK ? ring.after : ring.first;
 }
 
+/*
+ * Brings the box the keyboard just landed on back into every pane that scrolls
+ * it, so a hand on Tab alone reaches the whole page. The rects are the frame
+ * that last laid out, so the shift is measured against where the target sat,
+ * not where the offset will put it; a build reads the offset back at
+ * declaration time, so the reveal lands on the frame after the key rather than
+ * the one the key fired in. Only a CF_ROLE_SCROLL ancestor qualifies - the
+ * widget guarantees the block under its key is a cf_scroll, so the walk never
+ * grows state some nameless node owns.
+ */
+static void reveal_slot(cf_ctx *ctx, uint32_t slot) {
+    if (ctx->rects == NULL || slot == CF_NO_LINK) {
+        return;
+    }
+
+    const cf_rect target = ctx->rects[slot];
+
+    for (uint32_t at = record_of(ctx, slot)->parent; at != CF_NO_LINK;
+         at = record_of(ctx, at)->parent) {
+        const node_record *record = record_of(ctx, at);
+
+        if (record->role != CF_ROLE_SCROLL || record->key == CF_NO_NAME) {
+            continue;
+        }
+
+        const uint32_t content = record->child_first;
+        cf_scroll *held = cf_scroll_of(ctx, record->key);
+
+        if (held == NULL || content == CF_NO_LINK) {
+            continue;
+        }
+
+        const cf_rect view = ctx->rects[at];
+        const float top = target.y - view.y;
+        const float bottom = top + target.height;
+        float walked = held->offset;
+
+        /* The shortest nudge in. A box taller than its pane can never sit
+         * wholly inside, so it is brought to the top - where its reading
+         * starts - rather than chased by an edge that keeps slipping out. */
+        if (top < 0.0f) {
+            walked += top;
+        } else if (bottom > view.height) {
+            walked += bottom - view.height;
+        }
+
+        held->offset = cf_scroll_clamp(walked, view.height, ctx->rects[content].height);
+    }
+}
+
+/*
+ * What a move of the keyboard does to a run an input method was holding: the claim goes back,
+ * because the method feeds the keyboard and the keyboard has changed hands. The box that held
+ * the run finds the claim gone at its next build and drops the run with it, so a preedit never
+ * outlives the box it was being typed into - and a candidate window the shell was told about
+ * goes empty in the same frame, since cf_frame_composition_rect reads the same claim.
+ */
+static void hand_keyboard_back(cf_ctx *ctx) {
+    ctx->composing = CF_NO_NAME;
+    ctx->composition_box = (cf_rect){0.0f, 0.0f, 0.0f, 0.0f};
+    ctx->composition_id = CF_NO_ID;
+}
+
+/*
+ * One move of the keyboard, so every door that changes it leaves the same record
+ * behind: the box it came from. A move onto the box that already holds it records
+ * nothing, because the box would then become its own predecessor and the page
+ * would have nowhere to come back to.
+ */
+static void move_focus(cf_ctx *ctx, cf_id next) {
+    if (cf_id_equal(ctx->focus_id, next)) {
+        return;
+    }
+
+    hand_keyboard_back(ctx);
+    ctx->prior_id = ctx->focus_id;
+    ctx->focus_id = next;
+}
+
+/*
+ * The keyboard after the tree changed: the box holding it may have been retired,
+ * hidden or switched off, which leaves the ask with nowhere to go. It goes back to
+ * the box the keyboard came from, so a dialog that opens and closes leaves the page
+ * where it found it rather than waiting for a Tab that starts at the top.
+ *
+ * One box is remembered, so the hand-back is one deep: after it the remembered box
+ * is the one that just went away, and a second death leaves the keyboard with
+ * nobody rather than resurrecting a box nobody pressed. A page recovers with one
+ * Tab, which enters the ring from its start.
+ */
+void cf_focus_repair(cf_ctx *ctx) {
+    if (cf_id_is_none(ctx->focus_id)) {
+        /* Nobody holds the keyboard, so there is nothing to hand back: a box that
+         * became reachable again did not ask for the keyboard and must not take it.
+         */
+        return;
+    }
+
+    const uint32_t focused = live_slot(ctx, ctx->focus_id);
+
+    if (focused != CF_NO_LINK && takes_focus(ctx, focused)) {
+        return;
+    }
+
+    const uint32_t prior = live_slot(ctx, ctx->prior_id);
+
+    hand_keyboard_back(ctx);
+
+    if (prior != CF_NO_LINK && takes_focus(ctx, prior)) {
+        ctx->focus_id = ctx->prior_id;
+    } else {
+        ctx->focus_id = CF_NO_ID;
+    }
+}
+
 /* Runs the handlers from the target up through the parents, each with fresh
  * dispatch flags: stopping is this handler's decision about the ones above
  * it, and capturing binds the node whose handler ran. */
@@ -322,7 +437,7 @@ void cf_input(cf_ctx *ctx, cf_event event) {
          * different ask. A box that never said it takes the keyboard does not get
          * it because a mouse happened to be resting on it. */
         if (takes_focus(ctx, interactive)) {
-            ctx->focus_id = ctx->press_id;
+            move_focus(ctx, ctx->press_id);
         }
 
         deliver(ctx, &event, true, hit);
@@ -415,7 +530,15 @@ void cf_input(cf_ctx *ctx, cf_event event) {
             const uint32_t from = focused != CF_NO_LINK ? focused : ctx->root_slot;
             const uint32_t next = focus_neighbor(ctx, from, (event.mods & CF_MOD_SHIFT) != 0u);
 
-            ctx->focus_id = next != CF_NO_LINK ? cf_store_id(&ctx->nodes, next) : CF_NO_ID;
+            /* The move is recorded through the one door, so the box the keyboard came
+             * from is kept whichever door the key walked out of. */
+            move_focus(ctx, next != CF_NO_LINK ? cf_store_id(&ctx->nodes, next) : CF_NO_ID);
+
+            /* The new focus is only worth having if the eye can find it, so the
+             * page that hides it moves out of the way. */
+            if (next != CF_NO_LINK) {
+                reveal_slot(ctx, next);
+            }
         }
 
         /* Enter or the space bar on the box the keyboard is standing on is the same
@@ -425,8 +548,12 @@ void cf_input(cf_ctx *ctx, cf_event event) {
          * A node that answered the key is not asked again, so a box that keeps a key
          * for itself - a dialog that stops Tab to hold the keyboard inside, a field
          * that stops an arrow to move its caret - hears no second ask out of the same
-         * press. */
-        if (!event.stopped && focused != CF_NO_LINK &&
+         * press. A shift does not change what a key asks, so it is read straight
+         * through; the modifiers that name a binding are the page's own to handle, and
+         * running the plain ask beside them would do the thing twice. */
+        const bool plain = (event.mods & ~(uint32_t)CF_MOD_SHIFT) == 0u;
+
+        if (!event.stopped && plain && focused != CF_NO_LINK &&
             (event.key == CF_KEY_ENTER || event.key == CF_KEY_SPACE)) {
             const node_record *record = record_of(ctx, focused);
 
@@ -442,10 +569,14 @@ void cf_input(cf_ctx *ctx, cf_event event) {
     }
 
     case CF_EVENT_KEY_UP:
-    case CF_EVENT_TEXT: {
+    case CF_EVENT_TEXT:
+    case CF_EVENT_COMPOSITION: {
         /* What the keyboard wrote goes to whoever holds focus, the same way
          * the keys that carry no text do: a widget cannot be asked to sort
-         * what the device already sorted. */
+         * what the device already sorted. A run an input method is deciding walks
+         * the same door because it is the same kind of ask - bytes the keyboard is
+         * producing for one box - and a page with no focus has no box to be deciding
+         * anything in. */
         const uint32_t focused = live_slot(ctx, ctx->focus_id);
 
         if (focused != CF_NO_LINK) {
@@ -468,11 +599,33 @@ void cf_focus(cf_ctx *ctx, uint32_t slot) {
         return;
     }
 
-    ctx->focus_id = cf_store_id(&ctx->nodes, slot);
+    move_focus(ctx, cf_store_id(&ctx->nodes, slot));
+    reveal_slot(ctx, slot);
 }
 
 bool cf_hovered(const cf_ctx *ctx, uint32_t slot) {
     return ctx != NULL && holds_slot(ctx, ctx->hover_id, slot);
+}
+
+/*
+ * The door a widget knocks on once it has edited the value its node holds. The event the
+ * widget was handed names the node in `target`, so the ask goes to that node alone and
+ * carries the key that moved the bytes: a page validating a form reads its own buffer out
+ * of the event's frame rather than waiting for the next build to notice.
+ */
+void cf_report_change(cf_ctx *ctx, cf_event *event) {
+    if (ctx == NULL || event == NULL ||
+        !holds_slot(ctx, cf_store_id(&ctx->nodes, event->target), event->target)) {
+        return;
+    }
+
+    const node_record *record = record_of(ctx, event->target);
+
+    if (record->disabled || record->handlers.change == NULL) {
+        return;
+    }
+
+    record->handlers.change(event, record->handlers.change_data);
 }
 
 bool cf_pressed(const cf_ctx *ctx, uint32_t slot) {
@@ -521,4 +674,36 @@ bool cf_frame_takes_text(const cf_ctx *ctx) {
      * hidden since it took focus loses the ask along with its reach. Past that
      * gate, the role is the widget's own word for a box that edits bytes. */
     return takes_focus(ctx, focused) && record_of(ctx, focused)->role == CF_ROLE_FIELD;
+}
+
+/*
+ * The box a composition is standing in, and nothing where the keyboard has nowhere for text
+ * to go. Both halves matter: the claim says a box is holding a run, and the gate says the
+ * keyboard is still where a run can be committed. A page that stopped taking text has no
+ * field left to be deciding anything, whatever the last field wrote into the context.
+ *
+ * The field stages where the run sits inside its box; the box is read from the frame this is
+ * asked in, so a page that scrolled or resized under a standing run moves the answer along with
+ * the underline it drew from the same numbers. A slot that no longer holds the claiming box has
+ * no answer: the box is going, and the run goes with it.
+ */
+cf_rect cf_frame_composition_rect(const cf_ctx *ctx) {
+    const cf_rect nothing = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    if (ctx == NULL || ctx->composing == CF_NO_NAME || !cf_frame_takes_text(ctx) ||
+        ctx->rects == NULL) {
+        return nothing;
+    }
+
+    const uint32_t held = live_slot(ctx, ctx->composition_id);
+    const cf_tree *view = cf_frame_tree(ctx);
+
+    if (held == CF_NO_LINK || view == NULL || held >= view->node_count) {
+        return nothing;
+    }
+
+    const cf_rect box = ctx->rects[held];
+
+    return (cf_rect){box.x + ctx->composition_box.x, box.y + ctx->composition_box.y,
+                     ctx->composition_box.width, ctx->composition_box.height};
 }

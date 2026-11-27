@@ -207,6 +207,15 @@ static bool accept_bigger_fill(const cf_command *command) {
 /* The field-box hunt needs the echo's y to sit above it. */
 static float field_echo_y;
 
+/* The memo's caption sits below the box the other mode declared, so the hunt for that box
+ * needs the caption's y the same way the entry's hunt needs its echo. */
+static float memo_caption_y;
+
+static cf_point memo_press;
+
+/* Where the press that focused the field landed, for the case that moves from there. */
+static cf_point field_press;
+
 static bool accept_field_box(const cf_command *command) {
     return command->rect.y + command->rect.height <= field_echo_y + 1.0f &&
            command->rect.width > 100.0f && command->rect.height > FIELD_HEIGHT - 1.0f &&
@@ -240,6 +249,18 @@ static cf_rect find_text_rect(const char *needle, bool *found) {
     }
 
     return out;
+}
+
+/*
+ * The memo is the same widget with the other word said about it: two rows of its own, and a
+ * box taller than the entry's. The height window is what separates the two field fills, so a
+ * page that gave the memo a different height would report the hunt as a precondition that
+ * was not met rather than as a wrong assertion.
+ */
+static bool accept_memo_box(const cf_command *command) {
+    return command->rect.y + command->rect.height <= memo_caption_y + 1.0f &&
+           command->rect.width > 100.0f && command->rect.height > 2.0f * FIELD_HEIGHT - 1.0f &&
+           command->rect.height < 3.0f * FIELD_HEIGHT;
 }
 
 static cf_rect find_fill_rect(bool (*accept)(const cf_command *), bool *found) {
@@ -354,6 +375,14 @@ static cf_event wheel_at(float x, float y, float dy) {
 static cf_event typed_text(const char *chars) {
     cf_event event = {.type = CF_EVENT_TEXT};
     event.text = cf_string_of(chars);
+    return event;
+}
+
+/* What an input method says it is holding, in the shape the device hands it. An empty run is the
+ * method finished with what it had, without choosing anything out of it. */
+static cf_event holding(const char *run) {
+    cf_event event = {.type = CF_EVENT_COMPOSITION};
+    event.text = cf_string_of(run);
     return event;
 }
 
@@ -712,28 +741,32 @@ static void a_switched_off_button_takes_no_click(void) {
     CF_CHECK(*click_count(&session) == 0u, "the button it disabled fired nothing");
 }
 
-static void a_focused_field_takes_what_the_keyboard_wrote(void) {
-    /* One session for the whole case: the reveal moves what the page shows, so the box
-     * hunted and the point pressed have to come from the same scrolled frame. */
-    start_session(current_size());
+/* An arrow with the modifier that turns it into a word key. */
+static cf_event word_arrow(cf_key key, uint32_t extra) {
+    return (cf_event){
+        .type = CF_EVENT_KEY_DOWN, .key = (uint32_t)key, .mods = (uint32_t)CF_MOD_CONTROL | extra};
+}
 
+/*
+ * Chapter two's field, reached and focused. The caption carries the buffer's bytes, so
+ * it is hunted by prefix; the field states its height rather than measuring an empty
+ * buffer, so its box is the painted one above that line. Every step is its own frame,
+ * because the reveal moves what the page shows and the box hunted has to come from the
+ * frame the press lands in. False leaves the precondition reported by the caller.
+ */
+static bool focus_the_field(void) {
     if (!reveal_to("the buffer holds", REVEAL_MAX_STEPS)) {
         CF_CHECK(false, "the field's echo line can be reached on the page");
-        end_session();
-        return;
+        return false;
     }
 
-    /* The caption carries the buffer's bytes, so it is hunted by prefix; the
-     * field states its height rather than measuring an empty buffer, so its
-     * box is the last painted one above that line. */
     bool found = false;
     const cf_rect echo = find_text_prefix("the buffer holds", &found);
 
     CF_CHECK(found, "the field's echo line is on the page");
 
     if (!found) {
-        end_session();
-        return;
+        return false;
     }
 
     field_echo_y = echo.y;
@@ -742,27 +775,84 @@ static void a_focused_field_takes_what_the_keyboard_wrote(void) {
     CF_CHECK(found, "the entry box is painted above its own echo");
 
     if (!found) {
+        return false;
+    }
+
+    typed.length = 0u;
+    /* The refusal count is the buffer's own statement about the keys it turned away, so
+     * a case that means to read it starts from none. */
+    typed.refusals = 0u;
+    field_press = (cf_point){.x = field.x + 30.0f, .y = field.y + field.height / 2.0f};
+    step(press_at(field_press.x, field_press.y));
+    step(release_at(field_press.x, field_press.y));
+
+    return true;
+}
+
+/*
+ * Chapter two's other box, reached and focused, the way focus_the_field reaches the entry:
+ * the caption is hunted by prefix, the box above it by shape, and the press that books focus
+ * lands in the middle of that box. The buffer is wiped first, because the rows the caption
+ * counts are read out of the bytes the page keeps.
+ */
+static bool focus_the_memo(void) {
+    if (!reveal_to("the memo holds", REVEAL_MAX_STEPS)) {
+        CF_CHECK(false, "the memo's caption can be reached on the page");
+        return false;
+    }
+
+    bool found = false;
+    const cf_rect caption = find_text_prefix("the memo holds", &found);
+
+    CF_CHECK(found, "the memo's caption is on the page");
+
+    if (!found) {
+        return false;
+    }
+
+    memo_caption_y = caption.y;
+    const cf_rect box = find_fill_rect(accept_memo_box, &found);
+
+    CF_CHECK(found, "the memo box is painted above its own caption");
+
+    if (!found) {
+        return false;
+    }
+
+    CF_CHECK(box.height > 2.0f * FIELD_HEIGHT - 1.0f,
+             "and the box it was painted in is the two rows the build stated");
+
+    memo.length = 0u;
+    memo.refusals = 0u;
+    memo.caret = 0u;
+    memo.mark = 0u;
+    memo_press = (cf_point){.x = box.x + 30.0f, .y = box.y + box.height / 2.0f};
+    step(press_at(memo_press.x, memo_press.y));
+    step(release_at(memo_press.x, memo_press.y));
+
+    return true;
+}
+
+static void a_focused_field_takes_what_the_keyboard_wrote(void) {
+    /* One session for the whole case: the reveal moves what the page shows, so the box
+     * hunted and the point pressed have to come from the same scrolled frame. */
+    start_session(current_size());
+
+    if (!focus_the_field()) {
         end_session();
         return;
     }
 
-    typed.length = 0u;
-
-    const float x = field.x + 30.0f;
-    const float y = field.y + field.height / 2.0f;
-
-    step(press_at(x, y));
-    step(release_at(x, y));
     step(typed_text("hello"));
     step(typed_text(" world"));
     step(key_down(CF_KEY_BACKSPACE));
-    step(move_to(x, y));
+    step(move_to(field_press.x, field_press.y));
 
     /* The shell's two answers are read as the session closes, so the close comes first:
      * what the last frame asked for is what the case then checks. */
     end_session();
 
-    CF_CHECK(typed.length == 10u, "five plus six minus the deleted scalar is ten bytes");
+    CF_CHECK(typed.length == 10u, "five plus six minus the deleted character is ten bytes");
     CF_CHECK(memcmp(typed_bytes, "hello worl", 10) == 0, "and they are the bytes typed");
     CF_CHECK(last_cursor == CF_CURSOR_TEXT, "and the pointer over the field asks for the I-beam");
     CF_CHECK(last_text, "and the field the press focused asks the device for written text");
@@ -822,39 +912,11 @@ static void the_gallery_field_trades_bytes_with_the_host_it_names(void) {
     start_session(current_size());
     session.clipboard = &clipboard;
 
-    if (!reveal_to("the buffer holds", REVEAL_MAX_STEPS)) {
-        CF_CHECK(false, "the field's echo line can be reached on the page");
+    if (!focus_the_field()) {
         end_session();
         return;
     }
 
-    bool found = false;
-    const cf_rect echo = find_text_prefix("the buffer holds", &found);
-
-    CF_CHECK(found, "the field's echo line is on the page");
-
-    if (!found) {
-        end_session();
-        return;
-    }
-
-    field_echo_y = echo.y;
-    const cf_rect field = find_fill_rect(accept_field_box, &found);
-
-    CF_CHECK(found, "the entry box is painted above its own echo");
-
-    if (!found) {
-        end_session();
-        return;
-    }
-
-    typed.length = 0u;
-
-    const float x = field.x + 30.0f;
-    const float y = field.y + field.height / 2.0f;
-
-    step(press_at(x, y));
-    step(release_at(x, y));
     step(typed_text("hello"));
     step(shift_arrow(CF_KEY_LEFT));
     step(shift_arrow(CF_KEY_LEFT));
@@ -885,39 +947,11 @@ static void the_gallery_field_trades_bytes_with_the_host_it_names(void) {
 static void the_gallery_field_walks_its_own_typing_back(void) {
     start_session(current_size());
 
-    if (!reveal_to("the buffer holds", REVEAL_MAX_STEPS)) {
-        CF_CHECK(false, "the field's echo line can be reached on the page");
+    if (!focus_the_field()) {
         end_session();
         return;
     }
 
-    bool found = false;
-    const cf_rect echo = find_text_prefix("the buffer holds", &found);
-
-    CF_CHECK(found, "the field's echo line is on the page");
-
-    if (!found) {
-        end_session();
-        return;
-    }
-
-    field_echo_y = echo.y;
-    const cf_rect field = find_fill_rect(accept_field_box, &found);
-
-    CF_CHECK(found, "the entry box is painted above its own echo");
-
-    if (!found) {
-        end_session();
-        return;
-    }
-
-    typed.length = 0u;
-
-    const float x = field.x + 30.0f;
-    const float y = field.y + field.height / 2.0f;
-
-    step(press_at(x, y));
-    step(release_at(x, y));
     step(typed_text("hello"));
     step(typed_text(" world"));
 
@@ -935,6 +969,664 @@ static void the_gallery_field_walks_its_own_typing_back(void) {
     step(chord('y', (uint32_t)CF_MOD_CONTROL));
 
     CF_CHECK(typed.length == 5u, "and the key beside it comes forward to where the walk stood");
+
+    end_session();
+}
+
+/*
+ * The word keys and select-all over the page's own build. `widget_field` checks the same
+ * rules against a context it assembles; this is the case that says the chords reach the
+ * field through the frame run, since a page that lost the handler would still type and
+ * still undo nothing through a path no key takes.
+ */
+static void the_gallery_field_steps_a_word_and_holds_the_value(void) {
+    start_session(current_size());
+
+    if (!focus_the_field()) {
+        end_session();
+        return;
+    }
+
+    step(typed_text("let me in"));
+    step(key_down(CF_KEY_HOME));
+
+    CF_CHECK(typed.caret == 0u && typed.mark == 0u, "the caret starts at the front of the value");
+
+    step(word_arrow(CF_KEY_RIGHT, 0u));
+
+    CF_CHECK(typed.caret == 3u && typed.mark == 3u, "one word key spends the word it stands in");
+
+    step(word_arrow(CF_KEY_RIGHT, (uint32_t)CF_MOD_SHIFT));
+
+    CF_CHECK(typed.caret == 6u && typed.mark == 3u,
+             "with shift it crosses the blank and selects the run beyond it");
+
+    step(chord('a', (uint32_t)CF_MOD_CONTROL));
+
+    CF_CHECK(typed.caret == 9u && typed.mark == 0u, "and the chord holds the whole value");
+
+    step(typed_text("x"));
+
+    CF_CHECK(typed.length == 1u && typed_bytes[0] == 'x',
+             "so the next run typed goes over all of it");
+
+    end_session();
+}
+
+/*
+ * The same field handed one character the reader sees and the bytes of five scalars. This
+ * is the case that says the page's field steps and deletes whole clusters through the frame
+ * run, and not only the context widget_field assembles for itself.
+ */
+static void the_gallery_field_edits_a_joined_picture_as_one_character(void) {
+    static const char joined[] = "\xF0\x9F\x91\xA8"
+                                 "\xE2\x80\x8D"
+                                 "\xF0\x9F\x91\xA9"
+                                 "\xE2\x80\x8D"
+                                 "\xF0\x9F\x91\xA7";
+
+    start_session(current_size());
+
+    if (!focus_the_field()) {
+        end_session();
+        return;
+    }
+
+    step(typed_text(joined));
+
+    CF_CHECK(typed.length == 18u, "the family lands whole: eighteen bytes, one character");
+
+    step(typed_text("z"));
+    step(key_down(CF_KEY_BACKSPACE));
+
+    CF_CHECK(typed.length == 18u, "the letter beside it goes on its own key");
+
+    step(key_down(CF_KEY_BACKSPACE));
+
+    CF_CHECK(typed.length == 0u, "and one more takes the joined pictures whole");
+
+    step(typed_text(joined));
+    step(shift_arrow(CF_KEY_LEFT));
+
+    CF_CHECK(typed.caret == 0u && typed.mark == 18u,
+             "shift+left holds the whole character, not the byte it ends on");
+
+    step(typed_text("Q"));
+
+    CF_CHECK(typed.length == 1u && typed_bytes[0] == 'Q', "and what is written replaces it");
+
+    end_session();
+}
+
+/*
+ * Whether the page is ruling the run it says it is holding. The box comes off the frame rather
+ * than out of a guess, so this is the check that says the paint and the geometry agree: the rule
+ * the walk lays and the rect the shell would hand a candidate window are the same numbers, and a
+ * change to one that left the other behind would fail here rather than on someone's desktop.
+ */
+static cf_rect wanted_rule;
+
+static bool accept_marked_rule(const cf_command *command) {
+    return fabsf(command->rect.x - wanted_rule.x) < 0.5f &&
+           fabsf(command->rect.y - wanted_rule.y) < 0.5f &&
+           fabsf(command->rect.width - wanted_rule.width) < 0.5f &&
+           fabsf(command->rect.height - wanted_rule.height) < 0.5f;
+}
+
+static bool the_run_is_ruled(void) {
+    const cf_rect box = cf_frame_composition_rect(&session);
+
+    if (box.width <= 0.0f || box.height <= 0.0f) {
+        return false;
+    }
+
+    /* One point along the row's bottom edge, the width the run took. */
+    wanted_rule = (cf_rect){box.x, box.y + box.height - 1.0f, box.width, 1.0f};
+
+    bool found = false;
+    (void)find_fill_rect(accept_marked_rule, &found);
+    return found;
+}
+
+static bool holds_the_bytes(const cf_command *command, const char *bytes, size_t want) {
+    if (command->text.chars == NULL || command->text.length < (uint32_t)want) {
+        return false;
+    }
+
+    for (uint32_t at = 0u; at + (uint32_t)want <= command->text.length; ++at) {
+        if (memcmp(command->text.chars + at, bytes, want) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Whether the entry box itself paints the bytes in a line it lays. The hunt has to stay inside the
+ * box to mean anything - the page's own prose carries the letters of any short run, and a hunt over
+ * the whole stream would answer for a sentence nobody was deciding. The row's text is also the only
+ * place a run can be seen once the keyboard has moved: the composition rect reads empty either
+ * way, because the claim gates the answer rather than the bytes. A box that went on underlining
+ * letters nobody can commit any more is a ghost the reader watches vanish under their own fingers.
+ */
+static bool the_entry_paints(const char *bytes) {
+    bool boxed = false;
+    const cf_rect box = find_fill_rect(accept_field_box, &boxed);
+    const size_t want = strlen(bytes);
+
+    if (!boxed) {
+        return false;
+    }
+
+    for (uint32_t i = 0u; i < recorded_count; ++i) {
+        const cf_command command = recorded[i];
+
+        if (command.kind == CF_COMMAND_TEXT && rect_inside(command.rect, box) &&
+            holds_the_bytes(&command, bytes, want)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Chapter two's memo, hunted in the frame the page is standing on rather than in the one an earlier
+ * reveal left behind: the press that moves the keyboard has to land inside a box the reader can
+ * actually see. False says the chapter is not in the fold, which the caller reports.
+ */
+static bool memo_box_in_view(cf_rect *out) {
+    bool found = false;
+    const cf_rect caption = find_text_prefix("the memo holds", &found);
+
+    if (!found) {
+        return false;
+    }
+
+    memo_caption_y = caption.y;
+    const cf_rect box = find_fill_rect(accept_memo_box, &found);
+
+    if (!found || !reaches_pointer(box)) {
+        return false;
+    }
+
+    *out = box;
+    return true;
+}
+
+/*
+ * Chapter two's entry, hunted in the frame the page is standing on. The echo is re-read first
+ * because the box is found relative to it, and a walk that moved the page leaves the old number
+ * pointing at whatever row happens to sit there now.
+ */
+static bool entry_box_in_view(cf_rect *out) {
+    bool found = false;
+    const cf_rect echo = find_text_prefix("the buffer holds", &found);
+
+    if (!found) {
+        return false;
+    }
+
+    field_echo_y = echo.y;
+    const cf_rect box = find_fill_rect(accept_field_box, &found);
+
+    if (!found || !reaches_pointer(box)) {
+        return false;
+    }
+
+    *out = box;
+    return true;
+}
+
+/*
+ * The protocol an input method walks, replayed over the page the window shows: the method says
+ * what it is holding, the page underlines it without taking it for the value, the keystroke that
+ * built it never arrives twice, the chosen character lands where the run stood, and a run given up
+ * leaves no bytes and no rule behind. Every step is its own frame, so this is also the case that
+ * says the preedit rides the keyed block across builds rather than the arena a frame ends in.
+ */
+static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
+    start_session(current_size());
+
+    if (!focus_the_field()) {
+        end_session();
+        return;
+    }
+
+    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+             "the page opens with nothing being decided");
+
+    step(holding("ni"));
+
+    CF_CHECK(typed.length == 0u && typed.refusals == 0u,
+             "a run still being weighed is not the value the page reads back");
+    CF_CHECK(page_reads("the buffer holds 0 bytes (0 refused)"),
+             "and the echo line says so beside letters it does not hold");
+
+    const cf_rect held = cf_frame_composition_rect(&session);
+    CF_CHECK(held.width == 20.0f && held.height == 20.0f,
+             "the two bytes sit across one row the page's own font lays");
+    CF_CHECK(the_run_is_ruled(), "and they are underlined where the page says they stand");
+    CF_CHECK(the_entry_paints("ni"), "and the letters themselves reach the line the box paints");
+
+    /* A notch of the wheel under a run the method has not finished is the case a candidate window
+     * feels most: the page carries the entry away while the letters are still being chosen. The
+     * answer is read against the rect the frame laid under the box, so it rides the page, and
+     * comparing it with the rule the same frame paints is what catches an answer that stayed over
+     * the row the keystroke came in on. */
+    const float stood_on = held.y;
+
+    /* One notch, which the scroller walks as forty-eight pixels of the document. */
+    step(wheel_at(held.x + held.width / 2.0f, held.y + held.height / 2.0f, 1.0f));
+
+    const cf_rect ridden = cf_frame_composition_rect(&session);
+
+    CF_CHECK(ridden.width == 20.0f && ridden.height == 20.0f,
+             "the notch takes nothing away from the run still being weighed");
+    CF_CHECK(ridden.y == stood_on - 48.0f,
+             "and a page that moved under the run moved the box the candidates stand beside");
+    CF_CHECK(the_run_is_ruled(),
+             "the rule the paint lays and the box a platform is told are still the same numbers");
+    CF_CHECK(typed.length == 0u, "and none of it reached the value");
+
+    step(holding("nihao"));
+
+    CF_CHECK(cf_frame_composition_rect(&session).width == 50.0f,
+             "the next run the method states replaces the one it held");
+
+    step(typed_text("\xE6\x9D\x8E"));
+
+    CF_CHECK(typed.length == 3u && memcmp(typed_bytes, "\xE6\x9D\x8E", 3) == 0,
+             "the character chosen out of it goes in where the run stood");
+    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+             "and the run it was decided from is gone");
+    CF_CHECK(!the_run_is_ruled(), "with nothing left to underline");
+    CF_CHECK(page_reads("changes the page heard: 1"), "and the commit is the one change it heard");
+
+    /* A desk hands the keys and the preedit for the same physical press. Asked against a buffer
+     * that holds a byte, the ask is the sharp one: a key that got through would take the committed
+     * character back out, which is the letter nobody typed. */
+    step(holding("si"));
+    step(key_down(CF_KEY_BACKSPACE));
+
+    CF_CHECK(typed.length == 3u && memcmp(typed_bytes, "\xE6\x9D\x8E", 3) == 0,
+             "a key the method already spent takes no byte the value holds");
+
+    step(holding(""));
+
+    CF_CHECK(typed.length == 3u && memcmp(typed_bytes, "\xE6\x9D\x8E", 3) == 0,
+             "a run given up takes its bytes back and adds none");
+    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+             "and the box it stood in goes empty the same frame");
+    CF_CHECK(!the_entry_paints("si"), "and the given-up letters stop being painted with it");
+    CF_CHECK(page_reads("changes the page heard: 1"),
+             "and giving up on a run is no change to the value at all");
+
+    step(holding("san"));
+    step(tab_key(false));
+
+    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+             "Tab walks the ring and takes the run with it");
+    CF_CHECK(typed.length == 3u, "and a run nobody committed never reached the buffer behind it");
+    CF_CHECK(the_entry_paints("\xE6\x9D\x8E"),
+             "and the box the keyboard left goes on painting what it is actually holding");
+    CF_CHECK(!the_entry_paints("san"), "nor is the run left standing on it");
+
+    /* The other way the keyboard leaves a box, and the one the field cannot serve for itself: a
+     * hand that presses somewhere else. Tab reaches the field holding the run, which ends it in its
+     * own handler; a press onto the memo reaches it as nothing at all, so only the frame's reading
+     * of the claim can take the run back. The memo is a field too, which is what makes the answer
+     * worth reading - with the keyboard still standing on a box that takes text, an empty box can
+     * only mean the claim went back with the keyboard.
+     *
+     * The walk asks for the memo's caption first and reads both boxes out of the frame that answer
+     * produced. A press at a stale point lands on whatever row the scroll left there: this case
+     * once handed its run to the memo that way and still read the width it wanted, because the
+     * width says nothing about which box claimed it. */
+    if (!reveal_to("the memo holds", REVEAL_MAX_STEPS)) {
+        CF_CHECK(false, "the memo caption can be reached in the frame the run stands in");
+        end_session();
+        return;
+    }
+
+    cf_rect entry_box;
+    cf_rect memo_box;
+
+    if (!entry_box_in_view(&entry_box)) {
+        CF_CHECK(false, "the entry box is reachable in the same frame as the memo");
+        end_session();
+        return;
+    }
+
+    if (!memo_box_in_view(&memo_box)) {
+        CF_CHECK(false, "and the memo box is under a pointer there too");
+        end_session();
+        return;
+    }
+
+    step(press_at(entry_box.x + 30.0f, entry_box.y + entry_box.height / 2.0f));
+    step(release_at(entry_box.x + 30.0f, entry_box.y + entry_box.height / 2.0f));
+    step(holding("si"));
+
+    const cf_rect claimed = cf_frame_composition_rect(&session);
+
+    CF_CHECK(claimed.width == 20.0f && claimed.y >= entry_box.y &&
+                 claimed.y < entry_box.y + entry_box.height,
+             "the entry is deciding a run again, on its own row under its own keyboard");
+    CF_CHECK(the_entry_paints("si"), "and the run reaches the line the entry paints");
+
+    step(press_at(memo_box.x + 30.0f, memo_box.y + memo_box.height / 2.0f));
+    step(release_at(memo_box.x + 30.0f, memo_box.y + memo_box.height / 2.0f));
+
+    CF_CHECK(cf_frame_takes_text(&session), "and the keyboard is still on a box that takes text");
+    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+             "yet the run is gone the frame the hand moved off its box");
+    CF_CHECK(!the_entry_paints("si"),
+             "and the box it was typed into stops painting letters nobody can commit any more");
+    CF_CHECK(the_entry_paints("\xE6\x9D\x8E"),
+             "while that box goes on painting the character it was given");
+    CF_CHECK(page_reads("the memo holds 0 bytes"),
+             "and the box the keyboard moved to took no byte of a run it never decided");
+    CF_CHECK(typed.length == 3u && memcmp(typed_bytes, "\xE6\x9D\x8E", 3) == 0,
+             "what the person settled on stays, whoever the keyboard went to next");
+
+    end_session();
+}
+
+/* Where chapter fifteen's caption was painted, so the box hunted above it is the one on that card
+ * rather than a field on some chapter the page has not scrolled past yet. */
+static float composed_caption_y;
+
+static bool accept_composed_box(const cf_command *command) {
+    return command->rect.y + command->rect.height <= composed_caption_y + 1.0f &&
+           command->rect.width > 100.0f && command->rect.height > FIELD_HEIGHT - 1.0f &&
+           command->rect.height < 2.0f * FIELD_HEIGHT;
+}
+
+/* The strip chapter fifteen stands under a run, last read from the frame the page is on. */
+static cf_rect wanted_strip;
+
+static bool accept_composed_strip(const cf_command *command) {
+    return fabsf(command->rect.x - wanted_strip.x) < 0.5f &&
+           fabsf(command->rect.y - wanted_strip.y) < 0.5f &&
+           fabsf(command->rect.width - wanted_strip.width) < 0.5f &&
+           fabsf(command->rect.height - wanted_strip.height) < 0.5f;
+}
+
+/* Whether the strip is painted where the frame says it belongs, whoever the frame now says anything
+ * to: once a run is given up the answer is empty, so the hunt that says the strip went with it has
+ * to read against the numbers the strip stood on rather than against a rect that no longer arrives.
+ */
+static bool a_strip_stands(void) {
+    bool found = false;
+    (void)find_fill_rect(accept_composed_strip, &found);
+    return found;
+}
+
+static bool the_strip_stands_under_the_run(void) {
+    const cf_rect told = cf_frame_composition_rect(&session);
+
+    if (told.width <= 0.0f || told.height <= 0.0f) {
+        return false;
+    }
+
+    wanted_strip = (cf_rect){told.x, told.y + told.height, told.width, CANDIDATE_BAND};
+    return a_strip_stands();
+}
+
+/*
+ * The agreement a candidate window lives on, checked against the page a person looks at: the box
+ * the shell is handed and the place the page stands its own list are the same numbers. The chapter
+ * lays its strip from the run's offsets inside its box, which is all a build can read before the
+ * frame has laid anything, and the shell is handed those offsets plus the rect this frame put under
+ * them. A notch of the wheel between the two readings is what says the strip was laid against the
+ * frame rather than remembered from the keystroke that started the run.
+ */
+static void the_gallery_page_lays_its_strip_where_the_shell_is_told(void) {
+    start_session(current_size());
+
+    if (!reveal_to("no run is standing in this box", REVEAL_MAX_STEPS)) {
+        CF_CHECK(false, "chapter fifteen's box can be reached on the page");
+        end_session();
+        return;
+    }
+
+    bool found = false;
+    const cf_rect caption = find_text_prefix("no run is standing in this box", &found);
+
+    if (!found) {
+        CF_CHECK(false, "and its caption is painted on the frame the reveal stopped on");
+        end_session();
+        return;
+    }
+
+    composed_caption_y = caption.y;
+    const cf_rect box = find_fill_rect(accept_composed_box, &found);
+
+    if (!found || !reaches_pointer(box)) {
+        CF_CHECK(false, "the box to compose in is painted above its own caption, under a pointer");
+        end_session();
+        return;
+    }
+
+    composed.length = 0u;
+    composed.refusals = 0u;
+    composed.caret = 0u;
+    composed.mark = 0u;
+
+    step(press_at(box.x + 30.0f, box.y + box.height / 2.0f));
+    step(release_at(box.x + 30.0f, box.y + box.height / 2.0f));
+
+    CF_CHECK(
+        cf_frame_composition_rect(&session).width == 0.0f,
+        "a box the keyboard has just been handed answers no run, so the page has nothing to lay");
+
+    step(holding("ni"));
+
+    const cf_rect told = cf_frame_composition_rect(&session);
+
+    CF_CHECK(told.width == 20.0f && told.height == 20.0f,
+             "the run the box is deciding measures the bytes it was handed, on a row of its own");
+    CF_CHECK(the_run_is_ruled(), "and the page rules those bytes from under");
+    CF_CHECK(the_strip_stands_under_the_run(),
+             "the strip the page lays stands on the box a platform is told to put its list beside");
+
+    /* One notch the other way, which the scroller walks as forty-eight logical points of the
+     * document - the case a person on a touchpad makes without meaning to. */
+    step(wheel_at(box.x + 30.0f, box.y + box.height / 2.0f, -1.0f));
+
+    const cf_rect moved = cf_frame_composition_rect(&session);
+
+    CF_CHECK(moved.width == 20.0f && moved.height == 20.0f,
+             "the notch takes nothing away from the run still being weighed");
+    CF_CHECK(moved.y == told.y + 48.0f,
+             "and a page that moved under a run the method has not finished moves the box with it");
+    CF_CHECK(the_strip_stands_under_the_run(),
+             "so the strip the page paints and the box the shell is told are still one number");
+    CF_CHECK(composed.length == 0u, "and none of it reached the value while the page moved");
+
+    step(holding(""));
+
+    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+             "a run given up answers no box, which is where a platform puts its list away");
+    CF_CHECK(!a_strip_stands(),
+             "and the strip the page stood is gone along with the rule under it");
+    CF_CHECK(!the_run_is_ruled(), "nothing is ruled under any more");
+    CF_CHECK(page_reads("no run is standing in this box"),
+             "the line under the box says what it said before the method started");
+    CF_CHECK(composed.length == 0u, "and giving up leaves no bytes behind in the value");
+
+    end_session();
+}
+
+/*
+ * The page's field over a sixty-four byte buffer: the run that would not fit whole
+ * lands nowhere and is counted, which is the difference the reader sees between a field
+ * that is full and a field that stopped answering.
+ */
+static void the_gallery_field_says_what_it_had_no_room_for(void) {
+    static const char wide[] = "abcdefghijklmnopqrstuvwxyz0123456789ABCDE";
+    static const char short_run[] = "twenty-five bytes here!!!";
+
+    start_session(current_size());
+
+    if (!focus_the_field()) {
+        end_session();
+        return;
+    }
+
+    step(typed_text(wide));
+
+    CF_CHECK(typed.length == 41u && typed.refusals == 0u, "the first run fits the page's buffer");
+
+    step(typed_text(wide));
+
+    CF_CHECK(typed.length == 41u && typed.refusals == 1u,
+             "the one that would overflow it lands nowhere and is said");
+
+    step(chord('a', (uint32_t)CF_MOD_CONTROL));
+    step(typed_text(short_run));
+
+    CF_CHECK(typed.length == 25u && typed.refusals == 1u,
+             "and a run the selection freed is no refusal at all");
+
+    end_session();
+}
+
+/*
+ * The two asks chapter two's field can be handed and answers the other way round: the
+ * space bar is the character the device sends beside it, so the box keeps it and the
+ * page hears nothing, while Enter runs the handler the page put on the field itself.
+ */
+static void the_gallery_field_saves_on_enter_and_types_a_space(void) {
+    start_session(current_size());
+
+    if (!focus_the_field()) {
+        end_session();
+        return;
+    }
+
+    CF_CHECK(page_reads("asked to save: nothing since the page opened"),
+             "the page says no value has been asked for");
+
+    step(typed_text("save me"));
+    step(key_down(CF_KEY_SPACE));
+
+    CF_CHECK(typed.length == 7u, "a key down with no text alongside it writes no byte");
+    CF_CHECK(page_reads("asked to save: nothing since the page opened"),
+             "and the space a person is typing asks the page to save nothing");
+
+    step(typed_text(" "));
+
+    CF_CHECK(typed.length == 8u, "the character itself comes from the device as text");
+
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(page_reads("asked to save: save me"),
+             "Enter hands the whole value to the door the page put on the field");
+
+    end_session();
+}
+
+/*
+ * The other door chapter two's field reports through. The page counts the keys that moved
+ * the bytes it owns and paints the count, so a reader can see the rule the door keeps: a run
+ * is one change however many letters it carried, and the keys that move the caret or hold the
+ * selection leave the number where it stands.
+ */
+static void the_gallery_page_hears_the_value_move_and_not_the_caret(void) {
+    start_session(current_size());
+
+    if (!focus_the_field()) {
+        end_session();
+        return;
+    }
+
+    CF_CHECK(page_reads("changes the page heard: 0"), "an untouched buffer has moved nowhere");
+
+    step(typed_text("save me"));
+
+    CF_CHECK(typed.length == 7u && page_reads("changes the page heard: 1"),
+             "one run of bytes is one report, however many it wrote");
+
+    step(key_down(CF_KEY_LEFT));
+    step(key_down(CF_KEY_HOME));
+    step(chord('a', (uint32_t)CF_MOD_CONTROL));
+
+    CF_CHECK(page_reads("changes the page heard: 1"),
+             "a caret that walks and a value that is held are no change to it");
+
+    step(key_down(CF_KEY_BACKSPACE));
+
+    CF_CHECK(typed.length == 0u && page_reads("changes the page heard: 2"),
+             "the key that took the bytes is the next report");
+
+    end_session();
+}
+
+/*
+ * The two modes of the same widget, side by side on one page. The memo was declared for rows,
+ * so Enter writes one and the page is asked to save nothing, and its arrows walk the caret
+ * between the rows the box paints; the entry above it keeps the key as the page's ask and
+ * refuses the break altogether. The memo's third row is the other half of the rule: the box
+ * stays the two rows the build stated while the value lays three, because the mode is a word
+ * the build said and not a reading of what the box turned out to be.
+ */
+static void the_two_modes_answer_the_same_keys_differently(void) {
+    start_session(current_size());
+
+    if (!focus_the_memo()) {
+        end_session();
+        return;
+    }
+
+    step(typed_text("first line"));
+    step(key_down(CF_KEY_ENTER));
+    step(typed_text("second"));
+
+    CF_CHECK(memo.length == 17u && memo_chars[10] == '\n',
+             "Enter writes the break a memo is declared to hold");
+    CF_CHECK(page_reads("the memo holds 17 bytes and 1 break"),
+             "and the caption says the break is in the value the page reads");
+    CF_CHECK(page_reads("asked to save: nothing since the page opened"),
+             "the key that broke a line asks the page to save nothing");
+
+    step(key_down(CF_KEY_UP));
+
+    CF_CHECK(memo.caret == 6u, "one arrow steps onto the row above, six characters in");
+
+    step(shift_arrow(CF_KEY_DOWN));
+
+    CF_CHECK(memo.caret == 17u && memo.mark == 6u,
+             "and holding shift reaches down over the row it came back from");
+
+    /* The shift above left a range held, and a key that writes takes what is selected: end
+     * the walk at the value's own edge before adding to it. */
+    step(key_down(CF_KEY_END));
+    step(key_down(CF_KEY_ENTER));
+    step(typed_text("third"));
+
+    CF_CHECK(memo.length == 23u && page_reads("the memo holds 23 bytes and 2 break"),
+             "a third row lands in the value the same way");
+
+    step(key_down(CF_KEY_UP));
+
+    CF_CHECK(memo.caret == 16u,
+             "and the arrow finds the row above it, which the box slides to show");
+
+    /* The other box on the same page, with the other word said about it. */
+    if (!focus_the_field()) {
+        end_session();
+        return;
+    }
+
+    step(typed_text("done memo"));
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(page_reads("asked to save: done memo"),
+             "the single-line box hands the same key to the door the page put on it");
+    CF_CHECK(memo.length == 23u, "and adds no row to the value the other box is keeping");
 
     end_session();
 }
@@ -1257,17 +1949,55 @@ static void the_keyboard_walks_the_page_and_asks_where_it_stands(void) {
     CF_CHECK(page_reads("the keyboard last asked: chip two"),
              "reverse Tab walks back and the space bar asks the same way Enter does");
 
-    /* Three steps forward from the second chip: the third, the page's own way out at
-     * the end of the document, and one past it - the ring wraps to its first box, the
-     * only control whose ask moves the count the first chapter keeps. */
-    step(tab_key(false));
-    step(tab_key(false));
-    step(tab_key(false));
-    step(key_down(CF_KEY_ENTER));
+    /* Onward from the second chip the ring runs out the rest of the page and comes back round to
+     * its start. Stepping until the count moves is what keeps this about the wrap rather than about
+     * how many controls happen to sit below the chips - a chapter added at the end of the document
+     * lengthens the run without changing the rule. */
+    uint32_t around = 0u;
 
+    while (*click_count(&session) == 1u && around < 24u) {
+        step(tab_key(false));
+        step(key_down(CF_KEY_ENTER));
+        around++;
+    }
+
+    CF_CHECK(around < 24u, "the walk reached a control whose ask the first chapter counts");
     CF_CHECK(*click_count(&session) == 2u, "a walk off the end of the page returns to its start");
     CF_CHECK(!cf_frame_takes_text(&session),
              "and the box it stopped on takes the keyboard without asking for one to show");
+
+    end_session();
+}
+
+/* The other half of chapter ten: the box the keyboard stands on can stop being
+ * declared, and the keyboard has to come back from that rather than be left holding a
+ * slot no build answers. Only the first press is made by hand; after it the state can
+ * move again solely because a key reached a box that takes it. */
+static void the_box_that_closes_hands_the_keyboard_back(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_to("open the box", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    tap("open the box");
+    CF_CHECK(*dialog_box(&session), "the press declared the second control");
+    CF_CHECK(page_shows("close the box"), "and the row reads it back");
+
+    step(tab_key(false));
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(!*dialog_box(&session),
+             "Tab walked from the opener onto the new control and the plain Enter asked it to go");
+    CF_CHECK(!page_shows("close the box"), "the build stops declaring the box that answered");
+
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(*dialog_box(&session),
+             "with no hand on the mouse the control comes back, so the keyboard is standing on the "
+             "box it left");
+    CF_CHECK(page_shows("close the box"), "and the row paints the control again");
 
     end_session();
 }
@@ -1444,6 +2174,483 @@ static void the_inspector_lays_its_numbers_over_the_page(void) {
     cf_arena_free(&store);
 }
 
+/*
+ * The bridge a screen reader would be.
+ *
+ * Everything below is what a host outside the framework could do with the walk alone: ask after a
+ * frame, copy the announcements out into its own table, and work out what moved by comparing two
+ * asks by identity. Nothing here reads the painted stream, so a page that moved words from one box
+ * to another would show up as a row whose name changed underneath an id the bridge was holding.
+ */
+
+#define SPOKEN_MAX 512u
+#define SPOKEN_BYTES 48u
+
+typedef struct announced {
+    cf_id id;
+    uint32_t slot;
+    cf_access access;
+    cf_announce announce;
+    char name[SPOKEN_BYTES];
+    char value[SPOKEN_BYTES];
+    cf_id labelled_by;
+    cf_id described_by;
+    cf_id controls;
+    cf_opt_u32 selection_start;
+    cf_opt_u32 selection_end;
+    uint32_t states;
+    uint32_t actions;
+} announced;
+
+static announced spoken[SPOKEN_MAX];
+static uint32_t spoken_count;
+
+/* Copied out because the visit borrows: a bridge that means to read a name after the frame has gone
+ * has to keep its own bytes, exactly as a build keeps its text in a buffer it owns. */
+static void take_words(char *out, cf_string text) {
+    const uint32_t length = text.chars != NULL && text.length < SPOKEN_BYTES - 1u
+                                ? text.length
+                                : (text.chars != NULL ? SPOKEN_BYTES - 1u : 0u);
+
+    if (length != 0u) {
+        memcpy(out, text.chars, length);
+    }
+
+    out[length] = '\0';
+}
+
+static void keep_the_visit(const cf_semantic *node, void *user_data) {
+    (void)user_data;
+
+    if (spoken_count == SPOKEN_MAX) {
+        return;
+    }
+
+    announced *row = &spoken[spoken_count++];
+    *row = (announced){.id = node->id,
+                       .slot = node->slot,
+                       .access = node->access,
+                       .announce = node->announce,
+                       .labelled_by = node->labelled_by,
+                       .described_by = node->described_by,
+                       .controls = node->controls,
+                       .selection_start = node->selection_start,
+                       .selection_end = node->selection_end,
+                       .states = node->states,
+                       .actions = node->actions};
+    take_words(row->name, node->name);
+    take_words(row->value, node->value);
+}
+
+/* Ask the walk what the frame a person is looking at announces. The page has been laid out and
+ * painted before this runs, so the rects come from the same frame the paint read. */
+static void ask_the_page(void) {
+    spoken_count = 0u;
+    cf_semantic_visit(&session, keep_the_visit, NULL);
+}
+
+static const announced *row_with(const announced *rows, uint32_t count, cf_access access,
+                                 const char *name) {
+    for (uint32_t i = 0u; i < count; ++i) {
+        if (rows[i].access == access && strcmp(rows[i].name, name) == 0) {
+            return &rows[i];
+        }
+    }
+
+    return NULL;
+}
+
+static const announced *row_by_id(const announced *rows, uint32_t count, cf_id id) {
+    for (uint32_t i = 0u; i < count; ++i) {
+        if (cf_id_equal(rows[i].id, id)) {
+            return &rows[i];
+        }
+    }
+
+    return NULL;
+}
+
+static const announced *heard_as(cf_access access, const char *name) {
+    return row_with(spoken, spoken_count, access, name);
+}
+
+static uint32_t count_of_access(const announced *rows, uint32_t count, cf_access access) {
+    uint32_t seen = 0u;
+
+    for (uint32_t i = 0u; i < count; ++i) {
+        seen += rows[i].access == access ? 1u : 0u;
+    }
+
+    return seen;
+}
+
+/* A row found by the beginning of its words, for the lines a page writes into a buffer of its own:
+ * the copy is bounded, so an exact match would ask the case to know how long the sentence was
+ * allowed to be. */
+static const announced *heard_starting(const char *prefix) {
+    const size_t length = strlen(prefix);
+
+    for (uint32_t i = 0u; i < spoken_count; ++i) {
+        if (strncmp(spoken[i].name, prefix, length) == 0) {
+            return &spoken[i];
+        }
+    }
+
+    return NULL;
+}
+
+static uint32_t count_of_announce(const announced *rows, uint32_t count, cf_announce level) {
+    uint32_t seen = 0u;
+
+    for (uint32_t i = 0u; i < count; ++i) {
+        seen += rows[i].announce == level ? 1u : 0u;
+    }
+
+    return seen;
+}
+
+/*
+ * What the page says about itself, read the way an outside reader would read it. Every claim here
+ * is the acceptance the roadmap sets for the bridge: a button's name comes from the label painted
+ * on it, a field exports the bytes it holds along with the run a hand is holding, a box that
+ * declared nothing is passed through rather than announced, and a control nobody named is announced
+ * with nothing to say - which is the bug a person who cannot see the page cannot tell apart from a
+ * control that is not there at all.
+ */
+static void a_bridge_hears_the_page_the_way_a_person_reads_it(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+    ask_the_page();
+
+    CF_CHECK(spoken_count > 20u, "a whole page of controls is announced");
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_NONE) == 0u,
+             "and no row of the reading is a box that declared nothing");
+
+    const cf_tree *tree = cf_frame_tree(&session);
+
+    CF_CHECK(tree != NULL && spoken_count < tree->node_count,
+             "the wrappers a layout needed stay out of the reading");
+
+    const announced *count = heard_as(CF_ACCESS_BUTTON, "count");
+    const announced *clear = heard_as(CF_ACCESS_BUTTON, "clear");
+
+    CF_CHECK(count != NULL, "a button is announced by the words painted on it");
+    CF_CHECK(clear != NULL, "and so is the one beside it");
+
+    const announced *labelled =
+        count != NULL ? row_by_id(spoken, spoken_count, count->labelled_by) : NULL;
+
+    CF_CHECK(labelled != NULL && labelled->access == CF_ACCESS_LABEL,
+             "the name came from a label the same reading carries, reachable by its id");
+    CF_CHECK(labelled != NULL && !labelled->selection_start.present &&
+                 !labelled->selection_end.present,
+             "and text nobody types into is announced with no selection at all, rather than one "
+             "sitting at offset zero");
+    CF_CHECK(count != NULL && (count->actions & (uint32_t)CF_SEMANTIC_ACTIVATE) != 0u,
+             "and the ask the frame really has is the one offered");
+
+    bool painted = false;
+    (void)find_text_rect(count != NULL ? count->name : "count", &painted);
+    CF_CHECK(painted, "the words handed to a bridge are the words the page shows");
+
+    CF_CHECK(heard_as(CF_ACCESS_IMAGE, "The cform mark") != NULL,
+             "a picture is announced by the sentence its build wrote for it");
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_SCROLL_AREA) == 2u,
+             "both boxes that scroll their content say so - the page and the pane in it");
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_LIST) == 1u,
+             "and the list that holds the rows is announced as the run, above its items");
+
+    /* Which words the page means to say again. Two boxes of the build carry a level and the walk
+     * hands it to the lines that move, so a bridge knows what to watch for news without watching
+     * the whole page for it. */
+    const announced *refusal = heard_starting("the buffer holds");
+    const announced *news = heard_starting("the page has made news");
+    const announced *beside = heard_starting("and 0 of them");
+    CF_CHECK(refusal != NULL && refusal->announce == CF_ANNOUNCE_ASSERTIVE,
+             "the line that reports a key refused is the one worth interrupting for");
+    CF_CHECK(count_of_announce(spoken, spoken_count, CF_ANNOUNCE_ASSERTIVE) == 1u,
+             "and it is the only line on the page that says so");
+    CF_CHECK(news != NULL && news->announce == CF_ANNOUNCE_POLITE,
+             "the status line is covered by the box that holds it, having stated nothing itself");
+    CF_CHECK(beside != NULL && beside->announce == CF_ANNOUNCE_POLITE,
+             "and so is the line written beside it, which is what marking an area buys");
+    CF_CHECK(count_of_announce(spoken, spoken_count, CF_ANNOUNCE_POLITE) == 2u,
+             "only the two lines inside that region are watched, not the page around them");
+
+    const announced *mute = NULL;
+
+    for (uint32_t i = 0u; i < spoken_count && mute == NULL; ++i) {
+        if (spoken[i].access == CF_ACCESS_BUTTON && spoken[i].name[0] == '\0') {
+            mute = &spoken[i];
+        }
+    }
+
+    CF_CHECK(mute != NULL && cf_id_is_none(mute->labelled_by),
+             "the control nobody named is announced with nothing to say and no label behind it");
+
+    /* The rows the list built rather than the rows the list holds: what a bridge is told about a
+     * virtualized run is what this frame declared. */
+    const uint32_t items = count_of_access(spoken, spoken_count, CF_ACCESS_ITEM);
+
+    CF_CHECK(items > 0u && items < LIST_ROWS,
+             "only the rows the frame built are announced as items of the list");
+
+    /* The field the keyboard is standing on: its stated name, the bytes typed into it, the run the
+     * caret marks, and the two states a reader needs to know where they are. */
+    if (!focus_the_field()) {
+        end_session();
+        return;
+    }
+
+    step(typed_text("hi"));
+    step(key_down(CF_KEY_LEFT));
+    ask_the_page();
+
+    const announced *entry = heard_as(CF_ACCESS_TEXT_BOX, "Display name");
+
+    CF_CHECK(entry != NULL, "the field is announced by the name its build stated");
+    CF_CHECK(entry != NULL && strcmp(entry->value, "hi") == 0, "and by the bytes it holds");
+    CF_CHECK(entry != NULL && (entry->states & (uint32_t)CF_SEMANTIC_FOCUSED) != 0u,
+             "with the keyboard standing on it");
+    CF_CHECK(entry != NULL && (entry->states & (uint32_t)CF_SEMANTIC_EDITABLE) != 0u,
+             "and the fact that a person can type into it");
+    CF_CHECK(entry != NULL && (entry->actions & (uint32_t)CF_SEMANTIC_SET_VALUE) != 0u,
+             "a bridge is offered the ask a field actually takes");
+    CF_CHECK(entry != NULL && entry->selection_start.present && entry->selection_end.present &&
+                 entry->selection_start.value == 1u && entry->selection_end.value == 1u,
+             "and where the caret is, as offsets into the bytes");
+
+    /* The three single-line boxes the page builds - chapter two's entry, chapter fourteen's
+     * signature and chapter fifteen's box to compose in - beside the one field declared to break
+     * lines. Four is the whole page: a box that takes typed text and is not one of those is
+     * claiming something it does not do. */
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_TEXT_BOX) == 4u,
+             "every field the page builds answers, and no other box claims to take typed text");
+    CF_CHECK(entry != NULL && entry->announce == CF_ANNOUNCE_NONE,
+             "a field is not a news line: no region covers what a person is typing into");
+
+    uint32_t focused = 0u;
+
+    for (uint32_t i = 0u; i < spoken_count; ++i) {
+        focused += (spoken[i].states & (uint32_t)CF_SEMANTIC_FOCUSED) != 0u ? 1u : 0u;
+    }
+
+    CF_CHECK(focused == 1u, "exactly one box holds the keyboard in the reading");
+
+    end_session();
+}
+
+/*
+ * The other half of the agreement: a bridge does not rebuild its world each frame, it asks twice
+ * and paints the difference. Identity is the store's generational id, so the box that stayed is the
+ * same id saying the same words, the box that came is an id nothing was held for, and the box that
+ * left is simply not answered - which is also why a row that later took the same slot cannot
+ * inherit what the bridge knew about the one that went.
+ */
+static void a_bridge_asking_twice_sees_which_boxes_moved(void) {
+    static announced before[SPOKEN_MAX];
+    uint32_t before_count = 0u;
+
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_to("open the box", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    ask_the_page();
+    CF_CHECK(spoken_count < SPOKEN_MAX, "the page fits the table a bridge would keep");
+    memcpy(before, spoken, (size_t)spoken_count * sizeof before[0]);
+    before_count = spoken_count;
+
+    const announced *opener = row_with(before, before_count, CF_ACCESS_BUTTON, "open the box");
+
+    CF_CHECK(opener != NULL, "the opener is announced before the box it adds exists");
+
+    if (!tap("open the box")) {
+        end_session();
+        return;
+    }
+
+    ask_the_page();
+
+    const announced *added = heard_as(CF_ACCESS_BUTTON, "close the box");
+
+    CF_CHECK(added != NULL, "the control the page added is announced");
+    CF_CHECK(added != NULL && row_by_id(before, before_count, added->id) == NULL,
+             "under an id the earlier ask never heard, which is the whole of the notification");
+
+    uint32_t retired = 0u;
+    uint32_t reworded = 0u;
+
+    for (uint32_t i = 0u; i < before_count; ++i) {
+        const announced *still = row_by_id(spoken, spoken_count, before[i].id);
+
+        if (still == NULL) {
+            retired++;
+        } else if (still->access != before[i].access || strcmp(still->name, before[i].name) != 0) {
+            reworded++;
+        }
+    }
+
+    CF_CHECK(retired == 0u, "nothing the page kept stopped being announced");
+    CF_CHECK(reworded == 0u, "and every box that stayed says the words it said before");
+
+    const cf_id gone = added != NULL ? added->id : CF_NO_ID;
+
+    if (!tap("close the box")) {
+        end_session();
+        return;
+    }
+
+    ask_the_page();
+
+    CF_CHECK(row_by_id(spoken, spoken_count, gone) == NULL,
+             "the box that left is not answered at all rather than answered empty");
+
+    const announced *kept = heard_as(CF_ACCESS_BUTTON, "open the box");
+
+    CF_CHECK(kept != NULL && cf_id_equal(kept->id, opener != NULL ? opener->id : CF_NO_ID),
+             "and the box that stayed through it all is the same box to the bridge");
+
+    end_session();
+}
+
+/*
+ * The live region read the way a bridge has to read it: ask, keep the identities, let the page move
+ * the words inside the marked area, ask again. The lines that were watched are still there under
+ * the ids they were watched at, answering differently, and the urgency the region was marked with
+ * does not move with the news. That is a notification, handed over by a bridge that never looked at
+ * the painted stream.
+ */
+static void the_boxes_inside_a_live_region_are_reheard_under_their_own_ids(void) {
+    char news_words[SPOKEN_BYTES];
+    char beside_words[SPOKEN_BYTES];
+    char urgent_words[SPOKEN_BYTES];
+
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_to("make news", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    ask_the_page();
+
+    const announced *news = heard_starting("the page has made news");
+    const announced *beside = heard_starting("and 0 of them");
+    const announced *urgent = heard_starting("the buffer holds");
+    CF_CHECK(news != NULL && beside != NULL && urgent != NULL,
+             "both lines of the region and the urgent line outside it are in the first reading");
+
+    /* Kept by value: the next ask overwrites the table, and a bridge that meant to compare two
+     * frames had to remember what it was told rather than point at it. */
+    const cf_id news_id = news != NULL ? news->id : CF_NO_ID;
+    const cf_id beside_id = beside != NULL ? beside->id : CF_NO_ID;
+    const cf_id urgent_id = urgent != NULL ? urgent->id : CF_NO_ID;
+    snprintf(news_words, sizeof news_words, "%s", news != NULL ? news->name : "");
+    snprintf(beside_words, sizeof beside_words, "%s", beside != NULL ? beside->name : "");
+    snprintf(urgent_words, sizeof urgent_words, "%s", urgent != NULL ? urgent->name : "");
+
+    if (!tap("make news")) {
+        end_session();
+        return;
+    }
+
+    ask_the_page();
+
+    const announced *again = row_by_id(spoken, spoken_count, news_id);
+    const announced *mate = row_by_id(spoken, spoken_count, beside_id);
+    const announced *steady = row_by_id(spoken, spoken_count, urgent_id);
+
+    CF_CHECK(again != NULL && mate != NULL,
+             "the page moved the words without retiring the boxes that carry them");
+    CF_CHECK(again != NULL && again->announce == CF_ANNOUNCE_POLITE && mate != NULL &&
+                 mate->announce == CF_ANNOUNCE_POLITE,
+             "and the region still covers both of them at the level it was marked with");
+    CF_CHECK(again != NULL && strcmp(again->name, news_words) != 0 && mate != NULL &&
+                 strcmp(mate->name, beside_words) != 0,
+             "both watched lines answer differently now, which is the delta asked for");
+    CF_CHECK(again != NULL && strcmp(again->name, "the page has made news 1 times") == 0,
+             "and they answer with what happened, not with that something happened");
+    CF_CHECK(steady != NULL && steady->announce == CF_ANNOUNCE_ASSERTIVE &&
+                 strcmp(steady->name, urgent_words) == 0,
+             "the urgent line outside the region kept its words and its urgency alike");
+
+    end_session();
+}
+
+/*
+ * The relation as a bridge reads it: a name the build booked rather than a box it kept a pointer
+ * to. The field points at the caption beside it, which no walk pairing a control with its own label
+ * could find, and the button points at a note the page only declares once the press has asked for
+ * it. Between the two readings the caption rewrote its own words and stayed the box the field names
+ * - which is the whole reason the relation is a key and not an identity the build would have to
+ * remember.
+ */
+static void a_relation_names_the_box_the_page_carries(void) {
+    char caption_words[SPOKEN_BYTES];
+
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_to("toggle the note", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    ask_the_page();
+
+    const announced *opener = heard_as(CF_ACCESS_BUTTON, "toggle the note");
+    const announced *field = heard_as(CF_ACCESS_TEXT_BOX, "Signature");
+    const announced *caption = heard_starting("Letters only");
+    CF_CHECK(opener != NULL && field != NULL && caption != NULL,
+             "the field, its caption and the button that has a note are all in the reading");
+    CF_CHECK(field != NULL && caption != NULL && cf_id_equal(field->described_by, caption->id),
+             "the field is read with the caption standing beside it, not inside it");
+    CF_CHECK(opener != NULL && cf_id_is_none(opener->controls),
+             "and the button whose note the page does not declare answers no box at all");
+
+    /* Kept by value, because the next ask overwrites the table the first one filled. */
+    const cf_id opener_id = opener != NULL ? opener->id : CF_NO_ID;
+    const cf_id field_id = field != NULL ? field->id : CF_NO_ID;
+    const cf_id caption_id = caption != NULL ? caption->id : CF_NO_ID;
+    snprintf(caption_words, sizeof caption_words, "%s", caption != NULL ? caption->name : "");
+
+    if (!tap("toggle the note")) {
+        end_session();
+        return;
+    }
+
+    ask_the_page();
+
+    const announced *again = row_by_id(spoken, spoken_count, opener_id);
+    const announced *note = heard_starting("the note the press");
+    CF_CHECK(again != NULL && note != NULL, "the note joined the reading under an id of its own");
+    CF_CHECK(again != NULL && note != NULL && cf_id_equal(again->controls, note->id),
+             "and the relation the button stated a frame ago now answers that box");
+
+    const announced *steady = row_by_id(spoken, spoken_count, field_id);
+    const announced *moved = row_by_id(spoken, spoken_count, caption_id);
+    CF_CHECK(steady != NULL && moved != NULL && cf_id_equal(steady->described_by, moved->id),
+             "the field still names the same caption, whose words moved with the flag");
+    CF_CHECK(moved != NULL && strcmp(moved->name, caption_words) != 0,
+             "and it is the same box saying something different, not another box saying it");
+
+    if (!tap("toggle the note")) {
+        end_session();
+        return;
+    }
+
+    ask_the_page();
+
+    const announced *closed = row_by_id(spoken, spoken_count, opener_id);
+    CF_CHECK(closed != NULL && cf_id_is_none(closed->controls),
+             "putting the note away takes the relation back to no box as well");
+    CF_CHECK(heard_starting("the note the press") == NULL,
+             "and the note is not answered at all, rather than answered empty");
+
+    end_session();
+}
+
 int main(void) {
     printf("gallery headless\n");
 
@@ -1453,6 +2660,14 @@ int main(void) {
     CF_RUN(a_focused_field_takes_what_the_keyboard_wrote);
     CF_RUN(the_gallery_field_trades_bytes_with_the_host_it_names);
     CF_RUN(the_gallery_field_walks_its_own_typing_back);
+    CF_RUN(the_gallery_field_steps_a_word_and_holds_the_value);
+    CF_RUN(the_gallery_field_edits_a_joined_picture_as_one_character);
+    CF_RUN(the_gallery_field_decides_a_run_the_method_hands_it);
+    CF_RUN(the_gallery_page_lays_its_strip_where_the_shell_is_told);
+    CF_RUN(the_gallery_field_says_what_it_had_no_room_for);
+    CF_RUN(the_gallery_field_saves_on_enter_and_types_a_space);
+    CF_RUN(the_gallery_page_hears_the_value_move_and_not_the_caret);
+    CF_RUN(the_two_modes_answer_the_same_keys_differently);
     CF_RUN(the_narrow_button_pins_the_well_and_the_lines_follow);
     CF_RUN(the_wheel_walks_the_page_it_lands_on);
     CF_RUN(the_panel_keeps_its_own_wheel_and_reveals_its_rows);
@@ -1462,10 +2677,15 @@ int main(void) {
     CF_RUN(the_badge_switch_moves_it_and_the_logo_still_paints);
     CF_RUN(a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands);
     CF_RUN(the_keyboard_walks_the_page_and_asks_where_it_stands);
+    CF_RUN(the_box_that_closes_hands_the_keyboard_back);
     CF_RUN(the_page_can_ask_the_shell_to_leave);
     CF_RUN(a_narrow_window_reflows_without_spilling_geometry);
     CF_RUN(a_bigger_output_still_bounds_every_box);
     CF_RUN(the_inspector_lays_its_numbers_over_the_page);
+    CF_RUN(a_bridge_hears_the_page_the_way_a_person_reads_it);
+    CF_RUN(a_bridge_asking_twice_sees_which_boxes_moved);
+    CF_RUN(the_boxes_inside_a_live_region_are_reheard_under_their_own_ids);
+    CF_RUN(a_relation_names_the_box_the_page_carries);
 
     end_sessions();
     return CF_REPORT();

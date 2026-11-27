@@ -126,29 +126,46 @@ Read this list before planning an application around it. None of it is silently
 accepted and ignored — there is no field that pretends to take these things.
 
 - **Not production-ready.** Version 1.0 is in development, and the API numbers
-  still move: the backend contract is at ABI 11 and has been broken on purpose.
+  still move: the backend contract is at ABI 12 and has been broken on purpose.
 - **Six widgets**: label, button, field, list, scroller, image. No checkbox,
   radio, slider, dropdown, tab, menu, tooltip, dialog or table. Building the one
   your app needs is expected and is a few dozen lines.
 - **Text is Latin-shaped only.** Wrapping honours spaces, hyphens, ideographs and
-  the text's own breaks, and a font stack falls back glyph by glyph. There is no
-  right-to-left, no bidirectional text, no shaping for Arabic or Indic, no
-  justification, no ligatures and no variable fonts. An editor's field deletes
-  one whole scalar at a time, so a combining mark comes apart as two steps rather
-  than one.
-- **Accessibility is a tree, not a feature.** `cf_semantic_export` writes the
-  role, the text and the disabled state of every box — the data a screen reader
-  reads — and that is where it stops. Nothing reaches Narrator, VoiceOver or
-  AT-SPI, no focus change is announced, there is no live region, no ARIA and no
+  the text's own breaks, and a font stack falls back glyph by glyph — the line is
+  drawn in the same faces it was measured in, one command per run of it. There is
+  no right-to-left, no bidirectional text, no shaping for Arabic or Indic, no
+  justification, no ligatures and no variable fonts.
+- **Accessibility is a tree, not a screen reader.** `cf_semantic_visit` hands a
+  caller one typed row for every box that declared what it is: the role
+  (`cf_access`, separate from the theme family the painter reads, so a box painted
+  as a plain bar can still be announced as a button), the words it is named by —
+  the name the build stated, or the label it carries — the bytes a field holds and
+  which run of them is selected, the states a person is in (disabled, focused,
+  pressed, hovered) and only the asks the frame can really serve. Each row carries
+  the store's generational id and the live-region level covering it: a build marks
+  an area once with `cf_node.announce` — polite waits for the end of a sentence,
+  assertive says it now — and the walk hands that level to every box reported
+  inside it, so a bridge watches the rows carrying news instead of the whole page.
+  Nothing allocates and no name is cut. `cf_semantic_export` stays what it was —
+  bounded text for a developer, not a protocol. What is missing is the other side:
+  nothing reaches Narrator, VoiceOver or AT-SPI, there is no ARIA mapping and no
   hit-target or contrast checking. A `cf_label` in this project is a box that
-  draws glyphs, not an accessible name for the box beside it.
+  draws glyphs; it names the box it sits inside rather than a sibling beside it,
+  and a caption a person reads next to a field is only in the announcement once
+  the build says so — `cf_node.described_by` and `controls` carry the key of the
+  other box, the walk resolves each name to an identity in the frame it reads, and
+  a box that is not declared this frame answers no box rather than the one that
+  left.
 - **Keyboard focus is declared, not assumed.** A box takes the keyboard when it
   says so — `cf_node.focusable`, which `cf_button` and `cf_field` state for their
-  callers. A press focuses the box it landed on, **Tab** and shift+**Tab** walk
-  the declared boxes in document order, and **Enter** or the space bar asks the
-  focused box to do its job. A dialog keeps the keyboard by answering **Tab**
-  itself; nothing puts the focus back where a closed dialog found it. The field
-  holding the keyboard is also what asks the device for a way to type: the frame's
+  callers. A press focuses the box it landed on, **Tab** and shift+**Tab** walk the
+  declared boxes in document order, and **Enter** or the space bar asks the focused box
+  to do its job — with no chord held, since **Ctrl**+**Enter** is a binding the page made
+  rather than the plain ask. A dialog keeps the keyboard by answering **Tab** itself, and a
+  box that stops being reachable hands it back: when a diff retires, hides or switches off
+  the focused box, the keyboard goes back to the box it moved away from, and to nobody when
+  that one is gone too. The field holding the keyboard is also what asks the device for a
+  way to type: the frame's
   `cf_frame_takes_text` answer reaches `set_text_input`, so a screen keyboard or an
   input method is offered while a box can take the words and not while it cannot.
 - **Copy, cut and paste need a clipboard from the host.** The field answers
@@ -160,11 +177,57 @@ accepted and ignored — there is no field that pretends to take these things.
   of the buffer with the caret and the selection where you left them, kept in the
   field's own state block at sixteen images inside four KiB, so a long value walks
   back through fewer steps and one too large to copy twice keeps none.
-- **Editing stops where the caret does.** Enter submits nothing, and there is no
-  selection by word and no caret blink. An input method's committed words arrive as
-  ordinary text, but the half-composed text is never drawn and the platform is never
-  told where the caret is, so a candidate window lands wherever the desk decides —
-  the composition row of `docs/backlog.md` is the one that closes it.
+- **A character is what a reader sees, not a byte.** The field steps, deletes, jumps
+  words and selects over whole grapheme clusters — the accented letter a
+  mark was written onto, the family three pictures tie together with zero-width
+  joiners, the flag two regional indicators make — on the subset of Unicode's boundary
+  rules (UAX #29) that `cf_text_next_cluster` and `cf_text_prev_cluster` implement. A
+  byte that decodes to nothing counts as a character of its own, so a truncated paste
+  still steps. What the tables leave out is Hangul, whose syllables are spelled with
+  separate jamo letters, and the few marks that attach forwards. Wrapping picks its
+  points from the spaces, hyphens and ideographs it knows rather than from these
+  boundaries, so a word too long for its box can end between a letter and its mark.
+- **A word is a step, and the whole value is a chord.** **Ctrl** or **Cmd** with the
+  arrows moves the caret over the run it stands in — letters and digits, anything
+  that is neither, or the blanks ahead and the run after them — and **Shift** along
+  with them selects that run instead. **Ctrl** or **Cmd** with **A** holds every byte
+  the buffer carries, for the next key to replace. The run is named by its first byte,
+  so anything above ASCII is neither blank nor letter: an unspaced CJK run steps as one
+  word and a pasted non-breaking space ends one.
+- **A full buffer says so.** The field never inserts half of a UTF-8 sequence, so a run
+  that will not fit whole is refused outright. `cf_text_edit.refusals` counts the runs
+  it turned away and chapter two's line prints it, so a page can say "there is no room
+  left" instead of watching a caret that stopped moving.
+- **A field's Enter belongs to the page — until you say otherwise.** The ask a click is, the
+  key can be: an unmodified **Enter** runs the focused box's own `activate` handler, so a page
+  puts its save code on the field node and chapter two copies the buffer out and prints it. The
+  space bar a field holds the keyboard under is the character the device sends beside it,
+  so the box keeps that key — typing a word never reads as a submission.
+- **The field's mode is the build's word, not a reading of the box.** `cf_field` takes
+  `CF_FIELD_SINGLE` or `CF_FIELD_MULTILINE`, and the mode says what the value asks of its box
+  and what three keys are. A multiline field breaks a line on **Enter** and asks the page to
+  save nothing, takes the newline a paste carries, and answers **Up** and **Down** by stepping
+  the rows its box paints; a single-line field keeps one row's height, leaves **Enter** for the
+  page and lets both arrows climb. Nothing is inferred from a rendered height: chapter two
+  shows a memo two rows tall because it was declared so, and the golden
+  `caret_below_the_fold` pins the walk sliding until a caret below the fold is inside the box.
+- **A key that moved the value says so.** Every edit the field's own keys make runs the
+  node's `change` handler once, on the event that moved the bytes: an arrow that walks the
+  caret, a **Ctrl**+**A** that holds the whole value, and a run the buffer turned away all
+  leave it shut. Chapter two counts the reports on its fourth line. There is no caret
+  blink, and an input method's settled words arrive as ordinary text.
+- **An input method's run is shown, not taken.** `CF_EVENT_COMPOSITION` hands over the whole
+  text still being decided; the field splices it into the rows it lays, between the offsets of
+  the selection it began on, under the theme's marked tone — and keeps it in the field's own
+  state block rather than in the buffer the page owns. A run is the keyboard's: while one
+  stands, the keys the method already spent (backspace, the arrows, **Enter**) edit nothing, an
+  empty run gives it up whole, and the frame that moves the keyboard to another box takes it
+  back — by a key, by a press, or by the box it was typed into leaving the page. Beside it, the
+  shell reports the run's own row through `set_candidate_rect`, the same numbers the underline
+  is laid from and read against the box this frame laid under it, so the platform's window lands
+  under the letters rather than wherever the desk decides and walks with a page that scrolls.
+  Chapter fifteen lays a strip of its own from those numbers; a real desktop's input method fills
+  the place beside it.
 - **Images are BMP, loaded once.** The reference backend reads BMP through SDL's
   own loader and uploads RGBA pixels; PNG, JPEG and WebP are a dependency this
   repository hands to the host, and the `load_image` slot is where your decoder
@@ -189,7 +252,7 @@ accepted and ignored — there is no field that pretends to take these things.
   grid named lines and areas, and every transition and animation but the
   ones you write in C against the frame's elapsed seconds.
 - No drag-and-drop building, no theming tool, no loading a font from memory
-  (`cf_font_sdl` takes a path), no multiline field. Device pixels stop at the
+  (`cf_font_sdl` takes a path). Device pixels stop at the
   backend: only the SDL one reads a pixel density, and a window whose surface
   changes shape is resized by relayout, not by scaling a bitmap.
 
@@ -206,15 +269,17 @@ and a C17 compiler ([GCC](https://gcc.gnu.org/) or
 ```sh
 cmake --preset dev -DCFORM_WITH_SDL_BACKEND=ON   # set up a Debug build
 cmake --build --preset dev                        # compile everything
-ctest --preset dev                                # run the 36 headless checks
+ctest --preset dev                                # run the 39 headless checks
 build/dev/bin/gallery                             # open the demo window
 ```
 
 `gallery` is a scrolling page that demonstrates every widget and reacts to the
 mouse: type in the field, drag the scrollbars, watch the box the frame clock
-animates. Press **F12** in it to see the frame's numbers on screen. Drag its
-edge: the window is resizable, and every line of text re-breaks against the
-width the shell hands the page.
+animates. Press **F12** in it to see the frame's numbers on screen, with the words
+the walk would announce for the box holding the keyboard — Tab across chapter
+twelve's three controls to watch that line change. Drag its edge: the window is
+resizable, and every line of text re-breaks against the width the shell hands the
+page.
 
 The first configure downloads [SDL3](https://github.com/libsdl-org/SDL) (the
 library that opens a window) and takes a few minutes. Without
@@ -367,7 +432,7 @@ SDL itself.
 
 | Option | Default | Does |
 | --- | --- | --- |
-| `CFORM_BUILD_TESTS` | `OFF` (`dev` turns it on) | the 36 checks `ctest` runs |
+| `CFORM_BUILD_TESTS` | `OFF` (`dev` turns it on) | the test tiers `ctest` runs — 37 checks, 39 once the SDL backend is on |
 | `CFORM_BUILD_EXAMPLES` | `OFF` (`dev` turns it on) | `gallery` and `layout_only` |
 | `CFORM_WITH_SDL_BACKEND` | `OFF` | the SDL window backend, and the SDL download |
 | `CFORM_WITH_SANITIZERS` | `OFF` | memory and undefined-behaviour checkers |

@@ -67,6 +67,13 @@ cf_node cf_image(cf_ctx *ctx, const char *name, const cf_image_content *content)
  * `mark` equal to `caret` selects nothing. The field writes through the whole
  * struct for as long as the build keeps declaring the field - the memory and
  * its lifetime stay the build's.
+ *
+ * `refusals` counts the runs the field would not take because the buffer had no
+ * room for them whole: a typed run, a cut that did not free enough, a pasted one.
+ * The field never inserts half a sequence, so a page that means to say "there is no
+ * room left" watches this number instead of a caret that stopped moving. A build
+ * that writes the bytes itself leaves it alone - it is the field's refusals, not the
+ * buffer's history.
  */
 typedef struct cf_text_edit {
     char *chars;
@@ -74,35 +81,89 @@ typedef struct cf_text_edit {
     uint32_t capacity;
     uint32_t caret;
     uint32_t mark;
+    uint32_t refusals;
 } cf_text_edit;
+
+/*
+ * Whether a field's Enter breaks a line, and with it what the value asks of its box.
+ * The mode is the build's word and never a reading of the box: a field whose box came
+ * out one row tall is still a multiline field if that is what was declared, and one
+ * that grew past a row is still a single-line one. CF_FIELD_SINGLE (the zero value) is
+ * the field this API shipped with - the value refuses to wrap, so it keeps one row's
+ * height whatever it holds, and Enter is left unstopped for the node's `activate`.
+ * CF_FIELD_MULTILINE lets the value break where it wraps and where a newline puts it:
+ * Enter writes that break, a pasted run may carry one, and up and down step the caret
+ * between the rows the box lays. Appended, so the modes stay the numbers they are.
+ */
+typedef enum cf_field_mode { CF_FIELD_SINGLE, CF_FIELD_MULTILINE } cf_field_mode;
 
 /*
  * A themed text box. The field declares that it takes the keyboard, so the press
  * that starts inside books focus on the field itself rather than on a box its role
  * named, and the keys the focused field receives edit the buffer in place: what
  * the keyboard wrote lands at the caret over whatever is selected, backspace and
- * delete take the selection or the scalar on the side they name, and left, right,
+ * delete take the selection or the character on the side they name, and left, right,
  * home and end move the caret - holding shift extends the selection instead. A
- * press places the caret under the pointer and a drag from it selects to wherever
- * the pointer went; the value never wraps, so a field keeps its height whatever it
- * holds, and the box slides along the value to keep the caret in view.
+ * character is what a reader sees rather than a byte, so an accent written onto a
+ * letter and a family of joined pictures each cross on one keypress
+ * (cf_text_next_cluster). A press places the caret under the pointer and a drag from it
+ * selects to wherever the pointer went; a single-line field keeps its height whatever it
+ * holds, and the box slides along the value to keep the caret in view. Left and
+ * right held on either Control or a command key move a word rather than a character:
+ * the run of letters and digits the caret stands in, the run of anything else, or
+ * the blanks ahead and the run after them. A word is named by its first byte, so
+ * anything above ASCII is neither blank nor letter and an unspaced run of it steps as
+ * one word.
  *
  * The theme's focused variant hands out the caret and selection tones, so an
  * unfocused field shows its bytes and nothing else. A NULL context, name or
  * buffer answers a declaration that draws nothing and edits nothing; without
  * fonts it still edits and only draws nothing.
  *
- * Beyond the keys that move the caret and the bytes, the field answers two groups
+ * Beyond the keys that move the caret and the bytes, the field answers three groups
  * of chords on either Control or a command key. C, X and V trade the selection with
- * the host's clipboard, and a host that names none leaves the three to the page. Z
- * walks back over the field's own edits and Y, or shift with Z, walks them forward
- * again. That history is a ring of whole copies of the buffer with its marks, keyed
- * by the field's name and kept for as long as the field is declared. It holds sixteen
- * copies inside four KiB, so a field over a long value walks back through fewer steps
- * and one over a buffer past about two KiB keeps no history at all, leaving those two
- * keys where it leaves the others it cannot serve.
+ * the host's clipboard, and a host that names none leaves the three to the page. A
+ * puts both marks on the ends of the value, which is the state those three and the
+ * next key typed are after. Z walks back over the field's own edits, and Y, or shift
+ * with Z, walks them forward again. That history is a ring of whole copies of the
+ * buffer with its marks, keyed by the field's name and kept for as long as the field
+ * is declared. It holds sixteen copies inside four KiB, so a field over a long value
+ * walks back through fewer steps and one over a buffer past about two KiB keeps no
+ * history at all, leaving those two keys where it leaves the others it cannot serve.
+ *
+ * Two keys are left for whoever declared the box. The field keeps a bare space bar as
+ * the character the device sends beside it, so no ask to act comes out of the box a
+ * person is still typing into, and a single-line field leaves Enter unstopped: the shell
+ * asks the node's own `activate` handler, which is where a page puts what to do with a
+ * value that is done with. A space held with a chord modifier climbs with the chord, and
+ * so does an Enter that a chord rode in on - in either mode.
+ *
+ * Up and down belong to the mode. A single-line field names no row, so it stops for
+ * neither and the arrows climb to the page; a multiline one lays the value into rows and
+ * answers the same two keys the way a click is answered - along the rows the box paints,
+ * at the distance the caret had travelled across its own.
+ *
+ * The other door is `change`, and the field reports through it: every key that wrote or
+ * took bytes runs it once, on the event that did it, before the page is built again, so a
+ * form that validates as you type reads its buffer there. A key that only moved the caret
+ * or the selection, a run the buffer had no room for and a step at the end of the history
+ * write nothing, so they report nothing.
+ *
+ * A run an input method is still deciding arrives on `CF_EVENT_COMPOSITION` as the whole text
+ * it holds, and never enters the buffer: the field splices those bytes into the rows it lays,
+ * over the selection the run began on, in the theme's marked tone, so a reader sees what is
+ * being weighed while the value the page owns keeps only what was settled on. The run belongs
+ * to the keyboard that opened it. While one stands every key the method may already have spent
+ * is answered by giving the run up and stopping - a backspace takes no byte out of a value the
+ * person was still choosing - except Tab, which is the tree's move rather than the method's and
+ * takes the run with it. The words chosen out of it arrive afterwards as ordinary text over the
+ * bytes the run covered, an empty run gives it up whole, and a frame that moves the keyboard to
+ * another box hands the run back with it. Where the run stands is `cf_frame_composition_rect`,
+ * the box the shell reports to the device; a run longer than the field's own room is refused
+ * whole, the way a paste too long for the buffer is.
  */
-cf_node cf_field(cf_ctx *ctx, const char *name, cf_text_edit *text, const cf_text_stack *stack);
+cf_node cf_field(cf_ctx *ctx, const char *name, cf_text_edit *text, const cf_text_stack *stack,
+                 cf_field_mode mode);
 
 /*
  * A viewport that walks its children with the wheel: the offset lives in the

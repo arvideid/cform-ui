@@ -22,13 +22,65 @@ typedef struct cf_handlers {
     /*
      * "Do the thing this control is for", asked by the keyboard: Enter or the
      * space bar on the node that holds the focus runs it, and the event still
-     * names which key did. A widget whose action is the same whoever asked hands
-     * its press callback to both doors; a box with no ask of its own leaves it
-     * NULL, and a node that answered the key itself is not asked again.
+     * names which key did. Nothing else may be held with it - a control, a command
+     * or an alt turns the key into a binding the page put somewhere else, and
+     * running this ask beside it would do the thing twice. A shift is read through,
+     * since it changes what the key looks like rather than what it asks. A widget
+     * whose action is the same whoever asked hands its press callback to both doors;
+     * a box with no ask of its own leaves it NULL, and a node that answered the key
+     * itself is not asked again.
      */
     cf_event_fn activate;
     void *activate_data;
+    /*
+     * "The value this box holds moved", asked of the node whose widget edited it: the
+     * event is the one that did it, and the bytes stay in whatever the build owns, so a
+     * page reads its own buffer rather than a copy handed to it. A caret move is not a
+     * change and runs no handler here; the ask is once per event, however many runs the
+     * key put in. A box whose value nobody declares a door for leaves it NULL.
+     */
+    cf_event_fn change;
+    void *change_data;
 } cf_handlers;
+
+/*
+ * What a box is to a person who cannot see it, named for the answer a bridge gives rather than
+ * for the style that painted it. The values are append-only, because a bridge reads the number: a
+ * role added later must not move the ones a shipped screen reader already knows.
+ *
+ * Not every box has one. CF_ACCESS_NONE is the honest answer for a wrapper that groups boxes for
+ * the painter, and a walk that named every div would read a page as a list of nothing.
+ */
+typedef enum cf_access {
+    CF_ACCESS_NONE,
+    CF_ACCESS_GROUP,      /* a box that holds other boxes and means nothing alone */
+    CF_ACCESS_BUTTON,     /* a press that does a thing */
+    CF_ACCESS_TEXT_BOX,   /* a box whose bytes a person types into */
+    CF_ACCESS_LABEL,      /* text meant to be read, not edited */
+    CF_ACCESS_IMAGE,      /* a picture, named by the build or by nothing */
+    CF_ACCESS_LIST,       /* a scrollable run of items */
+    CF_ACCESS_ITEM,       /* one row of a list */
+    CF_ACCESS_SCROLL_AREA /* a box that scrolls its content */
+} cf_access;
+
+/*
+ * Whether a box's words are worth hearing again after they change, and how soon. The question a
+ * live region answers is not "what is this box" - the role above is - but "the page moved under
+ * this text, interrupt me or wait". A status line that updates when a save finishes can wait; a
+ * refusal that explains why a key did nothing is the reason the person pressed it. Bridges map
+ * these onto the politeness a screen reader already has: WAI-ARIA's `aria-live` of "polite" and
+ * "assertive", and the equivalent of it in UI Automation's live-text property.
+ *
+ * CF_ANNOUNCE_NONE states nothing about a box of its own, so the box takes the level of the region
+ * it sits inside. Liveness belongs to a region rather than to a box, which is what makes a status
+ * area cheap to build: mark the group once and every label inside it is covered, including the
+ * plain wrappers that carry no role at all.
+ */
+typedef enum cf_announce {
+    CF_ANNOUNCE_NONE,
+    CF_ANNOUNCE_POLITE,   /* say the new words when the person is not mid-sentence */
+    CF_ANNOUNCE_ASSERTIVE /* say them now: this is what the person was waiting for */
+} cf_announce;
 
 /*
  * One declared node: a value the build assembles and the diff reads, never
@@ -53,6 +105,38 @@ typedef struct cf_node {
      * both after the diff and before the layout. */
     cf_role role;
     bool disabled;
+
+    /* What the box is to a person who cannot see it. The theme family above is what
+     * the painter reads, and the two are not the same question: a box themed as a
+     * button can be a picture of one, and a box the build made from plain nodes can
+     * be the control. A widget declares this for its callers; CF_ACCESS_NONE leaves
+     * the box out of the announcement a bridge makes, which is what a wrapper is.
+     *
+     * `name` and `description` are the words to say, in UTF-8 as the build wrote them. A box that
+     * holds words rather than boxes - a button, a row, a picture, a field - is announced by the
+     * label it carries when it states none; a container is announced by the words its build gave
+     * it, or by nothing. The bytes are borrowed for the frame, the same rule the declared text
+     * follows. */
+    cf_access access;
+    cf_string name;
+    cf_string description;
+
+    /* Whether the words under this box are meant to be heard again when they change. A build marks
+     * the region, not every box in it: the level is inherited downward by the walk, so a status
+     * group named once announces the label that moved inside it. */
+    cf_announce announce;
+
+    /* Boxes the build means to be read together, named by the key each of them was given. A field
+     * states `described_by` for the line beside it that explains what to type, because no walk can
+     * pair a control with its own caption; a control states `controls` for the area it opens, so a
+     * bridge can say what a press will do before the person makes it. Both are resolved when the
+     * walk reaches the box, and a name the frame declares nowhere answers as no box at all - which
+     * is also the answer for a dialog that has not been opened yet.
+     *
+     * The target has to be a box the walk announces: a key carried by a plain wrapper is passed
+     * over, because a bridge handed that id would have nothing to read from it. */
+    cf_name described_by;
+    cf_name controls;
 
     /* Whether this box takes keyboard focus. A role is not the answer: a box
      * themed as a button can be a picture of one, and a box with no role at all
@@ -104,6 +188,11 @@ typedef struct cf_ctx {
     cf_id press_id;
     cf_id capture_id;
     cf_id focus_id;
+    /* The box the keyboard moved away from to get where it stands. The diff hands
+     * the keyboard back to it when that box is retired, hidden or switched off, and
+     * one box is all it remembers: after a hand-back the remembered box is the one
+     * that just went, so a second death leaves the keyboard with nobody. */
+    cf_id prior_id;
     uint32_t root_slot;
     uint32_t frame_id;
     /* The interval cf_frame_run was handed for the frame being run, and
@@ -116,6 +205,22 @@ typedef struct cf_ctx {
      * not un-asked by the frame after, and a host that reads it late must not
      * miss it. Only freeing the context puts it back. */
     bool quit_requested;
+    /*
+     * The keyboard's run an input method is still deciding, named by the field that is
+     * holding it: the name is the claim, and no field shows a preedit the claim is not
+     * pointing at. A move of the keyboard hands the claim back (a run the box never got to
+     * commit is the previous box's to forget), and a field clears it when the method ends the
+     * run or the person cancels it. The run's place inside its box is `composition_box`, in
+     * logical points, and `composition_id` is the box that was standing when the claim was
+     * taken: together they let a platform put its candidate window beside the text rather than
+     * beside a caret the preedit has already pushed past it, and let the window follow a page
+     * that scrolls under a run the method has not finished. The claim belongs to the keyboard
+     * rather than to one frame, which is what `cf_frame_composition_rect` answers the shell
+     * with.
+     */
+    cf_name composing;
+    cf_rect composition_box;
+    cf_id composition_id;
     /* The reason the last boundary refused since this frame began, or NULL.
      * Every message is a literal the library owns, so the answer outlives the
      * call that recorded it. */
@@ -368,8 +473,102 @@ const char *cf_error_message(const cf_ctx *ctx);
  * it sits at, and a `disabled` suffix where it is switched off. The bytes
  * land in `out`, terminated, up to `capacity`. A context without a view, or
  * a tree the buffer cannot hold, answers false with the lines that fit.
+ *
+ * This is the diagnostic, not the bridge protocol: an excerpt is a debugging
+ * convenience, and a screen reader needs the whole UTF-8 value and an id it can
+ * hold. cf_semantic_visit is that.
  */
 bool cf_semantic_export(const cf_ctx *ctx, char *out, size_t capacity);
+
+/*
+ * What a box is doing, as far as the frame can tell. The bits are a set rather than a field
+ * because a box is several at once: switched off, reachable by Tab, and the one the keyboard
+ * stands on.
+ */
+typedef enum cf_semantic_state {
+    CF_SEMANTIC_DISABLED = 1 << 0,
+    CF_SEMANTIC_FOCUSABLE = 1 << 1,
+    CF_SEMANTIC_FOCUSED = 1 << 2,
+    CF_SEMANTIC_PRESSED = 1 << 3,
+    CF_SEMANTIC_HOVERED = 1 << 4,
+    CF_SEMANTIC_EDITABLE = 1 << 5 /* the bytes belong to a buffer a person types into */
+} cf_semantic_state;
+
+/*
+ * What a bridge may ask the box to do. Each bit names a door the frame has behind it: an
+ * activation runs the node's `activate`, a value goes in by the path the keyboard takes, and a
+ * focus ask is `cf_focus`, which refuses a box that did not say it takes focus.
+ */
+typedef enum cf_semantic_action {
+    CF_SEMANTIC_ACTIVATE = 1 << 0,
+    CF_SEMANTIC_SET_VALUE = 1 << 1,
+    CF_SEMANTIC_SET_FOCUS = 1 << 2
+} cf_semantic_action;
+
+/*
+ * One box as a bridge reads it. `id` is the store's generational identity and `slot` is where
+ * this frame dispatches: a bridge keeps the id and forgets the slot, because the frame after may
+ * hand its box a different one, and a box that left the tree leaves its slot behind for someone
+ * else. `name` is the words to say: what the build stated, or for a box that holds words rather
+ * than boxes the text of the label it carries, in which case `labelled_by` names that label.
+ * `value` is the bytes the box holds, `selection` the run of them a person is holding, and every
+ * string is UTF-8 as declared - nothing cut, nothing replaced - borrowed for the duration of the
+ * visit alone.
+ *
+ * `rect` is in logical points from the frame that laid out, and is zero before the first layout.
+ */
+typedef struct cf_semantic {
+    cf_id id;
+    /* This frame's dispatch handle, valid for the visit: `cf_focus` and `cf_input` read a slot,
+     * not an id. Nothing a bridge keeps past the frame should be this number. */
+    uint32_t slot;
+    cf_access access;
+    cf_string name;
+    cf_string description;
+    cf_string value;
+    /* Offsets into `value`, low first, so a bridge announces what is held rather than which end the
+     * typing started from. Absent for a box that lays no caret - a label, a picture, a wrapper. */
+    cf_opt_u32 selection_start;
+    cf_opt_u32 selection_end;
+    cf_id labelled_by;
+    /* Whether this box sits in a live region, and how urgent that region is: the level the box
+     * declared, or the one the region around it did. Only CF_ANNOUNCE_NONE means no region covers
+     * the box, so a build that marked a group sees the mark on every box the walk reported inside
+     * it - and a bridge knows which rows to watch for changed bytes without walking the page for
+     * news it was never meant to hear. */
+    cf_announce announce;
+    /* The boxes this one points at, resolved to their identities for this frame: `described_by` is
+     * the box whose words explain this one and `controls` the box this one opens or changes. Both
+     * answer CF_NO_ID when the build stated no relation or named a box the frame did not declare -
+     * a dialog that is closed is not in the reading, and the button that would open it says so.
+     * `labelled_by` above is the relation the walk worked out on its own. */
+    cf_id described_by;
+    cf_id controls;
+    cf_rect rect;
+    uint32_t states;
+    uint32_t actions;
+} cf_semantic;
+
+/*
+ * Every box the frame declared that carries a meaning, in paint order and depth first: the walk
+ * a bridge starts from. Boxes with no meaning of their own - the wrappers a build groups a page
+ * with - are passed through rather than announced, so their controls are still reached, and a
+ * hidden box is skipped with everything under it, the way paint and the hit test skip it, so a
+ * closed dialog announces nothing. `visit` is called once per box with borrowed data and returns
+ * nothing: a bridge that must refuse a box does that in its own book.
+ *
+ * The walk is how a bridge learns what changed: an untouched box keeps its id from frame to frame,
+ * so a re-walk after a repaint reports the same boxes with new words, states or rects rather than
+ * a tree that looks new every time, and a box that no longer appears is one the page retired. The
+ * boxes worth comparing that way are the ones `announce` says are live, and a page whose own state
+ * moved the words inside one asks for the next frame with `cf_request_frame` - the shell's idle
+ * rule cannot see a change the tree was never told about.
+ *
+ * A context with no view calls nothing. The walk allocates nothing, so an announcement can be fed
+ * from a frame that has no room left for one more command.
+ */
+void cf_semantic_visit(const cf_ctx *ctx, void (*visit)(const cf_semantic *node, void *user_data),
+                       void *user_data);
 
 /*
  * The topmost node whose rect holds the position - later siblings above
@@ -395,16 +594,29 @@ uint32_t cf_hit_test(const cf_ctx *ctx, cf_point position);
  * the node holding focus answered the key first, which is how a dialog keeps the
  * keyboard inside itself. A page with nothing focusable loses focus.
  *
- * Enter and the space bar ask the focused node to do its job: its activate
- * handler runs, and no other node is asked.
+ * Enter and the space bar, with no chord held, ask the focused node to do its job: its
+ * activate handler runs, and no other node is asked.
  */
 void cf_input(cf_ctx *ctx, cf_event event);
 
 /* Focus follows the press onto a box that takes it; this moves focus by hand. A
  * slot that is not live names no node, and a live box that declares no focus is
  * refused - the same rule Tab walks, so a host cannot land focus somewhere the
- * keyboard could not reach. */
+ * keyboard could not reach. The box the keyboard leaves is the one it comes back to
+ * when the newcomer goes away, which is what lets a dialog close without leaving the
+ * page holding a keyboard nobody can answer.
+ */
 void cf_focus(cf_ctx *ctx, uint32_t slot);
+
+/*
+ * The ask a widget hands back when it has changed the value its node holds: the node's
+ * own `change` handler runs, given the event that moved the bytes, and nobody above it
+ * is asked - the container that wants to know reads the buffer in its build. A widget
+ * calls this from inside a dispatch, on the event it was handed, whose target names the
+ * node. A node that is gone, switched off or has declared no door answers nothing, so a
+ * widget does not have to look before it reports.
+ */
+void cf_report_change(cf_ctx *ctx, cf_event *event);
 
 /*
  * The node's interaction state, asked by slot. Each answer is false for a
@@ -434,5 +646,21 @@ cf_cursor cf_frame_cursor(const cf_ctx *ctx);
  * loop.
  */
 bool cf_frame_takes_text(const cf_ctx *ctx);
+
+/*
+ * The box the run an input method is holding stands in, in the logical points the rects were
+ * laid in, or a rect of no extent when the page is deciding nothing. A platform drawing its own
+ * candidate window puts it beside this; cf_app_run hands it to the backend's
+ * `set_candidate_rect` whenever it moves, and a host running the pipeline itself asks the same
+ * question in its own loop. Nothing is answered once the keyboard has moved or gone nowhere text
+ * can go, which is what retires a window that stood beside a box the person clicked away from
+ * mid-composition.
+ *
+ * The answer is measured on the frame it is read from: the run's place inside its box is what
+ * the field staged, and the box is the one this frame laid under it, so a page that scrolls or
+ * resizes while a method is still deciding carries the candidate window along with the letters it
+ * belongs to. A box that has left the view answers nothing, which is the run leaving with it.
+ */
+cf_rect cf_frame_composition_rect(const cf_ctx *ctx);
 
 #endif

@@ -55,6 +55,10 @@ static uint32_t signature_of(const cf_node *decl) {
         cf_handlers handlers;
         uint32_t child_count;
         cf_role role;
+        cf_access access;
+        cf_announce announce;
+        cf_name described_by;
+        cf_name controls;
         bool disabled;
         bool focusable;
     } declared;
@@ -67,7 +71,11 @@ static uint32_t signature_of(const cf_node *decl) {
     declared.child_count = decl->child_count;
     declared.role = decl->role;
     declared.disabled = decl->disabled;
+    declared.access = decl->access;
     declared.focusable = decl->focusable;
+    declared.announce = decl->announce;
+    declared.described_by = decl->described_by;
+    declared.controls = decl->controls;
 
     /* The grid tracks are a borrowed array, so the struct hash above carries
      * their pointer but not their values - an edit made in place at a stable
@@ -75,6 +83,11 @@ static uint32_t signature_of(const cf_node *decl) {
      * bytes in too, at the counts the layout reads, so a changed track reads
      * changed here as well. */
     uint32_t signature = cf_hash_bytes(&declared, sizeof declared);
+
+    /* A name is content, not an address: a build that assembles one into the same buffer every
+     * frame would ride a steady pointer and stay clean, so the bytes are folded in whole. */
+    signature = cf_hash_fold(signature, decl->name.chars, decl->name.length);
+    signature = cf_hash_fold(signature, decl->description.chars, decl->description.length);
 
     signature = cf_hash_fold(signature, decl->style.column_tracks,
                              (size_t)decl->style.column_count * sizeof *decl->style.column_tracks);
@@ -233,7 +246,10 @@ uint32_t cf_diff(cf_ctx *ctx, const cf_node *root) {
     }
 
     if (root == NULL) {
-        /* Nothing was declared: the retained tree empties. */
+        /* Nothing was declared: the retained tree empties, and every id the
+         * interaction holds names a retired slot from then on - the store bumps the
+         * generation as it frees one, so the keyboard cannot be left on whoever
+         * takes the slot next. */
         retire_untouched(ctx);
         ctx->root_slot = CF_NO_LINK;
         ctx->layout_ready = false;
@@ -280,6 +296,12 @@ uint32_t cf_diff(cf_ctx *ctx, const cf_node *root) {
     root_record->handlers = root->handlers;
     root_record->role = root->role;
     root_record->disabled = root->disabled;
+    root_record->access = root->access;
+    root_record->name = root->name;
+    root_record->description = root->description;
+    root_record->announce = root->announce;
+    root_record->described_by = root->described_by;
+    root_record->controls = root->controls;
     root_record->focusable = root->focusable;
 
     const uint32_t root_signature = signature_of(root);
@@ -329,6 +351,12 @@ uint32_t cf_diff(cf_ctx *ctx, const cf_node *root) {
         record->handlers = decl->handlers;
         record->role = decl->role;
         record->disabled = decl->disabled;
+        record->access = decl->access;
+        record->name = decl->name;
+        record->description = decl->description;
+        record->announce = decl->announce;
+        record->described_by = decl->described_by;
+        record->controls = decl->controls;
         record->focusable = decl->focusable;
 
         const uint32_t signature = signature_of(decl);
@@ -376,6 +404,10 @@ uint32_t cf_diff(cf_ctx *ctx, const cf_node *root) {
     if (!tree_rebuild(ctx, flat, declared)) {
         return CF_NO_LINK;
     }
+
+    /* The view this frame declares is the one the keyboard's box has to be found
+     * in, so the hand-back waits until it exists. */
+    cf_focus_repair(ctx);
 
     return ctx->root_slot;
 }

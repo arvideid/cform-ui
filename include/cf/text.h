@@ -67,6 +67,17 @@ typedef struct cf_text_content {
     cf_opt_u32 caret;
     cf_opt_u32 mark;
     /*
+     * The run an input method is still deciding, as offsets into the text above: the
+     * pair the paint draws under, with a tone of its own (cf_style.marked) because a
+     * reader needs to see that these bytes are not settled yet. A box with nothing
+     * composing leaves them absent and lays nothing. The run is part of the text the
+     * frame lays - it takes room, it breaks lines, the walk slides to hold the caret
+     * after it - and the editor holding it decides what an offset of its value means,
+     * which is why the value a build reads does not carry these bytes.
+     */
+    cf_opt_u32 marked_from;
+    cf_opt_u32 marked_to;
+    /*
      * Only the text's own breaks end a line: nothing wraps, so a walk too wide
      * for its box reports the width it wants rather than the lines it would fit.
      * An editor needs the one behavior and a paragraph the other.
@@ -109,6 +120,36 @@ uint32_t cf_text_lines(const cf_text_content *content, float max_width, cf_text_
                        uint32_t capacity);
 
 /*
+ * A stretch of a laid line that one font draws: its bytes, the pen distance from the line's
+ * left edge where they stand, the width they measure, and the font that measured them. The
+ * bytes point inside the line, so they live as long as the line's do.
+ */
+typedef struct cf_text_run {
+    cf_font font;
+    cf_string text;
+    float x;
+    float width;
+    /* True of the stretch that closes a capped walk. The sign is not in the text, so a run
+     * that carries nothing else arrives with no bytes and a width all the same. */
+    bool ellipsis;
+} cf_text_run;
+
+/*
+ * The runs a laid line is drawn from, handed to `visit` in the order the pen travels them.
+ * Where the stack's first font cannot draw a codepoint the next one takes it, and the run ends
+ * there - so the widths add up to the line's own width, and a renderer draws every glyph with
+ * the font whose advance placed it rather than with the primary's. Kerning holds inside a run
+ * and gives way across its edge, which is the rule the walk measured with: the distance a
+ * letter stands from its line's edge is the same answer here and in cf_text_caret_x, because
+ * both read the same fonts in the same order.
+ *
+ * Nothing is allocated, so a walk that is out of room can stop mid-line. A line this content
+ * never laid, a stack with no usable font and a run of no bytes all visit nothing.
+ */
+void cf_text_each_run(const cf_text_content *content, const cf_text_line *line,
+                      void (*visit)(void *user_data, const cf_text_run *run), void *user_data);
+
+/*
  * The pen distance from a laid line's left edge to a byte offset of the
  * content's own text, clamped into the line: an offset the line does not hold
  * stands at one of its ends, because a caret that floats past the ink is a caret
@@ -145,6 +186,31 @@ cf_point cf_text_scroll(const cf_text_content *content, const cf_text_line *line
  * when the offset sits past all of them, and zero lines for a walk of none. */
 uint32_t cf_text_line_of(const cf_text_content *content, const cf_text_line *lines, uint32_t count,
                          uint32_t offset);
+
+/*
+ * The cluster boundaries beside a byte offset: `next` answers the first one past the
+ * character standing at `offset`, `prev` the one that opens the character ending at
+ * `offset`. A cluster is what a reader sees as one character - a letter with the
+ * accents written onto it, a family of joined pictures, a flag from two indicator
+ * letters - so these two are what an editor needs to move a caret and to delete: a
+ * step never leaves a mark behind with nothing to sit on.
+ *
+ * The rule is Unicode's (UAX #29), bounded to what a form meets: a carriage return
+ * keeps the line feed after it, a control stands alone, a combining mark, a
+ * variation selector, a skin tone, the keycap sign and a tag character join what
+ * they follow, a zero-width joiner ties a picture to the picture after it, and two
+ * regional indicators make one flag. The classes are read from the block ranges in
+ * src/text/cluster.c rather than the whole property table, so a Hangul syllable
+ * built from jamo still comes apart in more than one step.
+ *
+ * An offset inside a cluster is treated as inside it: both answers land on the
+ * cluster's own boundaries, so a caret a click placed between two pictures moves
+ * whichever way the key goes. Neither answer steps off the buffer - an offset past
+ * the end asks about the last character the text holds, and one at the front is
+ * already a boundary - and a byte that decodes to nothing is a cluster of its own.
+ */
+uint32_t cf_text_next_cluster(cf_string text, uint32_t offset);
+uint32_t cf_text_prev_cluster(cf_string text, uint32_t offset);
 
 /*
  * The bytes a control moves out of the page and back in: what copy, cut and paste
