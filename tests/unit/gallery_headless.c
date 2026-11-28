@@ -1959,19 +1959,26 @@ static void the_keyboard_walks_the_page_and_asks_where_it_stands(void) {
              "reverse Tab walks back and the space bar asks the same way Enter does");
 
     /* Onward from the second chip the ring runs out the rest of the page and comes back round to
-     * its start. Stepping until the count moves is what keeps this about the wrap rather than about
-     * how many controls happen to sit below the chips - a chapter added at the end of the document
-     * lengthens the run without changing the rule. */
+     * its start. Stepping until the keyboard stands on the first control again is what keeps this
+     * about the wrap rather than about how many controls were written below the chips: a chapter
+     * added at either end lengthens the run without changing the rule, and asking every box on the
+     * way would only prove that something down there answers a key. */
+    const uint32_t opener = cf_slot_named(&session, cf_ctx_key(&session, "count"));
+    CF_CHECK(opener != CF_NO_LINK, "the control the walk started on is a box this frame laid");
+
     uint32_t around = 0u;
 
-    while (*click_count(&session) == 1u && around < 24u) {
+    do {
         step(tab_key(false));
-        step(key_down(CF_KEY_ENTER));
         around++;
-    }
+    } while (around < 24u && !cf_focused(&session, cf_node_id(&session, opener)));
 
-    CF_CHECK(around < 24u, "the walk reached a control whose ask the first chapter counts");
-    CF_CHECK(*click_count(&session) == 2u, "a walk off the end of the page returns to its start");
+    CF_CHECK(around < 24u, "a walk off the end of the page returns to its start");
+
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(*click_count(&session) == 2u,
+             "and the box it came back to is the one the first chapter counts");
     CF_CHECK(!cf_frame_takes_text(&session),
              "and the box it stopped on takes the keyboard without asking for one to show");
 
@@ -2659,6 +2666,262 @@ static void a_relation_names_the_box_the_page_carries(void) {
     end_session();
 }
 
+/*
+ * Where this frame laid the box a chapter keyed. A box is found by the key its build was given
+ * rather than by the size or the tone the theme's family states, so a design that moves the square
+ * drives the same control here instead of reporting a hunt that no longer holds.
+ */
+static cf_rect box_keyed(const char *name, bool *found) {
+    *found = false;
+
+    const uint32_t slot = cf_slot_named(&session, cf_ctx_key(&session, name));
+
+    if (slot == CF_NO_LINK) {
+        return (cf_rect){0};
+    }
+
+    const cf_rect *rect = cf_frame_rect(&session, slot);
+
+    if (rect == NULL) {
+        return (cf_rect){0};
+    }
+
+    *found = true;
+    return *rect;
+}
+
+/* The tone the last frame filled that rect with: the resolver's answer for the states the box is
+ * in, which is the only difference between a switch that is on and one that a page only believes
+ * it is. */
+static bool painted_tone(cf_rect rect, cf_color *out) {
+    for (uint32_t i = recorded_count; i > 0u; --i) {
+        const cf_command command = recorded[i - 1u];
+
+        if (command.kind == CF_COMMAND_FILL && fabsf(command.rect.x - rect.x) < 0.5f &&
+            fabsf(command.rect.y - rect.y) < 0.5f &&
+            fabsf(command.rect.width - rect.width) < 0.5f &&
+            fabsf(command.rect.height - rect.height) < 0.5f) {
+            *out = command.color;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool grey_is(cf_color tone, uint8_t value) {
+    return tone.red == value && tone.green == value && tone.blue == value;
+}
+
+/*
+ * Chapter sixteen on the page a person would look at. The square is reached by the key its build
+ * was given, its tone is read out of the stream the frame submitted, and the bit belongs to the
+ * block the driver keeps - the three things the rule separates, checked where they meet. One click,
+ * one key, a box that reports nothing and a box that answers nobody.
+ */
+static void the_switch_the_page_holds_moves_under_both_hands(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_to("mail me", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    bool found = false;
+    const cf_rect mail = box_keyed("mail me", &found);
+    CF_CHECK(found, "the box the build keyed is laid out on the chapter");
+
+    cf_color tone = {0};
+    CF_CHECK(painted_tone(mail, &tone), "and the square is a painted box");
+    CF_CHECK(grey_is(tone, 250u), "off is the card's own tone, not the accent");
+    CF_CHECK(!*switch_held(&session), "and the bit the page holds has not been moved");
+
+    step(press_at(mail.x + mail.width / 2.0f, mail.y + mail.height / 2.0f));
+    step(release_at(mail.x + mail.width / 2.0f, mail.y + mail.height / 2.0f));
+
+    CF_CHECK(*switch_held(&session),
+             "a release that started and ended inside moved the page's bit");
+    const cf_rect lit = box_keyed("mail me", &found);
+    CF_CHECK(painted_tone(lit, &tone), "and the frame that read the bit back filled the square");
+    CF_CHECK(grey_is(tone, 23u), "and it filled it with the accent the theme has for on");
+    CF_CHECK(page_reads("the page heard 1 ask"), "and the box told the page it had moved");
+
+    /* What a reader who cannot see the accent is told about the same box: the name the build
+     * stated, the state the page holds, and an ask - never a value to write into a bit. */
+    ask_the_page();
+
+    const announced *switched = heard_as(CF_ACCESS_CHECKBOX, "Email me when a release lands");
+
+    CF_CHECK(switched != NULL, "a bridge hears the switch by the words its build wrote");
+    CF_CHECK(switched != NULL && (switched->states & (uint32_t)CF_SEMANTIC_CHECKED) != 0u,
+             "and that the bit it carries is on");
+    CF_CHECK(switched != NULL && (switched->actions & (uint32_t)CF_SEMANTIC_ACTIVATE) != 0u,
+             "and the ask the box really takes");
+    CF_CHECK(switched != NULL && (switched->actions & (uint32_t)CF_SEMANTIC_SET_VALUE) == 0u,
+             "and no value a bridge could write into it");
+
+    /* The press booked the keyboard on the square as well, so the key door asks the same box the
+     * hand just left - and the handler cannot tell the two apart. */
+    step(key_down(CF_KEY_ENTER));
+
+    CF_CHECK(!*switch_held(&session), "Enter on the box holding the keyboard flipped the bit back");
+    CF_CHECK(page_reads("the page heard 2 asks"),
+             "and told the page the same way it tells a click");
+
+    const cf_rect quiet = box_keyed("quiet", &found);
+    CF_CHECK(found, "the box declared with nobody to tell is laid out among the others");
+
+    step(press_at(quiet.x + quiet.width / 2.0f, quiet.y + quiet.height / 2.0f));
+    step(release_at(quiet.x + quiet.width / 2.0f, quiet.y + quiet.height / 2.0f));
+
+    CF_CHECK(*switch_unasked(&session), "and a hand still moves its bit");
+    CF_CHECK(painted_tone(quiet, &tone), "and the frame filled that square as well");
+    CF_CHECK(grey_is(tone, 23u), "so the box reads as on for all that nobody was told");
+    CF_CHECK(page_reads("the page heard 2 asks"),
+             "while the count the page keeps stays where it is");
+
+    const cf_rect closed = box_keyed("closed", &found);
+    CF_CHECK(found, "the box the build switched off is laid out with the others");
+    CF_CHECK(painted_tone(closed, &tone), "the switched-off box is painted too");
+    CF_CHECK(grey_is(tone, 229u),
+             "and it wears the tone the theme has for a control nobody reaches");
+
+    step(press_at(closed.x + closed.width / 2.0f, closed.y + closed.height / 2.0f));
+    step(release_at(closed.x + closed.width / 2.0f, closed.y + closed.height / 2.0f));
+
+    CF_CHECK(!*switch_shut(&session), "the pointer asks the switched-off box and moves nothing");
+    CF_CHECK(page_reads("the page heard 2 asks"), "and the ask is not counted as one it heard");
+
+    /* The keyboard's side of the same refusal: a box that answers no hand is out of the ring, so
+     * the Tab that leaves the second square does not stand on it. The walk is then run on until it
+     * comes back round to the control the first chapter counts - stepping until the count moves
+     * keeps this about the skip and the wrap rather than about how many controls sit below this
+     * chapter. */
+    step(tab_key(false));
+
+    const uint32_t shut_slot = cf_slot_named(&session, cf_ctx_key(&session, "closed"));
+    CF_CHECK(shut_slot != CF_NO_LINK, "the switched-off box is laid where the walk would find it");
+    CF_CHECK(!cf_focused(&session, cf_node_id(&session, shut_slot)),
+             "and the ring stepped past a box that answers no hand");
+
+    uint32_t around = 0u;
+
+    while (*click_count(&session) == 0u && around < 24u) {
+        step(key_down(CF_KEY_ENTER));
+        step(tab_key(false));
+        around++;
+    }
+
+    CF_CHECK(around < 24u, "the walk comes round the page instead of stopping on the way");
+    CF_CHECK(*click_count(&session) == 1u, "and the key asked the box the wrapped walk reached");
+    CF_CHECK(!*switch_shut(&session), "while the box that was switched off holds no bit for it");
+
+    end_session();
+}
+
+/*
+ * Chapter seventeen on the page a person would look at. One press moves a bit the build reads, and
+ * the frame that reads it is drawn out of the other table throughout: the square the family states,
+ * the button that family pads, the words the build writes under them and the state a bridge is
+ * handed all change in the one submitted frame, and change back in another. Nothing is reopened
+ * between them, so there is no half-swapped frame for a person to explain.
+ */
+static void the_page_that_changes_its_mind_turns_whole_in_one_frame(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    /* The line under the boxes is what the walk scrolls to: a painted box the viewport has no room
+     * for is culled, so reaching the last row of the chapter is what puts all three of them where a
+     * pointer can be laid and a tone can be read. */
+    if (!reveal_to("built for a light page", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    /* The pointer goes somewhere that answers nothing before the tones are read: a button wears a
+     * different fill under a hand in either system, and which one is being checked should not
+     * depend on where a wheel happened to rest. */
+    step(move_to(current_viewport.x + 4.0f, current_viewport.y + 4.0f));
+
+    bool found = false;
+    const cf_rect swap = box_keyed("other system", &found);
+    CF_CHECK(found, "the box that swaps the page is laid out on its chapter");
+    CF_CHECK(fabsf(swap.width - 20.0f) < 0.5f, "and it is the size the light family states");
+
+    const cf_rect button = box_keyed("press me", &found);
+    CF_CHECK(found, "the button beside it is laid out as well");
+    const float roomy = button.height;
+    cf_color tone = {0};
+    CF_CHECK(painted_tone(button, &tone), "and the frame filled the button");
+    CF_CHECK(grey_is(tone, 23u), "with the accent the light system has for it");
+    CF_CHECK(page_reads("built for a light page on 20-point squares"),
+             "the line under them is written out of the table the frame built from");
+
+    step(press_at(swap.x + swap.width / 2.0f, swap.y + swap.height / 2.0f));
+    step(release_at(swap.x + swap.width / 2.0f, swap.y + swap.height / 2.0f));
+
+    /* Every number below comes off the one frame the release ran: the recorder holds only the last
+     * submitted stream, and the semantic walk reads the last laid frame.
+     * The pointer moves again because the swap reflows the page: a box that was under the hand is
+     * not necessarily the same box now, and a fill read under a press would say nothing about the
+     * theme. */
+    step(move_to(current_viewport.x + 4.0f, current_viewport.y + 4.0f));
+
+    const cf_rect dense = box_keyed("other system", &found);
+    CF_CHECK(found, "the box that was pressed is still the box the page keyed");
+    CF_CHECK(fabsf(dense.width - 16.0f) < 0.5f,
+             "and the frame that heard the press laid it smaller");
+
+    const cf_rect turned = box_keyed("press me", &found);
+    CF_CHECK(found, "and the button is still the button");
+    CF_CHECK(painted_tone(turned, &tone), "which the same frame filled out of the new table");
+    CF_CHECK(grey_is(tone, 250u), "the other way round about the accent");
+    /* The height rather than the width is where a denser pad is visible: the button stands in a
+     * column, so its width is the card's cross axis stretched to and only its main axis is the
+     * label plus the insets the theme stated. */
+    CF_CHECK(fabsf((roomy - turned.height) - 4.0f) < 0.5f,
+             "and four points of padding it never asked to lose");
+    CF_CHECK(page_reads("built for a dark page on 16-point squares"),
+             "while the line written in that same frame reads the new numbers with it");
+
+    /* The other system is held to the same arithmetic as the shipped one, because a page that
+     * changes its mind must not change it into a page nobody can read. The reading is taken off the
+     * table the frame styled from rather than off the page's own paints: a swap that carries a
+     * fill without carrying the tone that reads on it is the mistake the rule exists to catch. */
+    const cf_theme *const other = cf_theme_of(&session);
+    CF_CHECK(other != NULL && cf_contrast(other->ink, other->body.background.value) >= 4.5f,
+             "the other system's ink reads on its card");
+    CF_CHECK(other != NULL && cf_contrast(other->muted, other->page.background.value) >= 4.5f,
+             "and its secondary tone reads on its field");
+    CF_CHECK(other != NULL &&
+                 cf_contrast(other->variants[CF_ROLE_BUTTON].focused.border_color.value,
+                             other->variants[CF_ROLE_BUTTON].base.background.value) >= 3.0f,
+             "the ring a focused button wears stands off the fill it borders");
+    CF_CHECK(other != NULL &&
+                 cf_contrast(other->variants[CF_ROLE_FIELD].focused.caret.value,
+                             other->variants[CF_ROLE_FIELD].base.background.value) >= 3.0f,
+             "and the caret a focused field books stands out in its own well");
+
+    /* The bit belongs to the page and not to the theme, so the box that changed its own paint is
+     * still on when a bridge is asked in the frame it changed in. */
+    ask_the_page();
+
+    const announced *swapped = heard_as(CF_ACCESS_CHECKBOX, "Read the page in the other system");
+    CF_CHECK(swapped != NULL, "a bridge hears the box that changed the page's look");
+    CF_CHECK(swapped != NULL && (swapped->states & (uint32_t)CF_SEMANTIC_CHECKED) != 0u,
+             "and that it is still on, across the change of its own paint");
+
+    step(press_at(dense.x + dense.width / 2.0f, dense.y + dense.height / 2.0f));
+    step(release_at(dense.x + dense.width / 2.0f, dense.y + dense.height / 2.0f));
+
+    const cf_rect back = box_keyed("other system", &found);
+    CF_CHECK(found, "the box is a box on the way back too");
+    CF_CHECK(fabsf(back.width - 20.0f) < 0.5f, "and it wears the first size again");
+    CF_CHECK(page_reads("built for a light page on 20-point squares"),
+             "the line reads whichever table the frame is building from, both ways round");
+
+    end_session();
+}
+
 /* The page is declared from the block its driver handed the run: the faces it
  * measures with, the buffers its fields write into and the line a handler says
  * back all live there. A frame handed nothing instead states no page at all - a
@@ -2726,6 +2989,8 @@ int main(void) {
     CF_RUN(a_bridge_asking_twice_sees_which_boxes_moved);
     CF_RUN(the_boxes_inside_a_live_region_are_reheard_under_their_own_ids);
     CF_RUN(a_relation_names_the_box_the_page_carries);
+    CF_RUN(the_switch_the_page_holds_moves_under_both_hands);
+    CF_RUN(the_page_that_changes_its_mind_turns_whole_in_one_frame);
     CF_RUN(a_page_handed_no_host_states_nothing);
 
     end_sessions();
