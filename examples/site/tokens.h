@@ -11,9 +11,9 @@
  * design system cannot be changed in one place if the number is stated in forty.
  *
  * Nothing here is mutable and nothing here is a global, because this header is
- * included by five translation units that one program links together - the shell
- * and four pages - and a `static` value in a header would be five copies that
- * agree only by accident. The driver fills one `site_view` and hands a pointer to
+ * included by the driver and by every page the one program links, and a `static`
+ * value in a header would be a private copy per unit that agrees only by
+ * accident. The driver fills one `site_view` and hands a pointer to
  * it down, so a page reads the same table the masthead above it read.
  */
 

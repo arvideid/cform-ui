@@ -32,6 +32,19 @@ float line_outer_main(const flex_context *f, const flex_item *items, const flex_
     return total;
 }
 
+/* The same line before the pass gave anything its share of the free space: the
+ * width the content asked for, whatever the container was offered. */
+static float line_hypothetical_outer_main(const flex_context *f, const flex_item *items,
+                                          const flex_line *line) {
+    float total = f->gap_main * (float)(line->count > 1u ? line->count - 1u : 0u);
+
+    for (uint32_t i = line->first; i < line->first + line->count; ++i) {
+        total += items[i].hypothetical_main + items[i].margin_main_start + items[i].margin_main_end;
+    }
+
+    return total;
+}
+
 static flex_context context_of(const layout_ctx *ctx, uint32_t slot, const flex_pass *pass) {
     const cf_style *style = &ctx->tree->styles[slot];
 
@@ -124,9 +137,13 @@ static cf_size flex_resolve(const flex_context *f) {
     collect_lines(f, items, count, lines, &line_count);
 
     /* Growing and shrinking distribute the space a container was given. A box
-     * being measured has none: it reports what its content asks for and the
-     * caller caps that afterwards. */
-    if (!f->measuring) {
+     * being measured with no space to distribute has none: it reports what its
+     * content asks for and the caller caps that afterwards. A box measured with a
+     * main size it was already given is a different question - the item that will
+     * be shrunk into that size wraps its content at the size, so the extent across
+     * the line has to be measured at the size too (§9.9.1) - and only the main
+     * answer below is kept at what the content asked for. */
+    if (!f->measuring || f->main_definite) {
         for (uint32_t l = 0; l < line_count; ++l) {
             grow_line(f, items, &lines[l]);
             shrink_line(f, items, &lines[l]);
@@ -154,10 +171,13 @@ static cf_size flex_resolve(const flex_context *f) {
         /* Max-content asks what the items want together, not what the widest
          * line of a wrapped container becomes: a container that breaks its line
          * at the width it was offered still claims the whole main axis for its
-         * own size, and packs that width's worth of lines across it. */
+         * own size, and packs that width's worth of lines across it. The claim is
+         * read from the hypothetical sizes rather than the resolved ones, because
+         * a line resolved against a definite main size reports the space it was
+         * given, which is the answer the caller is asking the question about. */
         if (f->intrinsic == CF_INTRINSIC_MAX_CONTENT) {
             const flex_line unbroken = {.first = 0u, .count = count};
-            main_extent = line_outer_main(f, items, &unbroken);
+            main_extent = line_hypothetical_outer_main(f, items, &unbroken);
         }
 
         cross_extent += f->gap_cross * (float)(line_count > 1u ? line_count - 1u : 0u);

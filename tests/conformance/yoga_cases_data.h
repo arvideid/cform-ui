@@ -3,7 +3,7 @@
  * Yoga's fixtures as one browser measured them. Regenerate with `python
  * tools/gentest.py`, then clang-format the result, rather than editing by
  * hand. Yoga is MIT and the numbers are its engine's, pixel-snapped in a way
- * cf_layout is not. docs/conformance.md publishes which fixtures could not be
+ * cf_layout is not. The site's status page names which fixtures could not be
  * ported and how the rest scored.
  *
  * A row states the style Yoga was configured with rather than the one CSS

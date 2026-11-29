@@ -3,8 +3,8 @@
 
 Compares the surface tools/api_surface.py prints for the tree against a
 committed baseline under tests/api/, then against the version the header states,
-and reports the smallest bump the diff would be legal under. docs/versioning.md
-owns the words; this owns the check that they are kept.
+and reports the smallest bump the diff would be legal under. The documentation
+site's versioning page owns the words; this owns the check that they are kept.
 
 The classes are not a judgement about how the code looks. They are about what a
 program written against the baseline does when it is rebuilt against the tree:
@@ -12,8 +12,8 @@ source that compiles and runs unchanged, source that compiles and runs changed,
 and source that keeps compiling and stores the wrong number.
 
 Run it
-    python tools/check_api.py                    # gate the tree
-    python tools/check_api.py --baseline tests/api/0.1.0.txt
+    python tools/check_api.py                   # gate the tree against the last release
+    python tools/check_api.py --baseline tests/api/0.1.0.txt   # against an older one
     python tools/check_api.py --probe           # check the classifier itself
 """
 
@@ -26,7 +26,11 @@ import api_surface
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 INCLUDE = ROOT / "include" / "cf"
-DOCS = ROOT / "docs"
+API = ROOT / "tests" / "api"
+
+# The ABI's history table is a row of the site's backend page: the same file a porter reads
+# is the file the gate makes a new number be written into.
+BACKEND_PAGE = ROOT / "examples" / "site" / "page_backend.c"
 
 # Ordered by what a caller owes, with RENUMBER past a MAJOR: a MAJOR is a break
 # someone can read about in release notes and migrate, and a renumbered member is
@@ -173,6 +177,22 @@ def bump_between(before, after):
     return "NONE"
 
 
+def ceiling(before, after):
+    """The most severe diff the bump from `before` to `after` is allowed to carry.
+
+    The site's versioning page: while the major number is `0`, the MINOR is where a break still
+    lives, so below 1.0 a MINOR bump carries what would need a MAJOR above it. A PATCH
+    carries fixes at either side of that line, and a version that did not move carries
+    nothing at all.
+    """
+    allowed = bump_between(before, after)
+
+    if allowed == "MINOR" and after[0] == 0:
+        return "MAJOR"
+
+    return allowed
+
+
 def abi_change(baseline, current):
     """(old, new) for the backend ABI number, when it moved at all."""
     old = baseline.get(("macro", ABI_MACRO))
@@ -181,16 +201,51 @@ def abi_change(baseline, current):
 
 
 def abi_is_documented(new):
-    """Whether docs/backend-abi.md names what the new number added."""
-    path = DOCS / "backend-abi.md"
-    if not path.exists():
+    """Whether the site's backend page carries a history row for the new number.
+
+    A row is `<version> <number> <slot> - <what it is for>`, so the check wants the number
+    standing between a release and a name rather than the digit written anywhere at all.
+    """
+    if not BACKEND_PAGE.exists():
         return False
-    return re.search(r"\b%s\b" % re.escape(str(new).rstrip("u")),
-                     path.read_text(encoding="utf-8")) is not None
+
+    return re.search(r'"\s*[\d.]+\s+%s\s+\w' % re.escape(str(new).rstrip("u")),
+                     BACKEND_PAGE.read_text(encoding="utf-8")) is not None
 
 
-def gate(baseline_path):
+def latest_baseline(stated):
+    """The committed surface this tree ships on top of, or None when there is none.
+
+    The newest baseline the header does not exceed. A higher one describes a version this
+    tree does not claim, and the newest at or below it is the last release that shipped -
+    the site's release page commits a release's own baseline in the same branch that prepares
+    it, which is why a release branch names the previous tag by hand instead.
+    """
+    shipped = [(version_of(path.stem), path) for path in API.glob("*.txt")]
+    at_or_below = [one for one in shipped if one[0]
+                   is not None and one[0] <= stated]
+
+    return max(at_or_below, default=(None, None))[1]
+
+
+def gate(baseline_path=None):
     """0 when the tree may ship under the version it states, 1 when it may not."""
+    stated = tuple(header_version())
+    if len(stated) != 3:
+        print(
+            "check api: include/cf/version.h does not state three numbers", file=sys.stderr)
+        return 1
+
+    if baseline_path is None:
+        baseline_path = latest_baseline(stated)
+        if baseline_path is None:
+            print("check api: no committed baseline at or below %d.%d.%d under tests/api/, so "
+                  "there is nothing to measure this surface against.\n"
+                  "    python tools/api_surface.py -o tests/api/<last-release>.txt\n"
+                  "The site's release page writes that file when it cuts a tag." % stated,
+                  file=sys.stderr)
+            return 1
+
     if not baseline_path.exists():
         print("check api: no baseline at %s. Refresh it with\n"
               "    python tools/api_surface.py -o tests/api/<last-release>.txt\n"
@@ -209,20 +264,20 @@ def gate(baseline_path):
         print("check api: " + str(error), file=sys.stderr)
         return 1
 
-    stated = tuple(header_version())
-    if len(stated) != 3:
-        print(
-            "check api: include/cf/version.h does not state three numbers", file=sys.stderr)
-        return 1
-
     moved = abi_change(before, after)
     if moved and not abi_is_documented(moved[1]):
-        print("check api: %s moved from %s to %s and docs/backend-abi.md names nothing about "
-              "%s. The table is where a backend author learns what to implement." %
+        print("check api: %s moved from %s to %s and examples/site/page_backend.c carries no "
+              "row for %s. Its table is where a backend author learns what to implement." %
               (ABI_MACRO, moved[0], moved[1], moved[1]), file=sys.stderr)
         return 1
 
     level, notes = classify(before, after)
+
+    baseline_version = version_of(baseline_path.stem)
+    if baseline_version is None:
+        print("check api: %s does not name a version, so there is no bump to read the "
+              "diff against." % baseline_path.name, file=sys.stderr)
+        return 1
 
     if level == "RENUMBER":
         print("check api: the public surface renumbers something a caller has already "
@@ -233,7 +288,7 @@ def gate(baseline_path):
               "version bump buys this back.", file=sys.stderr)
         return 1
 
-    allowed = bump_between(version_of(baseline_path.stem), "%d.%d.%d" % stated)
+    allowed = ceiling(baseline_version, stated)
 
     if level != "NONE" and allowed == "NONE":
         print("check api: the surface moved by %s and include/cf/version.h still says the "
@@ -250,22 +305,24 @@ def gate(baseline_path):
         for note in notes:
             print("    " + note, file=sys.stderr)
         print(
-            "check api: docs/versioning.md says what each bump promises.", file=sys.stderr)
+            "check api: the site's versioning page says what each bump promises.",
+            file=sys.stderr)
         return 1
 
     print("check api: %d item(s) over %s, %d.%d.%d carries it (%s)." %
           (len(notes), baseline_path.stem, stated[0], stated[1], stated[2], level))
     if moved:
-        print("check api: the backend ABI moved to %s and docs/backend-abi.md names it." %
-              moved[1])
+        print("check api: the backend ABI moved to %s and the site's backend page has a row "
+              "for it." % moved[1])
     return 0
 
 
 def probe():
-    """The classifier against the two diffs a reviewer cannot be asked to eyeball.
+    """The classifier and the bump rule against the diffs a reviewer cannot eyeball.
 
-    Both are built from the tree's own surface, so the probe is testing the
-    classifier rather than a fixture someone kept in step by hand.
+    The surface cases are built from the tree's own surface, so the probe is testing the
+    classifier rather than a fixture someone kept in step by hand. The bump cases are
+    plain version triples, because what they check is which bump may carry which break.
     """
     text = read_surface()
     if text is None:
@@ -314,13 +371,38 @@ def probe():
     expect("a number taken from below the last is refused",
            base, inserted, "RENUMBER")
 
+    def expect_ceiling(name, before, after, wanted):
+        nonlocal failures
+        got = ceiling(before, after)
+        if got != wanted:
+            print("probe %s: wanted %s, got %s" %
+                  (name, wanted, got), file=sys.stderr)
+            failures += 1
+        else:
+            print("probe %s: %s, as the rule says" % (name, got))
+
+    # The rule the site's versioning page states and the gate has to enforce: below 1.0 the
+    # MINOR is where a break lives, a PATCH never carries one, and a number that did not move
+    # carries nothing.
+    expect_ceiling("a 0.MINOR bump carries a break",
+                   (0, 1, 0), (0, 2, 0), "MAJOR")
+    expect_ceiling("a 0.PATCH bump carries fixes only",
+                   (0, 2, 0), (0, 2, 1), "PATCH")
+    expect_ceiling("a version that did not move carries nothing",
+                   (0, 2, 0), (0, 2, 0), "NONE")
+    expect_ceiling("crossing into 1.0 is a MAJOR bump",
+                   (0, 2, 0), (1, 0, 0), "MAJOR")
+    expect_ceiling("above 1.0 a break needs the major",
+                   (1, 2, 3), (1, 3, 0), "MINOR")
+
     return 1 if failures else 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--baseline", default=str(ROOT / "tests" / "api" / "0.1.0.txt"),
-                        help="the committed surface to compare against")
+    parser.add_argument("--baseline", default=None,
+                        help="the committed surface to compare against (default: the newest "
+                             "tests/api/<version>.txt the stated version does not exceed)")
     parser.add_argument("--probe", action="store_true",
                         help="check the classifier rather than the tree")
     arguments = parser.parse_args()
@@ -328,7 +410,7 @@ def main():
     if arguments.probe:
         return probe()
 
-    return gate(pathlib.Path(arguments.baseline))
+    return gate(pathlib.Path(arguments.baseline) if arguments.baseline else None)
 
 
 if __name__ == "__main__":

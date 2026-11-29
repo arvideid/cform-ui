@@ -63,9 +63,12 @@
 cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view);
 cf_node site_page_concepts(cf_ctx *ctx, const site_view *view);
 cf_node site_page_api(cf_ctx *ctx, const site_view *view);
+cf_node site_page_backend(cf_ctx *ctx, const site_view *view);
 cf_node site_page_versioning(cf_ctx *ctx, const site_view *view);
 cf_node site_page_releases(cf_ctx *ctx, const site_view *view);
 cf_node site_page_principles(cf_ctx *ctx, const site_view *view);
+cf_node site_page_status(cf_ctx *ctx, const site_view *view);
+cf_node site_page_maintenance(cf_ctx *ctx, const site_view *view);
 cf_node site_page_showcase(cf_ctx *ctx, const site_view *view);
 
 #endif

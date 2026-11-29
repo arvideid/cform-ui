@@ -36,6 +36,20 @@
  * ask for rather than a crash. */
 #define ROUTE_BYTES 96
 
+/*
+ * The arena one frame's page is cut from.
+ *
+ * The shell's own number is a megabyte, which is what a window of buttons and labels
+ * needs. This site's biggest page is the API reference: it declares a node for every
+ * public symbol and a panel line for every declaration, so a frame of it is cut from the
+ * styles, the measured runs and the commands of a thousand-odd boxes. A frame whose
+ * scratch runs out is refused rather than half drawn, and a refused frame paints nothing -
+ * the reader would get a page that stops moving under the wheel. Two megabytes is what that
+ * page measures at, and the site's headless tier fails the day a page needs more than the
+ * driver stated here.
+ */
+#define SITE_FRAME_BYTES (2048u * 1024u)
+
 /* The addresses the masthead points at are in pages.h, beside the pages that point at
  * the same places: leaving this document is the driver's business, but the address is
  * not the driver's to invent twice. */
@@ -141,10 +155,13 @@ static void route_key(cf_event *event, void *user_data) {
  * Where the address bar says the reader is.
  *
  * A press writes a route and this reads one back, so the bar is the record rather than
- * the receipt: typing an address, pasting a link, and the back and forward buttons all
- * arrive here instead of needing a listener the frame driver knows nothing about. The
- * test is against what this shell already holds, which is what stops a write and a read
- * of the same route from turning one navigation into two rebuilds.
+ * the receipt. Typing an address and pasting a link arrive here because they bring a new
+ * page with them. A route the tab changed under a page already running arrives on the next
+ * frame this builds, and the idle rule can leave that frame a while away: pressing Back
+ * without touching the canvas keeps the page that was there, which is the gap the
+ * back-button row on the site's status page keeps. The test is against what this shell already
+ * holds, which is what stops a write and a read of the same route from turning one
+ * navigation into two rebuilds.
  *
  * A build with no browser reads nothing and keeps what it has, so a native window stays
  * on the keyboard route and this line costs it a call that answers false. It is handed
@@ -232,7 +249,7 @@ static int dump_semantics(const char *want) {
 
     cf_ctx ctx;
 
-    if (!cf_ctx_init(&ctx, 1024u * 1024u)) {
+    if (!cf_ctx_init(&ctx, SITE_FRAME_BYTES)) {
         fprintf(stderr, "site: no context\n");
         close_view(&view);
         return 1;
@@ -310,7 +327,8 @@ int main(int argc, char **argv) {
                                 .backend = backend,
                                 .theme = cf_theme_default(),
                                 .fonts = &view.faces[SITE_FACE_PROSE],
-                                .clipboard = &clipboard});
+                                .clipboard = &clipboard,
+                                .frame_bytes = SITE_FRAME_BYTES});
 
     /* The run is over, so the faces the driver opened are its own to hand back, and
      * they go before the window: a font belongs to the platform, and the teardown

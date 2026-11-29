@@ -54,8 +54,8 @@
         }
 
         /* Only ever seen with scripting or WebGL2 missing, where the canvas paints
-       nothing: a plain list of the same pages, each linking to the text the
-       repository keeps beside them. */
+       nothing: the site's own navigation as text, plus the two files the repository
+       still keeps as markdown. */
         #fallback {
             max-width: 44rem;
             margin: 0 auto;
@@ -126,6 +126,10 @@
                     title: 'API reference',
                     text: 'Every public symbol, by layer, with the contract one line long.'
                 },
+                '/docs/backend': {
+                    title: 'Writing a backend',
+                    text: 'The eleven slots, what each one may leave NULL, and what the stream is owed.'
+                },
                 '/docs/versioning': {
                     title: 'Versioning',
                     text: 'What a version number promises, and what a CI gate enforces about it.'
@@ -137,6 +141,14 @@
                 '/docs/principles': {
                     title: 'Principles',
                     text: 'The rules the code is written to, and what each one buys.'
+                },
+                '/docs/status': {
+                    title: 'Status',
+                    text: 'What the four tiers prove, what they cannot see, and the gap that blocks an app.'
+                },
+                '/docs/maintenance': {
+                    title: 'Maintenance',
+                    text: 'The gates that answer on every push, and how a report becomes work.'
                 },
                 '/showcase': {
                     title: 'Showcase',
@@ -169,28 +181,28 @@
     <canvas id="canvas" width="1440" height="900" tabindex="0">cform needs a browser with WebGL2.</canvas>
 
     <!--
-    The reach that a drawing cannot have. Every page the site holds is listed here as
-    text, pointing at the markdown or the C the same words live in: a person without
-    WebGL gets somewhere, and a crawler that reads this document gets the site's whole
-    shape instead of one line about a canvas. The repository's own files are published
-    beside the site as plain markdown by the release workflow, under `repo-docs/`.
+    The reach that a drawing cannot have. A person without WebGL gets the site's
+    navigation as text, and the two documents the repository publishes as markdown
+    get linked where they are copied on deploy, under `repo-docs/`. The prose the
+    canvas draws is not mirrored here: it is written once, in the C the site is built
+    from, and this list points at the files that are not prose at all.
   -->
     <noscript>
         <div id="fallback">
             <h1>cform-ui</h1>
             <p>
                 A C UI framework that declares a frame instead of managing widgets: flexbox and
-                grid layout, a text measurer, one command stream, and a backend ABI of ten
+                grid layout, a text measurer, one command stream, and a backend ABI of eleven
                 functions. This documentation is drawn by that framework, so it needs WebAssembly
-                and WebGL2 to appear. Everything it says also lives in the repository as text.
+                and WebGL2 to appear; its words live in the C under `examples/site/`, which is
+                the same source this page runs.
             </p>
             <nav>
                 <ul>
-                    <li><a href="repo-docs/README.md">Getting started and the quickstart</a></li>
-                    <li><a href="repo-docs/principles.md">Principles</a></li>
-                    <li><a href="repo-docs/versioning.md">Versioning</a></li>
-                    <li><a href="repo-docs/releases.md">Releases</a></li>
-                    <li><a href="repo-docs/backend-abi.md">Writing a backend</a></li>
+                    <li><a href="repo-docs/README.md">What the library is and the quickstart</a></li>
+                    <li><a href="repo-docs/bench.md">Benchmarks: what the layout rigs measure</a></li>
+                    <li><a href="https://github.com/arvideid/cform-ui/blob/main/examples/site/">The
+                            documentation source</a></li>
                     <li><a href="releases/">Released versions</a></li>
                     <li><a href="playground/gallery.html">The gallery, running in a tab</a></li>
                     <li><a href="https://github.com/arvideid/cform-ui">The source</a></li>

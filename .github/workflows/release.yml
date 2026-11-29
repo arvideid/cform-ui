@@ -80,21 +80,27 @@ jobs:
       # the bump between the previous release's baseline and this tag's number. A
       # first release has no previous tag to describe, so 0.1.0 - the committed
       # baseline from before the versioning contract - is where the count starts.
+      # Described from the tag's parent, because git describe names the tag it is
+      # shown: asked about the tagged commit it answers with the release being cut,
+      # and a gate measuring a tree against its own baseline passes by construction.
+      # A suffixed tag is excluded for the reason the site's release page gives - an -rc is
+      # not a version anyone depends on - and no step commits the baseline named
+      # 0.3.0-rc1.txt that describing across a candidate would otherwise ask for.
       - name: The surface matches the bump the tag took
         run: |
-          previous="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^@" 2>/dev/null \
-            || echo v0.1.0)"
+          previous="$(git describe --tags --abbrev=0 --exclude '*-*' "${GITHUB_REF_NAME}^" \
+            2>/dev/null || echo v0.1.0)"
           echo "release: gating against tests/api/${previous#v}.txt"
           python3 tools/check_api.py --baseline "tests/api/${previous#v}.txt"
 
-      # docs/releases.md asks for this file in the same commit as the number. Checked
+      # The site's release page asks for this file in the same commit as the number. Checked
       # rather than remembered: a baseline nobody refreshes passes every later
       # release by inheriting the diff it was meant to catch.
       - name: The released surface is committed as a baseline
         run: |
           baseline="tests/api/${{ steps.version.outputs.number }}.txt"
           test -f "$baseline" || {
-            echo "release: $baseline is not committed. docs/releases.md step 3:" >&2
+            echo "release: $baseline is not committed. The site's release page, step 3:" >&2
             echo "    python3 tools/api_surface.py -o $baseline" >&2
             exit 1
           }
@@ -386,7 +392,7 @@ jobs:
           # so the README has to be copied under its own name beside the documents it
           # links to rather than left at the root the bundle does not serve.
           cp README.md public/repo-docs/
-          cp docs/*.md public/repo-docs/
+          cp docs/bench.md public/repo-docs/
           # The three files a canvas cannot be: the release list, the text mirror's
           # index and the sitemap. Generated here rather than committed, because a
           # generated file in the tree is one that disagrees with its generator.
@@ -409,7 +415,7 @@ jobs:
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pages" > /dev/null 2>&1 || {
             echo "GitHub Pages is not enabled for ${GITHUB_REPOSITORY}. In Settings ->" \
-              "Pages, set Source to 'GitHub Actions' - docs/releases.md, step 0."
+              "Pages, set Source to 'GitHub Actions' - the site's release page, step 0."
             exit 1
           }
         env:

@@ -598,8 +598,7 @@ cf_node site_page_api(cf_ctx *ctx, const site_view *view) {
 
     const cf_node out[] = {
         site_link(ctx, view, "to-headers", "The headers themselves", SITE_BLOB "include/cf/"),
-        site_link(ctx, view, "to-backend-docs", "Writing a backend",
-                  SITE_BLOB "docs/backend-abi.md"),
+        site_link(ctx, view, "to-backend-h", "cf/backend.h", SITE_BLOB "include/cf/backend.h"),
     };
 
     /* The layers first, then the ways out: a reader who came for a signature should

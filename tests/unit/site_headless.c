@@ -45,7 +45,10 @@
  * somebody remembering to do it.
  */
 
-#define FRAME_BYTES (1024u * 1024u)
+/* The frame arena the driver states in shell.c. Measured here rather than left to a
+ * default because a page whose declaration does not fit the arena is refused, and a tier
+ * running on a smaller arena would be judging frames that were never laid out. */
+#define FRAME_BYTES (2048u * 1024u)
 #define STORE_BYTES (256u * 1024u)
 #define SEMANTIC_BYTES (128u * 1024u)
 
@@ -215,6 +218,14 @@ static void check_stream(const cf_command *commands, uint32_t count, cf_rect out
     }
 }
 
+/* What every frame owes before anything about it can be read: the pipeline refuses a
+ * frame whose declaration did not fit the arena, and a refused frame paints nothing. A
+ * case that went on judging an empty stream would report a page that does not scroll or
+ * does not answer a link, which is a wrong diagnosis of a page that was never laid. */
+static void frame_was_laid(void) {
+    CF_CHECK(cf_error_message(&session) == NULL, "the frame the pipeline built was not refused");
+}
+
 static void start(cf_size size) {
     if (session_open) {
         cf_ctx_free(&session);
@@ -239,6 +250,7 @@ static void start(cf_size size) {
     cf_command_list list = {0};
     cf_frame_run(&session, build, NULL, size, 1.0f / 60.0f, &list);
     check_stream(list.commands, list.count, viewport);
+    frame_was_laid();
 
     recorder.count = 0u;
     shell_backend.submit(shell_backend.user_data, list.commands, list.count);
@@ -264,6 +276,7 @@ static void frame(void) {
     cf_frame_run(&session, build, NULL, (cf_size){viewport.width, viewport.height}, 1.0f / 60.0f,
                  &list);
     check_stream(list.commands, list.count, viewport);
+    frame_was_laid();
 
     recorder.count = 0u;
     shell_backend.submit(shell_backend.user_data, list.commands, list.count);
@@ -361,6 +374,52 @@ static bool every_line_fits(cf_rect output) {
     return !spilled;
 }
 
+/* The other axis a page can fail on: two lines of prose holding the same space.
+ *
+ * Every block on the site is placed by the layout it asks for, so text that overlaps text
+ * means a box booked less room than its own content measured - the shape a row takes when
+ * it is shrunk to a width and its height is still counted at the width it asked for.
+ * Reading the stream catches that without a screen, because the paint walk lays each line
+ * inside the rect the layout handed it.
+ */
+static bool no_lines_are_painted_on_each_other(void) {
+    bool collided = false;
+
+    for (uint32_t a = 0u; a < recorded_count; ++a) {
+        const cf_command first = recorded[a];
+        if (first.kind != CF_COMMAND_TEXT || first.text.length == 0u) {
+            continue;
+        }
+
+        for (uint32_t b = a + 1u; b < recorded_count; ++b) {
+            const cf_command second = recorded[b];
+            if (second.kind != CF_COMMAND_TEXT || second.text.length == 0u) {
+                continue;
+            }
+
+            /* A shared edge is two lines stacked as a paragraph is; only real
+             * intersection puts one set of words on top of another. */
+            const float across =
+                fminf(first.rect.x + first.rect.width, second.rect.x + second.rect.width) -
+                fmaxf(first.rect.x, second.rect.x);
+            const float down =
+                fminf(first.rect.y + first.rect.height, second.rect.y + second.rect.height) -
+                fmaxf(first.rect.y, second.rect.y);
+
+            if (across > 1.0f && down > 1.0f) {
+                printf("    FAIL two lines share the same space: '%.*s' at %.0f+%.0f %.0f+%.0f "
+                       "over '%.*s' at %.0f+%.0f %.0f+%.0f\n",
+                       (int)first.text.length, first.text.chars, first.rect.x, first.rect.width,
+                       first.rect.y, first.rect.height, (int)second.text.length, second.text.chars,
+                       second.rect.x, second.rect.width, second.rect.y, second.rect.height);
+                collided = true;
+            }
+        }
+    }
+
+    return !collided;
+}
+
 /* Where a line was painted, which is how a case knows where to put its pointer. */
 static cf_rect text_rect(const char *needle, bool *found) {
     for (uint32_t i = 0u; i < recorded_count; ++i) {
@@ -448,6 +507,8 @@ static void every_page_paints_at_every_surface(void) {
             CF_CHECK(lines_in_face(SITE_FACE_EYEBROW) > 0u, "the page states an eyebrow");
             CF_CHECK(every_line_fits(viewport),
                      "no line of the page reaches past its window sideways");
+            CF_CHECK(no_lines_are_painted_on_each_other(),
+                     "no two lines of the page are painted on each other");
 
             end();
         }

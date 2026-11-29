@@ -7,12 +7,18 @@ now refuses - a sentence naming how many functions a backend has to fill, and a 
 whose name appears in no document at all - so the check is derived from the source every
 run rather than remembered by a reviewer.
 
+The documentation site is where that prose lives, and its pages are C. A page is therefore
+checked as a document: the same sentence about a slot count is read whether it is written in
+markdown or inside a string literal, and a link a page hands a reader has to be a file the
+repository still has.
+
 Five rules, each printed as a sentence a stranger can act on:
 
   the numbers    the count of `cf_backend`'s slots and CF_BACKEND_ABI_VERSION, as stated
-                 anywhere in README.md and docs/*.md
-  the links      every relative link a markdown file carries points at something
-  the coverage   every public header is named by at least one document
+                 anywhere in the markdown the repository keeps or in the site's prose
+  the links      every relative link a markdown file carries points at something, and every
+                 repository path a page links to is still in the tree
+  the coverage   every public header is named by at least one piece of prose
   the mirror     every page the text mirror links to is one the deploy publishes
   the pages      the site's prose agrees with the headers it lists, its route table
                  agrees with its navigation table, and no page states a colour,
@@ -39,6 +45,17 @@ RELEASE_JOB = ROOT / ".github" / "workflows" / "release.yml"
 PAGES_TOOL = ROOT / "tools" / "site_pages.py"
 
 PROSE = [ROOT / "README.md"] + sorted(DOCS.glob("*.md"))
+
+# The site's pages hold the words a reader used to find in docs/. A C file is prose here the
+# same way markdown is, and so are the two places its rows and its noscript paragraph are
+# spelled out, because a count stated in a navigation table is a count a reader believes.
+VOICES = PROSE + sorted(SITE.glob("page_*.c")) + [NAV, SHELL]
+
+# The body of one string literal, so a C page is read for what it displays rather than for
+# the code around it. A literal continued on the next line is joined back first: one sentence
+# to a reader, two lines to a scan, which is how a stale count survived in a page this check
+# used to pass.
+DQ = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 errors = []
 
@@ -74,7 +91,8 @@ NUMBER_WORD = {number: word for word, number in WORD_NUMBERS.items()}
 FUNCTION_CLAIM = re.compile(
     r"\b(" + "|".join(WORD_NUMBERS) + r"|\d+)\s+(?:public\s+|backend\s+)?(functions?|slots?)\b")
 ABI_CLAIM = re.compile(r"\bABI\s+(\d+)\b")
-ABI_MACRO_CLAIM = re.compile(r"CF_BACKEND_ABI_VERSION`?\s+(?:is|=|equals)\s+(\d+)\b")
+ABI_MACRO_CLAIM = re.compile(
+    r"CF_BACKEND_ABI_VERSION`?\s+(?:is|=|equals)\s+(\d+)\b")
 
 
 def backend_facts():
@@ -97,15 +115,42 @@ def backend_facts():
     return slots, int(version.group(1))
 
 
+def claims(path):
+    """(line, text) pairs a number can be claimed on.
+
+    Markdown is read line by line, whole. A C page says what its string literals say - its
+    code is another file's business and its comments are addressed to whoever edits it next -
+    and a run of literals split across source lines is joined back into the one sentence a
+    reader is shown. The line reported is where that sentence starts.
+    """
+    lines = path.read_text(encoding="utf-8").splitlines()
+
+    if path.suffix not in (".c", ".h"):
+        return list(enumerate(lines, 1))
+
+    rows = []
+
+    for number, line in enumerate(lines, 1):
+        stripped = line.strip()
+
+        if rows and rows[-1][1].rstrip().endswith('"') and stripped.startswith('"'):
+            rows[-1][1] += " " + stripped
+            continue
+
+        rows.append([number, line])
+
+    return [(number, " ".join(DQ.findall(row))) for number, row in rows]
+
+
 def check_numbers(slots, abi):
     count = len(slots)
     honest = NUMBER_WORD.get(count, str(count))
 
-    for path in PROSE:
+    for path in VOICES:
         if not path.exists():
             continue
 
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for number, line in claims(path):
             where = f"{path.relative_to(ROOT)}:{number}"
 
             for claim in FUNCTION_CLAIM.finditer(line):
@@ -130,6 +175,23 @@ def check_numbers(slots, abi):
 # ---------------------------------------------------------------- the links
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)")
+
+# A page sends a reader to the repository through one macro, so one pattern covers every
+# link out of the canvas - and a path that no longer exists is a 404 on a page nobody will
+# recompile until someone complains.
+BLOB = re.compile(r'SITE_BLOB\s+"([^"]+)"')
+
+
+def check_blob_links():
+    for path in sorted(SITE.glob("page_*.c")) + [NAV]:
+        if not path.exists():
+            continue
+
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for target in BLOB.findall(line):
+                if not (ROOT / target).exists():
+                    fail(f"{path.relative_to(ROOT)}:{number}",
+                         f"links to {target}, which is not in the tree")
 
 
 def check_links():
@@ -158,13 +220,13 @@ def check_links():
 # ------------------------------------------------------------- header coverage
 
 def check_headers(slots):
-    """Every public header named by at least one document.
+    """Every public header named by at least one piece of prose.
 
     cf.h is the umbrella and names nothing a document has to explain, so it is
     exempt by statement rather than by silence.
     """
     said = "\n".join(path.read_text(encoding="utf-8")
-                     for path in PROSE if path.exists())
+                     for path in VOICES if path.exists())
     said += str(slots)
 
     for header in sorted(INCLUDE.glob("*.h")):
@@ -172,7 +234,7 @@ def check_headers(slots):
             continue
 
         if header.name not in said:
-            fail("docs", f"no document names {header.name}; a header nobody describes "
+            fail("docs", f"no prose names {header.name}; a header nobody describes "
                  "is a header a reader cannot find")
 
 
@@ -324,7 +386,8 @@ def mirror_published():
         if "*" in pattern:
             # `docs/*.md` publishes each document under its own name, not under `docs/`:
             # the mirror is flat, and a reader's link is the whole path.
-            names |= {one.name for one in (ROOT / pattern.split("*")[0]).glob("*.md")}
+            names |= {one.name for one in (
+                ROOT / pattern.split("*")[0]).glob("*.md")}
         else:
             names.add(pathlib.Path(pattern).name)
 
@@ -358,6 +421,7 @@ def main():
 
     check_numbers(slots, abi)
     check_links()
+    check_blob_links()
     check_headers(slots)
     check_pages()
     check_api_page()

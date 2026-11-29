@@ -353,6 +353,13 @@ static inline cf_node site_document(cf_ctx *ctx, const site_view *view, const si
      * side while they fit and the column shrinks to the window when they do not. */
     prose.width = CF_PT(DOC_WIDTH);
     prose.max_width = CF_PT(DOC_WIDTH);
+    /* Stated as zero rather than left automatic: an item with no declared minimum
+     * cannot be shrunk below the widest piece of content it holds, and a page's widest
+     * piece is a file name in a table that no line break can split. Left automatic, one
+     * such name keeps the column at its own width on a window narrower than that name,
+     * which is the sideways scroll a phone reader gets. With a floor of zero the column
+     * takes the room the window has and the text inside it breaks. */
+    prose.min_width = CF_PT(0.0f);
     prose.align_items = CF_ALIGN_STRETCH;
 
     const cf_node body =

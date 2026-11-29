@@ -70,7 +70,9 @@ if(CFORM_WITH_SDL_BACKEND)
         site/page_getting_started.c
         site/page_concepts.c
         site/page_api.c
+        site/page_backend.c
         site/page_project.c
+        site/page_status.c
         site/page_showcase.c)
 
     target_link_libraries(site PRIVATE cf_backend_sdl cf_app cf_theme)

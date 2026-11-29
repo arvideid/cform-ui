@@ -2,11 +2,11 @@
  * Concepts: the words this repository uses for its own parts, and what happens
  * between two frames.
  *
- * Both halves are transcriptions of README, which is where they are canonical: the
- * table is README's glossary and the four steps are its pipeline diagram. That is
- * deliberate - a page that invents a second definition of `state` is a page that
- * will be wrong the next time the word is tightened - and it is why this page links
- * back to the file the words came from instead of arguing with it.
+ * The page owns both. The README points here rather than keeping a second list of
+ * the same twelve words, because a definition written in two places is two
+ * definitions and only one of them gets edited. What the page is a transcription
+ * of is the headers: each row says what the source already does, and a word the
+ * code stops meaning is a row this page has to lose.
  */
 #include "pages.h"
 
@@ -103,15 +103,14 @@ cf_node site_page_concepts(cf_ctx *ctx, const site_view *view) {
         site_step(ctx, view, "04", "Draw", "draw",
                   "A backend puts the list on a real surface and reports what happened "
                   "back. One over SDL3 ships here, a headless recorder exists for the "
-                  "tests, and writing your own means filling in a struct of ten "
+                  "tests, and writing your own means filling in a struct of eleven "
                   "functions whose version the shell checks before the first frame.",
                   draw, SITE_COUNT(draw)),
     };
 
     const cf_node reading[] = {
-        site_link(ctx, view, "to-readme-words", "The README glossary", SITE_BLOB "README.md"),
-        site_link(ctx, view, "to-backend-docs", "Writing a backend",
-                  SITE_BLOB "docs/backend-abi.md"),
+        site_link(ctx, view, "to-quickstart", "The README quickstart", SITE_BLOB "README.md"),
+        site_link(ctx, view, "to-backend-h", "cf/backend.h", SITE_BLOB "include/cf/backend.h"),
     };
 
     const cf_node blocks[] = {

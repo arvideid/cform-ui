@@ -175,8 +175,10 @@ set_source_files_properties(unit/gallery_headless.c PROPERTIES
 # driven through one frame at three surfaces, the stream checked for the geometry
 # invariants above and the page checked for the heading it promises. The pages are
 # real translation units rather than a header, so they are compiled in here exactly
-# as examples/ builds them, and the file that answers the address bar on a machine
-# with no browser comes along so the routing fallback is the one the site links.
+# as examples/ builds them - one list per target, and a page added to the table without
+# being added here fails to link rather than going untested. The file that answers the
+# address bar on a machine with no browser comes along so the routing fallback is the
+# one the site links.
 cf_add_layer_test(site_headless unit/site_headless.c
     cf_app cf_widget cf_theme cf_backend_headless cf_base)
 
@@ -184,7 +186,9 @@ target_sources(site_headless PRIVATE
     "${CMAKE_SOURCE_DIR}/examples/site/page_getting_started.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_concepts.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_api.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_backend.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_project.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_status.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_showcase.c"
     "${CMAKE_SOURCE_DIR}/src/backend/sdl/web_nav_none.c")
 

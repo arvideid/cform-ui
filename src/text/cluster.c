@@ -26,7 +26,7 @@ typedef struct codepoint_range {
  * The table is the well-known Mark blocks, not the whole property table: Hangul
  * jamo sequences, the prepending marks of a few right-to-left scripts and the
  * rarer combining blocks are absent, so those still come apart as more than one
- * cluster. docs/backlog.md keeps that gap.
+ * cluster. The site's status page keeps that gap.
  *
  * The rows are in ascending order and do not overlap, which is what the search
  * below assumes: a row written out of order is a block that quietly stops

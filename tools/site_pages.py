@@ -3,14 +3,14 @@
 
 The documentation site is drawn: text a person reads lives in WebGL commands, which a
 crawler cannot index, a browser cannot search with `Ctrl-F`, and a screen reader cannot
-walk. That trade is made deliberately and argued for in docs/maintenance.md - the price
-is paid here, in the three files a text browser can still open.
+walk. That trade is made deliberately and argued for on the site's own maintenance page -
+the price is paid here, in the three files a text browser can still open.
 
   releases/index.html   every published version, its date, its backend ABI number and
                         the features its commits name, read out of releases.json
-  repo-docs/index.html  the repository's markdown, listed by each file's own heading,
-                        so the prose has a page to arrive on rather than only a URL
-                        somebody typed out of a source tree
+  repo-docs/index.html  every page the site holds, listed from its navigation table with
+                        the address that reaches it, beside the markdown the repository
+                        still keeps - so the site has a shape a crawler can be sent to
   sitemap.xml           the URLs that exist as URLs. A route inside a canvas is not a
                         URL, so it is not here; the pages a hash reaches are listed once,
                         as the page that carries them
@@ -31,23 +31,23 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-# The documents a person arrives to read, in the order a reader wants them: what it is,
-# how it is built, how to use it, how to change it. The README is first because it is
-# the one that answers "what is this", and the deploy copies it flat beside the rest.
+# The documents the repository still keeps as markdown, in the order a reader wants them.
+# The prose that used to sit beside them lives on the site now, and is listed from the
+# navigation table rather than from a file that would have to be kept in step with it.
 DOC_ORDER = [
     "README.md",
-    "principles.md",
-    "getting-started.md",
-    "backend-abi.md",
-    "conformance.md",
     "bench.md",
-    "versioning.md",
-    "releases.md",
-    "maintenance.md",
-    "backlog.md",
 ]
 
 HEADING = re.compile(r"^# +(.+)$", re.M)
+
+NAV = ROOT / "examples" / "site" / "nav.h"
+
+# One row of the site's navigation table: the page's words, the address that reaches it and
+# the line the sidebar shows under it. Parsed rather than copied, because the row a page
+# adds to reach itself is the row this index has to know about without a second edit.
+NAV_ROW = re.compile(
+    r'\{SITE_GROUP_(\w+),\s*"([^"]+)",\s*(?:SITE_PREFIX\s+)?"([^"]+)",\s*\n?\s*"([^"]+)"')
 
 
 def page(title, description, base, body):
@@ -117,9 +117,26 @@ def releases_page(releases, base):
         base,
         "<p><a href=\"./\"><strong>cform-ui</strong></a> <small>documentation</small></p>\n"
         "<h1>Releases</h1>\n<p><small>The numbers mean what "
-        "<a href=\"repo-docs/versioning.md\">docs/versioning.md</a> says they mean. "
+        "<a href=\"#/docs/versioning\">the site's versioning page</a> says they mean. "
         "This page is text; the site you land on is drawn.</small></p>\n" + body,
     )
+
+
+def nav_pages():
+    """(route, label, description) for every row the site's table holds."""
+    if not NAV.exists():
+        return []
+
+    prefix = re.search(r'#define\s+SITE_PREFIX\s+"([^"]+)"',
+                       NAV.read_text(encoding="utf-8"))
+    prefix = prefix.group(1) if prefix else "/docs/"
+    rows = []
+
+    for _, label, route, description in NAV_ROW.findall(NAV.read_text(encoding="utf-8")):
+        rows.append((route if route.startswith("/")
+                    else prefix + route, label, description))
+
+    return rows
 
 
 def heading_of(path):
@@ -131,8 +148,14 @@ def heading_of(path):
 
 
 def docs_page(documents, base):
-    """The markdown mirrors, listed by the heading each one carries."""
+    """The site's own pages as a list, beside the markdown mirrors that remain."""
     rows = []
+
+    for route, label, description in nav_pages():
+        rows.append(
+            f"<li><a href=\"#{html.escape(route)}\">{html.escape(label)}</a> "
+            f"&mdash; {html.escape(description)}</li>"
+        )
 
     for document in documents:
         name = document.name
@@ -143,14 +166,15 @@ def docs_page(documents, base):
 
     return page(
         "cform-ui - documentation in text",
-        "The cform-ui documentation as markdown: the design rules, the backend contract, "
-        "the conformance record and the release process.",
+        "The cform-ui documentation site listed as text, page by page, beside the "
+        "benchmarks and the quickstart the repository keeps as markdown.",
         base,
         "<p><a href=\"./\"><strong>cform-ui</strong></a> <small>documentation</small></p>\n"
         "<h1>The documents, as text</h1>\n"
         "<p><small>The site is drawn in cform itself, which is the point and also the "
-        "limit: a canvas is not selectable, searchable or crawled. Everything it links "
-        "to lives here instead, as the files the repository carries.</small></p>\n"
+        "limit: a canvas is not selectable, searchable or crawled. The pages it holds are "
+        "listed below, each at the address the site routes it to; the two documents the "
+        "repository keeps as markdown are linked as files.</small></p>\n"
         "<ul>\n" + "\n".join(rows) + "\n</ul>",
     )
 

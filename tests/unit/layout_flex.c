@@ -577,6 +577,49 @@ static void a_shrunk_item_is_measured_again_at_the_width_it_got(void) {
     CF_NEAR(f.rects[run].height, 9.0f * WRAP_LINE);
 }
 
+/*
+ * The same second measure belongs to the measure pass of a container that was already
+ * handed its main size, because that is how the container above it learns the height to
+ * book. A column asks each of its rows how tall it is; the row answers from a measure
+ * rather than an arrangement, and if that measure shrinks its items without measuring
+ * them again, the row reports the height the words had on one unbroken line. The
+ * following row is then stacked at a height the text it never asked for - prose that
+ * paints on top of prose.
+ */
+static void a_measured_row_reports_the_height_its_shrunk_child_needs(void) {
+    fixture f;
+    cf_style root = cf_style_default();
+    root.width = CF_PX(300.0f);
+    root.height = CF_PX(400.0f);
+    root.direction = CF_DIRECTION_COLUMN;
+    const uint32_t column = begin(&f, root);
+
+    cf_style row = cf_style_default();
+    const uint32_t pair = append(&f, column, row);
+
+    cf_style term = cf_style_default();
+    term.width = CF_PX(120.0f);
+    term.flex_shrink = 0.0f;
+    append(&f, pair, term);
+
+    const uint32_t run = append(&f, pair, cf_style_default());
+    f.measures[run] = measure_wrapping_run;
+
+    /* A second row to be placed after the first: the pair's reported height is what
+     * decides where this one starts, so an under-measured first line hides in the
+     * first row's own box and only shows up as an overlap here. */
+    const uint32_t next = append(&f, column, fixed_box(300.0f, 30.0f));
+
+    arrange_in(&f, 300.0f, 400.0f);
+
+    /* The run is squeezed from the 900 it asked for into the 180 left beside the term,
+     * and five lines of ten are what it needs across that. */
+    CF_NEAR(f.rects[run].width, 180.0f);
+    CF_NEAR(f.rects[run].height, 5.0f * WRAP_LINE);
+    CF_NEAR(f.rects[pair].height, 5.0f * WRAP_LINE);
+    CF_NEAR(f.rects[next].y, 5.0f * WRAP_LINE);
+}
+
 static void padding_and_border_inset_the_content_box(void) {
     fixture f;
     const uint32_t root = begin_box(&f, 200.0f, 100.0f);
@@ -1185,6 +1228,7 @@ int main(void) {
     CF_RUN(a_capped_axis_measures_its_content_at_the_cap);
     CF_RUN(a_clipping_item_shrinks_below_its_min_content);
     CF_RUN(a_shrunk_item_is_measured_again_at_the_width_it_got);
+    CF_RUN(a_measured_row_reports_the_height_its_shrunk_child_needs);
     CF_RUN(a_declared_main_size_still_measures_its_cross_from_the_content);
     CF_RUN(child_percentages_read_the_content_box_inside_the_frame);
     CF_RUN(an_auto_box_keeps_the_width_its_content_cannot_break);

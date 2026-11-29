@@ -230,11 +230,31 @@ uint32_t build_items(const flex_context *f, flex_item *items, uint32_t capacity)
 
 /* §9.2.2 step 5 and §9.6.1: an item whose main size changed since it was
  * measured is measured again, because its content can wrap differently at the
- * size the pass settled on. */
+ * size the pass settled on.
+ *
+ * The same second measure belongs to a measuring pass whose container was handed a
+ * definite main size: the shrink that pass books is the width the item will really be
+ * painted at, and a line's height counted at any other width stacks the prose that
+ * follows on top of the prose before it. It is limited while measuring to content the
+ * engine cannot see inside, because that is where the answer depends on the width at
+ * all - a callback is the only thing that rewraps, and a container settles its own
+ * children in the pass that measured it.
+ *
+ * Re-measuring a container here instead repeats the measure of every level inside it,
+ * which is the difference between a layout that scales and one that does not: 10 000
+ * nested boxes measured 17 ms at this commit and 583 ms with the wider rule. What the
+ * limit leaves open is a nested container shrunk below the width its own pass measured
+ * at, which reports the shorter height; a cache keyed on the second measure is what
+ * would close it, and the site's status page keeps that row. */
 void remeasure_item_cross(const flex_context *f, flex_item *items, uint32_t count) {
+    const cf_measure_fn *callbacks = f->ctx->tree->measures;
+
     for (uint32_t i = 0; i < count; ++i) {
-        if (!f->measuring && items[i].cross_is_auto &&
-            items[i].main != items[i].hypothetical_main) {
+        if (!items[i].cross_is_auto || items[i].main == items[i].hypothetical_main) {
+            continue;
+        }
+
+        if (!f->measuring || (callbacks != NULL && callbacks[items[i].slot] != NULL)) {
             measure_item_cross(f, &items[i]);
         }
     }

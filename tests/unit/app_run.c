@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "cf/app.h"
+#include "cf/build.h"
 
 #include "cform_test.h"
 
@@ -98,8 +99,11 @@ static cf_node named_button(cf_ctx *ctx, void *user_data) {
     box.access = CF_ACCESS_BUTTON;
     box.name = (cf_string){"Send", 4u};
 
+    /* Copied into the frame's arena rather than pointed at from the stack: the
+     * shell reads this tree after the build has returned, when a local array is
+     * already other frames' storage. */
     const cf_node children[] = {box};
-    root.children = children;
+    root.children = cf_children(ctx, children, 1u);
     root.child_count = 1u;
 
     return root;
@@ -129,7 +133,7 @@ static cf_node typed_page(cf_ctx *ctx, void *user_data) {
     button.handlers.pointer = noting_pointer;
 
     const cf_node children[] = {field, button};
-    root.children = children;
+    root.children = cf_children(ctx, children, 2u);
     root.child_count = 2u;
 
     return root;
@@ -159,7 +163,7 @@ static cf_node composing_page(cf_ctx *ctx, void *user_data) {
     next.style.height = CF_PX(20.0f);
 
     const cf_node children[] = {field, next};
-    root.children = children;
+    root.children = cf_children(ctx, children, 2u);
     root.child_count = 2u;
 
     return root;
@@ -178,7 +182,7 @@ static cf_node mixed_page(cf_ctx *ctx, void *user_data) {
     cf_node label = cf_label(ctx, cf_string_of(mixed_value), &split_fonts_stack, CF_COLOR(1, 2, 3));
 
     const cf_node children[] = {label};
-    root.children = children;
+    root.children = cf_children(ctx, children, 1u);
     root.child_count = 1u;
 
     return root;

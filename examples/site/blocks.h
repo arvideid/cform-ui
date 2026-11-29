@@ -11,8 +11,8 @@
  * system is allowed to change. Nothing here names a length, a tone or a radius -
  * they all come out of `site_view`, and that is the seam a gate checks.
  *
- * `static inline` rather than `static` because five translation units include this
- * file into one program: a plain static would be a private copy per unit and a
+ * `static inline` rather than `static` because the driver and every page include
+ * this file into one program: a plain static would be a private copy per unit and a
  * warning about the ones that unit does not call.
  */
 
@@ -464,7 +464,14 @@ static inline cf_node site_grid(cf_ctx *ctx, const cf_node *cards, uint32_t coun
  * holds the width the caller states so every meaning starts on the same edge. The
  * width is a parameter because two tables on this site hold different left columns
  * - a glossary of words and a list of symbols - and the number belongs to what is
- * being listed rather than to the block that lines it up. */
+ * being listed rather than to the block that lines it up.
+ *
+ * The meaning is given no minimum of its own. A meaning that carries a long name -
+ * `tools/check_includes.py`, a header - has one piece no line break can take, and a row
+ * that treats that piece as a floor holds the document column open to it: the page stops
+ * shrinking because one table cell named a file, which is a sideways scrollbar on a
+ * phone. The text walk breaks a run that fits no line where the line runs out, so the
+ * name arrives over two lines rather than past the edge. */
 static inline cf_node site_pair(cf_ctx *ctx, const site_view *view, const char *word,
                                 const char *meaning, float word_width) {
     cf_node term = site_text(ctx, view, SITE_FACE_PROSE, view->prose, word);
@@ -473,6 +480,7 @@ static inline cf_node site_pair(cf_ctx *ctx, const site_view *view, const char *
 
     cf_node aside = site_aside(ctx, view, meaning);
     aside.style.flex_grow = 1.0f;
+    aside.style.min_width = CF_PT(0.0f);
 
     cf_style row = cf_style_default();
     row.column_gap = CF_PT(BLOCK_GAP);

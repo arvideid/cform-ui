@@ -8,7 +8,7 @@
 /*
  * The fixtures the corpus is known not to match, named rather than counted.
  * Each is off by the whole-pixel grade Chrome snapped its answer key to, not a
- * layout rule; docs/conformance.md publishes the score they cost. Naming them
+ * layout rule; the site's status page publishes the score. Naming them
  * instead of asserting a floor is what stops a fixture that starts passing from
  * cancelling one that silently breaks. Closing a difference means deleting its
  * name here and raising the published score in the same commit.

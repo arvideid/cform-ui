@@ -32,11 +32,14 @@ import re
 import subprocess
 import sys
 
+# Where each number a release note cannot restate is kept, so a record that moved can be
+# traced to the file that now holds it. The conformance score and the slot contract live in
+# the documentation site's pages, because that is the one copy of the prose.
 RECORDS = {
-    "docs/conformance.md": "the conformance score",
+    "examples/site/page_status.c": "the conformance score",
     "docs/bench.md": "the bench numbers",
-    "docs/backend-abi.md": "the backend slot contract",
-    "docs/versioning.md": "the versioning contract",
+    "examples/site/page_backend.c": "the backend slot contract",
+    "examples/site/page_project.c": "the versioning contract",
 }
 
 # The type set the commit convention uses, in the order a reader wants them:
@@ -81,8 +84,17 @@ def resolves(revision):
 
 
 def range_of(tag):
-    """The commits this release adds, as (previous, revision range)."""
-    described = git("describe", "--tags", "--abbrev=0", tag + "^@")
+    """The commits this release adds, as (previous, revision range).
+
+    Described from the tag's parent: `git describe` names the tag whose commit it is shown,
+    so asked about the release itself it answers with that release and the range would run
+    from the tag to itself. The parent is the first commit the release adds, and the tag
+    cannot be reached from it. A suffixed tag is skipped for the reason the site's release page
+    gives: a candidate is not a version anyone depends on, so the commits it added still
+    belong to the release that follows.
+    """
+    described = git("describe", "--tags", "--abbrev=0",
+                    "--exclude", "*-*", tag + "^")
 
     if described and described.strip():
         previous = described.strip()
@@ -107,7 +119,8 @@ def commits(revision_range):
         if len(parts) < 3:
             continue
 
-        digest, subject, body = parts[0].strip(), parts[1].strip(), parts[2].strip()
+        digest, subject, body = parts[0].strip(
+        ), parts[1].strip(), parts[2].strip()
         match = COMMIT.match(subject)
         break_line = BREAK_FOOTER.search(body or subject)
 
@@ -140,7 +153,8 @@ def touched(revision_range, wanted):
     notes cover the whole history - has no base to diff against, while the commits it
     walks are exactly the ones whose files moved.
     """
-    listing = git("log", "--name-only", "--pretty=format:", revision_range, "--", wanted)
+    listing = git("log", "--name-only", "--pretty=format:",
+                  revision_range, "--", wanted)
     return bool(listing and listing.strip())
 
 
@@ -155,8 +169,10 @@ def notes_for(tag, previous, revision_range, url):
     # Compare the ABI against what the notes actually start from: the previous release
     # when there is one, the left side of a hand-named range otherwise, and the tagged
     # commit's parent when the range runs from the beginning of the history.
-    left = revision_range.split("..", 1)[0].strip() if ".." in revision_range else ""
-    abi_before, abi_after = abi_at(previous or left or after + "^"), abi_at(after)
+    left = revision_range.split(
+        "..", 1)[0].strip() if ".." in revision_range else ""
+    abi_before, abi_after = abi_at(
+        previous or left or after + "^"), abi_at(after)
 
     lines = ["cform-ui %s" % tag.lstrip("v"), ""]
 
@@ -180,7 +196,8 @@ def notes_for(tag, previous, revision_range, url):
         lines += ["## " + heading, ""]
         for one in group:
             where = "%s: " % one["scope"] if one["scope"] else ""
-            lines.append("- %s%s (`%s`)" % (where, one["subject"], one["short"]))
+            lines.append("- %s%s (`%s`)" %
+                         (where, one["subject"], one["short"]))
         lines.append("")
 
     kinds = {kind for kind, _ in SECTIONS}
@@ -189,17 +206,20 @@ def notes_for(tag, previous, revision_range, url):
     loose = [one for one in listed if one["type"] not in kinds]
     if loose:
         lines += ["## Other", ""]
-        lines += ["- %s (`%s`)" % (one["subject"], one["short"]) for one in loose]
+        lines += ["- %s (`%s`)" % (one["subject"], one["short"])
+                  for one in loose]
         lines.append("")
 
     if abi_before and abi_after and abi_before != abi_after:
         lines += ["## The backend ABI moved", "",
                   "`CF_BACKEND_ABI_VERSION` went from %s to %s. A driver built against "
                   "%s is refused before frame one rather than drawing something wrong; "
-                  "rebuild it, and read what the added slots mean in docs/backend-abi.md."
+                  "rebuild it, and read what the added slots mean on the site's backend "
+                  "page, examples/site/page_backend.c."
                   % (abi_before, abi_after, abi_before), ""]
 
-    records = [what for path, what in RECORDS.items() if touched(revision_range, path)]
+    records = [what for path, what in RECORDS.items()
+               if touched(revision_range, path)]
     if records:
         lines += ["## Records that moved", "",
                   "These files changed in the range these notes cover, so a number that "
@@ -219,7 +239,8 @@ def index(url_base):
     entries = []
 
     for tag in [one for one in listed.splitlines() if VERSION_TAG.match(one)]:
-        stamp = (git("log", "-1", "--date=short", "--format=%cd", tag) or "").strip()
+        stamp = (git("log", "-1", "--date=short",
+                 "--format=%cd", tag) or "").strip()
         # Highlights are what the release brought, which means the range since the
         # tag before it. A release's own commit is one commit on purpose, and a
         # page built from it would show one line for a whole minor.
@@ -241,17 +262,22 @@ def index(url_base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--tag", required=True, help="the tag being released, e.g. v0.2.0")
+    parser.add_argument("--tag", required=True,
+                        help="the tag being released, e.g. v0.2.0")
     parser.add_argument("--notes", help="where to write the release body")
-    parser.add_argument("--index", help="where to write the JSON list of every release")
-    parser.add_argument("--url", default="", help="this tag's page, for the body's link")
-    parser.add_argument("--repo", default="", help="the repository root, for the index links")
+    parser.add_argument(
+        "--index", help="where to write the JSON list of every release")
+    parser.add_argument("--url", default="",
+                        help="this tag's page, for the body's link")
+    parser.add_argument("--repo", default="",
+                        help="the repository root, for the index links")
     parser.add_argument("--range", dest="revision_range", help=""
                         "the commit range to read instead of the one the tags describe")
     arguments = parser.parse_args()
 
     if not VERSION_TAG.match(arguments.tag):
-        print("release notes: %s is not a version tag" % arguments.tag, file=sys.stderr)
+        print("release notes: %s is not a version tag" %
+              arguments.tag, file=sys.stderr)
         return 1
 
     previous = None
