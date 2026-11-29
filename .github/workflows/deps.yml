@@ -30,7 +30,7 @@ jobs:
     continue-on-error: true
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The pins live in two places on purpose: the build names what it compiles
       # against, the workflows name what they install. Both are read here rather than

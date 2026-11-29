@@ -52,10 +52,10 @@ SPREAD_EDGES = {
 }
 
 BOX_DEFAULTS = {
-    "margin": "CF_PX(0.0f)",
-    "padding": "CF_PX(0.0f)",
-    "border": "CF_PX(0.0f)",
-    "inset": "CF_AUTO",
+    "margin": "LEN_PX(0.0f)",
+    "padding": "LEN_PX(0.0f)",
+    "border": "LEN_PX(0.0f)",
+    "inset": "LEN_AUTO",
 }
 
 SIZES = ("width", "height", "min_width", "max_width", "min_height",
@@ -167,7 +167,7 @@ UNSUPPORTED_SUFFIXES = ("MinContent", "FitContent",
 # The size fields that read a keyword; min and max bounds only ever take a
 # scalar, so a keyword setter on them stays counted rather than guessed at.
 KEYWORD_FIELDS = ("width", "height", "flex_basis")
-KEYWORD_SUFFIXES = {"MaxContent": "CF_MAX_CONTENT", "Stretch": "CF_STRETCH"}
+KEYWORD_SUFFIXES = {"MaxContent": "LEN_MAX_CONTENT", "Stretch": "LEN_STRETCH"}
 
 DECL = re.compile(r"YGNodeRef (\w+) = YGNodeNew")
 INSERT = re.compile(r"YGNodeInsertChild\((\w+), (\w+), (\d+)\)")
@@ -200,9 +200,9 @@ def number(value):
 
 def length(kind, text):
     if kind == "percent":
-        return "CF_PERCENT({})".format(text)
+        return "LEN_PERCENT({})".format(text)
     value = number(text)
-    return "CF_PX({})".format(value) if value is not None else None
+    return "LEN_PX({})".format(value) if value is not None else None
 
 
 def resolve(box, physical, default):
@@ -358,7 +358,7 @@ class Fixture:
     def _value(self, setter, text):
         """The literal a setter carries, read through its name's suffix."""
         if setter.endswith("Auto"):
-            return "CF_AUTO"
+            return "LEN_AUTO"
         if setter.endswith("Percent"):
             return length("percent", text)
         for suffix, keyword in KEYWORD_SUFFIXES.items():
@@ -432,8 +432,8 @@ class Fixture:
         width = number(passes[0].group(2))
         height = number(passes[0].group(3))
         self.available = "AVAILABLE({}, {})".format(
-            "CF_PX({})".format(width) if width else "CF_AUTO",
-            "CF_PX({})".format(height) if height else "CF_AUTO")
+            "LEN_PX({})".format(width) if width else "LEN_AUTO",
+            "LEN_PX({})".format(height) if height else "LEN_AUTO")
 
         end = passes[1].start() if len(passes) > 1 else len(body)
         for value, kind, reference in ASSERTION.findall(

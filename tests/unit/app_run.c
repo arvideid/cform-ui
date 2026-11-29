@@ -52,9 +52,10 @@ static float broad_advance(void *font, uint32_t codepoint, uint32_t previous) {
 
 static const cf_text_ops narrow_ops = {fake_metrics, fake_advance, ascii_has_glyph};
 static const cf_text_ops broad_ops = {fake_metrics, broad_advance, fake_has_glyph};
-static const cf_font narrow_font = {.handle = &fake_font_handle, .ops = &narrow_ops};
-static const cf_font broad_font = {.handle = &fake_font_handle, .ops = &broad_ops};
-static const cf_font split_fonts[] = {narrow_font, broad_font};
+/* The faces go into the stack rather than being named beside it: MSVC reads a copy
+ * of a struct object as "initializer is not a constant" and stops the build. */
+static const cf_font split_fonts[] = {{.handle = &fake_font_handle, .ops = &narrow_ops},
+                                      {.handle = &fake_font_handle, .ops = &broad_ops}};
 static const cf_text_stack split_fonts_stack = {.fonts = split_fonts, .count = 2u};
 
 static cf_node counting_box(cf_ctx *ctx, void *user_data) {

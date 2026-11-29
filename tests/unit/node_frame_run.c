@@ -362,8 +362,12 @@ static void a_negative_or_nan_interval_clamps_to_zero(void) {
     cf_frame_run(&ctx, ticking, NULL, (cf_size){200.0f, 100.0f}, -1.0f, &list);
     CF_NEAR(seconds_seen, 0.0f);
 
-    /* IEEE-754 NaN: !(NaN >= 0.0f) is true, so the clamp catches it. */
-    const float nan = 0.0f / 0.0f;
+    /* IEEE-754 NaN: !(NaN >= 0.0f) is true, so the clamp catches it. The divide is
+     * written with a volatile operand rather than as literals because MSVC refuses
+     * a constant division by zero outright; the answer it leaves at run time is the
+     * quiet NaN either way. */
+    volatile float zero = 0.0f;
+    const float nan = zero / zero;
     cf_frame_run(&ctx, ticking, NULL, (cf_size){200.0f, 100.0f}, nan, &list);
     CF_NEAR(seconds_seen, 0.0f);
 

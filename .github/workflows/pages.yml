@@ -1,0 +1,65 @@
+name: Pages
+
+# The deploy runs on a ref that is a branch. The github-pages environment judges a
+# deployment by the ref it arrived on and answers a tag with "not allowed to deploy
+# due to environment protection rules" - a policy no workflow can change, and one
+# the refused job cannot explain, because it never starts. The content is untouched
+# by the move: the bundle is built and gated by the release run, from the tree the
+# tag named, and this workflow only carries it to Pages.
+
+on:
+  # A release run that finished, whatever it concluded: a run whose bench job fell
+  # over still assembled and checked a site, and the download below is what answers
+  # for a run that never got that far.
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "the release run whose bundle to publish, from its URL"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  site:
+    name: Publish the site
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Take the bundle the release run assembled
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.event.inputs.run_id || github.event.workflow_run.id }}
+          name: pages-bundle
+          path: public
+
+      # The release run checked these same names on the same tree, so a gap here is
+      # an artefact that did not survive the handover rather than a missing page.
+      - name: Check the bundle holds what a reader reaches for
+        shell: bash
+        run: |
+          for want in index.html releases/index.html sitemap.xml \
+                      repo-docs/index.html playground/gallery.html releases.json; do
+            test -f "public/$want" || { echo "the bundle has no $want"; exit 1; }
+          done
+
+      - name: Upload Pages artefact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5

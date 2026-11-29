@@ -16,7 +16,7 @@ static const char *const score[] = {
     "Yoga's suite            543 fixtures",
     "portable into cf_style  522",
     "matching                510  (98% of what could be ported, 94% of the suite)",
-    "recorded at             0.2.0, commit 1de38b7, MSYS2 UCRT64 GCC",
+    "recorded at             0.2.1, commit 5b58864, MSYS2 UCRT64 GCC",
 };
 
 static const char *const skipped[] = {"12 fixtures", "9 fixtures"};

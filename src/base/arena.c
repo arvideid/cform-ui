@@ -3,7 +3,17 @@
 
 #include "cf/base.h"
 
-#define ARENA_ALIGNMENT alignof(max_align_t)
+/* Every block the arena hands out has to serve whatever the layers store in
+ * it, so the stride is the widest alignment a plain object can ask for - what
+ * malloc itself promises, and what max_align_t is the standard's name for.
+ * That name is not portable enough to build on: MSVC's C-mode headers do not
+ * declare it, so the bound is stated with the two types that set it. */
+typedef struct {
+    long long widest_integer;
+    long double widest_real;
+} arena_alignment;
+
+#define ARENA_ALIGNMENT alignof(arena_alignment)
 
 static size_t align_up(size_t value, size_t alignment) {
     return (value + alignment - 1) & ~(alignment - 1);

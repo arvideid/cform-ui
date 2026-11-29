@@ -237,10 +237,18 @@ if(CFORM_WITH_SDL_BACKEND)
 
     # A loader finds a DLL beside the binary or on PATH, and the shared libraries
     # this one needs are runtime outputs of the example directory rather than of
-    # the test directory. Linux and macOS get an RPATH from CMake instead.
+    # the test directory. The directory is asked of the targets that own those
+    # libraries instead of being read off CMAKE_RUNTIME_OUTPUT_DIRECTORY: a
+    # multi-config generator writes each configuration into a subdirectory named
+    # after it, so the plain variable names a folder a Visual Studio build never puts
+    # a DLL in, and the tier then dies as an unstartable executable rather than as a
+    # result. Linux and macOS get an RPATH from CMake instead.
     if(WIN32)
+        set(CFORM_SDL_DLL_PATH
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:SDL3::SDL3>"
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:SDL3_ttf::SDL3_ttf>")
         set_tests_properties(text_sdl_font PROPERTIES
-            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+            ENVIRONMENT_MODIFICATION "${CFORM_SDL_DLL_PATH}")
     endif()
 
     # The resource slots are only observable where a device owns bytes, so this
@@ -255,7 +263,7 @@ if(CFORM_WITH_SDL_BACKEND)
 
     if(WIN32)
         set_tests_properties(sdl_lifecycle PROPERTIES
-            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+            ENVIRONMENT_MODIFICATION "${CFORM_SDL_DLL_PATH}")
     endif()
 endif()
 

@@ -326,13 +326,16 @@ cf_node site_page_releases(cf_ctx *ctx, const site_view *view) {
     const cf_node settings = site_section(
         ctx, view, "Once, in the repository settings", "step-zero",
         (cf_node[]){
-            site_p(ctx, view,
-                   "GitHub Pages has to be told that this workflow is its source, and no "
-                   "workflow can change the setting it needs: Settings, Pages, Build and "
-                   "deployment, Source - deploy from a branch first to create the site, then "
-                   "switch it to GitHub Actions. Without it the deploy step fails with a 409 "
-                   "about the build context, and the job says so in words instead of leaving an "
-                   "API error for someone to decode."),
+            site_p(
+                ctx, view,
+                "Two settings live outside the files and no workflow can change either: Pages "
+                "has to say that Actions builds the site - Settings, Pages, Source, GitHub "
+                "Actions - and the github-pages environment has to take the ref the deploy "
+                "arrives on. A tag is refused, so the deploy is its own workflow on the default "
+                "branch while the release run still builds and checks the bundle from the tagged "
+                "tree. A refused deployment leaves no log at all: no steps, one annotation "
+                "naming the protection rules. The release run therefore states what the "
+                "repository says about Pages from a job the environment cannot refuse."),
         },
         1u);
 

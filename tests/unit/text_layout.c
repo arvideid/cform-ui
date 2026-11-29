@@ -27,14 +27,15 @@ static bool mono_has_glyph(void *font, uint32_t codepoint) {
 
 static const cf_text_ops mono_ops = {
     .metrics = mono_metrics, .advance = mono_advance, .has_glyph = mono_has_glyph};
-static const cf_font mono_font = {.handle = NULL, .ops = &mono_ops};
-static const cf_font mono_stack[] = {mono_font};
+/* The face is spelled out inside the stack: MSVC reads a copy of a struct object
+ * as "initializer is not a constant" and stops the build over it. */
+static const cf_font mono_stack[] = {{.handle = NULL, .ops = &mono_ops}};
 
 static const char content_text[] = "aa bb cc";
 
 static cf_text_content content = {
     .stack = {.fonts = mono_stack, .count = 1u},
-    .text = (cf_string){.chars = content_text, .length = 8u},
+    .text = {.chars = content_text, .length = 8u},
 };
 
 /* Slot-indexed like the tree itself: the root measures nothing, the leaf

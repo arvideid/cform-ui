@@ -70,10 +70,14 @@ set(CFORM_BACKEND_ABI_VERSION "${CMAKE_MATCH_1}")
 
 if(NOT cform_check)
     if(CMAKE_SCRIPT_MODE_FILE)
-        # Plain message rather than STATUS: these two lines go into a CI step's
-        # environment file, where a leading "-- " is a variable nobody sets.
-        message("CFORM_VERSION=${CFORM_VERSION}")
-        message("CFORM_BACKEND_ABI_VERSION=${CFORM_BACKEND_ABI_VERSION}")
+        # Echoed rather than messaged. A script-mode message() writes to stderr, so the
+        # caller that appends this output to its environment file would append nothing,
+        # name every artefact for a version nobody read, and still exit zero. -E echo
+        # writes to stdout, and without the leading "-- " a STATUS message adds and a
+        # variable name cannot carry.
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "CFORM_VERSION=${CFORM_VERSION}")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E echo
+            "CFORM_BACKEND_ABI_VERSION=${CFORM_BACKEND_ABI_VERSION}")
     endif()
     return()
 endif()

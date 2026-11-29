@@ -120,9 +120,10 @@ static const cf_text_ops latin_ops = {
     .metrics = mono_metrics, .advance = mono_advance, .has_glyph = latin_has_glyph};
 static const cf_text_ops wide_ops = {
     .metrics = mono_metrics, .advance = wide_advance, .has_glyph = mono_has_glyph};
-static const cf_font latin_font = {.handle = NULL, .ops = &latin_ops};
-static const cf_font wide_font = {.handle = NULL, .ops = &wide_ops};
-static const cf_font mixed_stack[] = {latin_font, wide_font};
+/* The faces are written into the stack instead of named beside it: MSVC reads a
+ * copy of a struct object as "initializer is not a constant" and stops there. */
+static const cf_font mixed_stack[] = {{.handle = NULL, .ops = &latin_ops},
+                                      {.handle = NULL, .ops = &wide_ops}};
 
 /* "ab" the ideograph U+65E5 "c": two fonts across one line. The ideograph closes the
  * literal it starts, or its last byte would swallow the following letter. */

@@ -1,13 +1,10 @@
 #include "layout_case.h"
 
 /* Vocabulary the hand-written corpus uses on top of the row format. */
-#define BOX(each) {CF_PX(each), CF_PX(each), CF_PX(each), CF_PX(each)}
-#define EDGES(left, top, right, bottom) {CF_PX(left), CF_PX(top), CF_PX(right), CF_PX(bottom)}
-#define MARGIN(margin_box, ...)                                                                    \
-    (cf_style) {                                                                                   \
-        .margin = margin_box, __VA_ARGS__                                                          \
-    }
-#define SIZE(box_width, box_height) STYLE(.width = CF_PX(box_width), .height = CF_PX(box_height))
+#define BOX(each) {LEN_PX(each), LEN_PX(each), LEN_PX(each), LEN_PX(each)}
+#define EDGES(left, top, right, bottom) {LEN_PX(left), LEN_PX(top), LEN_PX(right), LEN_PX(bottom)}
+#define MARGIN(margin_box, ...) {.margin = margin_box, __VA_ARGS__}
+#define SIZE(box_width, box_height) STYLE(.width = LEN_PX(box_width), .height = LEN_PX(box_height))
 #define FILL STYLE(.flex_grow = 1.0f)
 #define GROWN(...) STYLE(.flex_grow = 1.0f, __VA_ARGS__)
 #define COLUMN(...) STYLE(.direction = CF_DIRECTION_COLUMN, __VA_ARGS__)
@@ -15,13 +12,14 @@
 #define RELATIVE(...) STYLE(.position = CF_POSITION_RELATIVE, __VA_ARGS__)
 #define GRID(...) STYLE(.display = CF_DISPLAY_GRID, __VA_ARGS__)
 #define CONTENT_BOX(...) STYLE(.box_sizing = CF_BOX_CONTENT, __VA_ARGS__)
-/* A track is minmax(min, max); a fixed one repeats its length in both slots. */
-#define TRACK(min_length, max_length) {(min_length), (max_length)}
+/* A track is minmax(min, max); a fixed one repeats its length in both slots. The
+ * two lengths arrive as brace lists, so they are passed through bare. */
+#define TRACK(min_length, max_length) {min_length, max_length}
 #define TRACKS(...)                                                                                \
     (const cf_track[]) {                                                                           \
         __VA_ARGS__                                                                                \
     }
-#define FIXED(pixels) TRACK(CF_PX(pixels), CF_PX(pixels))
+#define FIXED(pixels) TRACK(LEN_PX(pixels), LEN_PX(pixels))
 
 /*
  * The corpus is the 0.2 layout suite, restated against the flexbox rules, the

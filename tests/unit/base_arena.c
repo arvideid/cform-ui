@@ -13,7 +13,10 @@ static void arena_aligns_every_block_for_any_type(void) {
     void **pointer = cf_alloc(&arena, sizeof(void *));
 
     CF_CHECK(bytes != NULL && number != NULL && pointer != NULL, "three blocks come back");
-    CF_CHECK(((uintptr_t)number % alignof(max_align_t)) == 0, "a block follows an odd-sized one");
+    /* A long double is the widest alignment a plain object asks for, and the one
+     * the arena strides by - stated as the type rather than as max_align_t, which
+     * MSVC's C-mode headers do not declare. */
+    CF_CHECK(((uintptr_t)number % alignof(long double)) == 0, "a block follows an odd-sized one");
     CF_CHECK(((uintptr_t)pointer % alignof(void *)) == 0, "a pointer block is pointer-aligned");
 
     *number = 2.5;

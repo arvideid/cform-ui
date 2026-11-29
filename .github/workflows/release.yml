@@ -18,6 +18,15 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# Every step here is written for bash. The artefacts are packaged on three
+# operating systems, and the Windows runner's default shell is PowerShell, which
+# turns "$GITHUB_ENV" into an empty redirect target and a `for` loop into a syntax
+# error - so a job that passes on Linux and macOS can fail on Windows for a reason
+# that has nothing to do with the package.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The tag is the promise, so the tag is read before anything is built with its
   # name. Each step refuses a different way a release can lie: a number that is
@@ -28,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Tags and history, both: the previous release has to be findable and
           # the tagged commit has to be provably inside main's line.
@@ -52,6 +61,22 @@ jobs:
         run: |
           cmake -DCFORM_EXPECTED_VERSION="${{ steps.version.outputs.number }}" \
             -P cmake/cform_version.cmake --check
+
+      - name: The version script answers where the packaging jobs can read it
+        # The archives, the amalgamated header and the bench logs are each named from
+        # what this output appends to a step's environment. An empty environment is not
+        # an error and a release named `cf_layout-.h` is a release nobody can cite, so
+        # the answer is read back before the jobs that spell it are started.
+        shell: bash
+        run: |
+          out="$(cmake -P cmake/cform_version.cmake)"
+          case "${out}" in
+            CFORM_VERSION=[0-9]*) echo "release: ${out//$'\n'/ }" ;;
+            *)
+              echo "cmake -P cmake/cform_version.cmake wrote ${out:-nothing} on stdout" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Install the toolchain the suite needs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
@@ -130,7 +155,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Read the version the package has to carry
         run: cmake -P cmake/cform_version.cmake >> "$GITHUB_ENV"
@@ -148,15 +173,22 @@ jobs:
         run: cmake --install build --prefix stage --config Release
 
       - name: Check the archive holds what a consumer reads
+        # Searched by name rather than by path: GNUInstallDirs puts the libraries
+        # under lib/ on most systems and under lib/x86_64-linux-gnu on a Debian
+        # one, and a check that spells the directory it prefers is red on the
+        # layout it did not think of. The directories a consumer reads by name are
+        # the ones stated here; where they sit is the platform's choice.
         run: |
           for want in \
-            lib/cmake/cform-ui/cform-ui-config.cmake \
-            lib/cmake/cform-ui/cform-ui-config-version.cmake \
-            lib/cmake/cform-ui/cform-ui-targets.cmake \
-            lib/pkgconfig/cform.pc \
-            include/cf/cf.h \
-            include/cf/version.h; do
-            test -f "stage/$want" || { echo "the installed tree is missing $want"; exit 1; }
+            cform-ui-config.cmake \
+            cform-ui-config-version.cmake \
+            cform-ui-targets.cmake \
+            cform.pc \
+            cf.h \
+            version.h; do
+            found="$(find stage -name "$want" -print -quit)"
+            test -n "$found" || { echo "the installed tree holds no $want"; exit 1; }
+            echo "stage: $found"
           done
 
       - name: Consume the installed tree through find_package
@@ -174,7 +206,7 @@ jobs:
         run: tar -czf "cform-ui-${CFORM_VERSION}-${{ matrix.label }}.tar.gz" -C stage .
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.label }}
           path: cform-ui-${{ env.CFORM_VERSION }}-${{ matrix.label }}.tar.gz
@@ -193,7 +225,7 @@ jobs:
       EMSDK_VERSION: "7.0.0"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Read the version the artefacts are named for
         run: cmake -P cmake/cform_version.cmake >> "$GITHUB_ENV"
@@ -224,7 +256,7 @@ jobs:
           cp build/wasm/amalgam/cf_layout.h "cf_layout-${CFORM_VERSION}.h"
 
       - name: Upload the pages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pages
           path: |
@@ -233,7 +265,7 @@ jobs:
           retention-days: 90
 
       - name: Upload the amalgamated header
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: amalgam
           path: cf_layout-${{ env.CFORM_VERSION }}.h
@@ -258,7 +290,7 @@ jobs:
             label: macos-aarch64
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Read the version the log is named for
         run: cmake -P cmake/cform_version.cmake >> "$GITHUB_ENV"
@@ -286,12 +318,13 @@ jobs:
           cat "$RUNNER_TEMP/header.log" "$RUNNER_TEMP/bench.log" > "bench-${CFORM_VERSION}-${{ matrix.label }}.log"
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-${{ matrix.label }}
           path: bench-${{ env.CFORM_VERSION }}-${{ matrix.label }}.log
-          # A year, not 90 days: the point of keeping these is the next release.
-          retention-days: 365
+          # The repository caps retention and answers a bigger ask with the cap and a
+          # warning: a knob nobody can turn is a line waiting to be believed.
+          retention-days: 90
 
   # The notes come out of the commits, so a release cannot be published without
   # them and cannot describe a change nobody made.
@@ -301,9 +334,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Say what the repository says about Pages
+        # The Pages workflow's deploy is refused before its first step runs when the
+        # github-pages environment will not take the ref it came on, so nothing it
+        # prints can reach a reader. This job has no environment, and the answer needs
+        # the token: an anonymous read of this endpoint is a 404 even for a repository
+        # whose site is live, which is why a stranger's guess is worthless.
+        shell: bash
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pages" > pages.json \
+            || { echo "::warning::GitHub Pages answers nothing for this repository, so the site cannot be published: in Settings -> Pages, set Source to 'GitHub Actions'."; exit 0; }
+          python3 -c "import json;d=json.load(open('pages.json'));print('pages: source',d.get('build_type') or (d.get('source') or {}).get('branch') or 'unknown',', site',d.get('html_url') or 'has no url yet')"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Generate
         run: |
@@ -314,7 +361,7 @@ jobs:
           cat release.md
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: notes
           path: |
@@ -332,7 +379,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download what the release carries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: "{package-*,amalgam,notes,bench-*}"
           path: dist
@@ -342,6 +389,18 @@ jobs:
         shell: bash
         run: |
           test -f dist/release.md || { echo "the notes job produced no release.md"; exit 1; }
+
+          # A release run is finished by re-running it: the bench jobs or the site
+          # bundle can fail after the release is out, and a run that reaches this step
+          # again has to be able to finish. Re-creating a release that already exists
+          # is answered with 422, so the old one is replaced first: the release object
+          # is a rendering of the artefacts, while the tag - the promise itself - is
+          # left exactly where it was, which is why no cleanup-tag is asked for.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release: $GITHUB_REF_NAME already has a release object, replacing it"
+            gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+
           args=(--title "cform-ui $GITHUB_REF_NAME" --notes-file dist/release.md)
 
           # A tag with a suffix is a release to try rather than one to depend on,
@@ -354,29 +413,48 @@ jobs:
           while IFS= read -r asset; do args+=("$asset"); done < <(
             find dist -type f \( -name '*.tar.gz' -o -name 'cf_layout-*.h' \
               -o -name 'bench-*.log' \) | sort)
-          gh release create "$GITHUB_REF_NAME" "${args[@]}"
+          # The repository is named rather than found. This job has no checkout - it
+          # needs no sources, only the artefacts - so there is no git remote for gh to
+          # read its repository off, and gh does not fall back to GITHUB_REPOSITORY
+          # (cli/cli#3556). Without this the step answers at once with "no repository"
+          # and the release is silently not made.
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${args[@]}" \
+            2>&1 | tee publish.log
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Pages is served from this workflow rather than from a branch, so the site a
-  # person reads is the tree one tag named. The markdown travels along as text: a
-  # canvas is not selectable, not searchable and not crawled, and prose that only
-  # exists as pixels is prose nobody can quote or link to.
-  site:
-    name: Publish the site
+      # The report the build jobs carry, for the same reason: what a refused release
+      # says goes to the runner's log, which asks for a session to open, and the person
+      # who has to change a repository setting is often the one who does not.
+      - name: Put the diagnostics where a reader can see them
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          files="$(ls -s *.log 2>/dev/null | tr '\n' ' ' || true)"
+          text="$( { grep -H -A 4 -m 6 -E 'gh:|error|HTTP|release.md' publish.log \
+              || tail -n 15 -q *.log || echo 'no log was written'; } 2>/dev/null \
+            | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-900 || true)"
+          echo "::error::logs: ${files:-none written}"
+          echo "::error::${text:-no line to read}"
+
+  # The bundle is assembled here, on the tree the tag named, so the release's own
+  # gates answer for what the site says: a page that did not build, or a document the
+  # mirror promises but does not carry, fails this run rather than publishing a site
+  # with a blank tab in it. Carrying it to Pages is the Pages workflow's job, on a ref
+  # the github-pages environment will take - a deployment from a tag ref is refused by
+  # its protection rules before any step of the refused job runs.
+  bundle:
+    name: Assemble the site bundle
     needs: [web, notes]
     # A prerelease is something to try, not the documentation to land on.
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download the built pages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: "{pages,notes}"
           path: dist
@@ -407,25 +485,9 @@ jobs:
             test -f "$want" || { echo "the site bundle has no $want"; exit 1; }
           done
 
-      - name: Check the Pages source is set to Actions
-        # A repository still pointed at a branch answers the deploy with a 409 and
-        # a line about the build context. Asked first and answered in plain words,
-        # because no workflow can change the setting it needs.
-        shell: bash
-        run: |
-          gh api "repos/${GITHUB_REPOSITORY}/pages" > /dev/null 2>&1 || {
-            echo "GitHub Pages is not enabled for ${GITHUB_REPOSITORY}. In Settings ->" \
-              "Pages, set Source to 'GitHub Actions' - the site's release page, step 0."
-            exit 1
-          }
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Pages artefact
-        uses: actions/upload-pages-artifact@v3
+      - name: Upload
+        uses: actions/upload-artifact@v7
         with:
+          name: pages-bundle
           path: public
-
-      - name: Deploy
-        id: deployment
-        uses: actions/deploy-pages@v4
+          retention-days: 90

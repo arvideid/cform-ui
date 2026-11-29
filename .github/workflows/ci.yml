@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Pinned: formatting output depends on the clang-format version, and an
       # unpinned runner would drift from the version contributors use locally.
@@ -48,6 +48,23 @@ jobs:
       # the outside, and this step is what makes it visible.
       - name: Version consistency
         run: cmake -P cmake/cform_version.cmake --check
+
+      # The installed-consumer job names the version it asks the package for from what
+      # this script appends to a step's environment, and the release jobs name their
+      # archives the same way. A script-mode message() writes to stderr, so the answer
+      # has to arrive on stdout: an empty environment is not an error, and a run that
+      # configured a package named "" was green until it was read back.
+      - name: The version script answers where a redirect can read it
+        shell: bash
+        run: |
+          out="$(cmake -P cmake/cform_version.cmake)"
+          case "${out}" in
+            CFORM_VERSION=[0-9]*) echo "quality: ${out//$'\n'/ }" ;;
+            *)
+              echo "cmake -P cmake/cform_version.cmake wrote ${out:-nothing} on stdout" >&2
+              exit 1
+              ;;
+          esac
 
       # The classifier runs against the tree's own surface, so a rule nobody can
       # trigger is caught here rather than trusted. Both cases are the ones a
@@ -85,7 +102,7 @@ jobs:
           # headers among them. Hand-written include flags could not name those
           # dependency paths, so backend sources went unanalysed.
           cmake -S . -B build-tidy -DCMAKE_BUILD_TYPE=Debug \
-            -DCFORM_BUILD_TESTS=ON -DCFORM_WITH_SDL_BACKEND=ON
+            -DCFORM_BUILD_TESTS=ON -DCFORM_WITH_SDL_BACKEND=ON 2>&1 | tee tidy.log
           # The amalgamated case includes a header the build generates before it
           # compiles, so it is skipped here; the same declarations are read
           # through every other unit that includes cf/. The installed-consumer
@@ -95,7 +112,30 @@ jobs:
           # fallback would miss the cf/ include path.
           mapfile -t sources < <(git ls-files 'src/*/*.c' 'tests/*/*.c' \
             | grep -Ev '^tests/(unit/layout_amalgamated\.c|consumer/)')
-          clang-tidy --quiet -p build-tidy --warnings-as-errors='*' "${sources[@]}"
+          clang-tidy --quiet -p build-tidy --warnings-as-errors='*' "${sources[@]}" \
+            2>&1 | tee -a tidy.log
+
+      # What the gate saw, in the one channel a reader without a session on the
+      # repository can open: the runner's log asks for a sign-in and the job
+      # summary is rendered by script, while an annotation comes back from the
+      # public API. A red tick stating only "exit code 1" names no rule.
+      - name: Put the diagnostics where a reader can see them
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          # Nothing in a report may fail on its own. The step runs under -e, and a grep
+          # that matched nothing used to abort it before the message was written, which
+          # leaves a run with two exit codes and no text - the exact state this step
+          # exists to prevent. So each line ends in an answer: the log inventory first,
+          # because a step that wrote no log and one whose log held no error keyword
+          # look identical otherwise, then the lines that matched or the tail of what
+          # is there.
+          files="$(ls -s *.log 2>/dev/null | tr '\n' ' ' || true)"
+          text="$( { grep -H -A 2 -m 6 -E 'error:|error [A-Z]+[0-9]+|warning:|CMake Error' *.log \
+              || tail -n 15 -q *.log || echo 'no log was written'; } 2>/dev/null \
+            | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-900 || true)"
+          echo "::error::logs: ${files:-none written}"
+          echo "::error::${text:-no line to read}"
 
   build:
     name: ${{ matrix.os }} · ${{ matrix.type }}
@@ -108,20 +148,49 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      # SDL3's own summary refuses to configure a unix system where it can find
+      # neither X11 nor Wayland, because a library that cannot open a window is not
+      # the library anyone meant to build. The libraries belong to the platform, so
+      # they are installed rather than argued with: the switch SDL offers instead,
+      # SDL_UNIX_CONSOLE_BUILD, buys a green job by not compiling the desktop video
+      # backend on the one operating system that has a desktop to compile it for.
+      - name: Install the desktop libraries SDL3 looks for
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev \
+            libdbus-1-dev libudev-dev libasound2-dev
 
       - name: Configure
         # The SDL backend and the examples compile on all three operating
         # systems: the backend is where the draw path lives, and an example is
         # a build-time proof a layer stays standalone. Only the compile is
         # checked - a window is what a human looks at.
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCFORM_BUILD_TESTS=ON -DCFORM_BUILD_EXAMPLES=ON -DCFORM_WITH_SDL_BACKEND=ON
+        #
+        # Teed rather than redirected so the step still reads on the console and
+        # the failure step below has a file to quote: a gate that fails with
+        # "exit code 1" and no error text is a gate nobody outside the repository
+        # can act on, because the runner's own log asks for a session to read.
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE="${{ matrix.type }}" \
+            -DCFORM_BUILD_TESTS=ON -DCFORM_BUILD_EXAMPLES=ON -DCFORM_WITH_SDL_BACKEND=ON \
+            2>&1 | tee configure.log
 
       - name: Build
-        run: cmake --build build --config ${{ matrix.type }} --parallel
+        shell: bash
+        run: |
+          cmake --build build --config "${{ matrix.type }}" --parallel 2>&1 | tee build.log
 
       - name: Test
-        run: ctest --test-dir build --build-config ${{ matrix.type }} --output-on-failure -LE bench
+        shell: bash
+        run: |
+          ctest --test-dir build --build-config "${{ matrix.type }}" --output-on-failure \
+            -LE bench 2>&1 | tee test.log
 
       # The floors a project outside this repository consumes: the archives,
       # the headers and both discovery files have to land, and an interface that
@@ -143,12 +212,32 @@ jobs:
             | tee "bench-${{ matrix.os }}-${{ matrix.type }}.log"
 
       - name: Archive bench log
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-${{ matrix.os }}-${{ matrix.type }}
           path: bench-${{ matrix.os }}-${{ matrix.type }}.log
           retention-days: 90
           if-no-files-found: error
+
+      - name: Put the diagnostics where a reader can see them
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          files="$(ls -s *.log 2>/dev/null | tr '\n' ' ' || true)"
+          # Which names broke, stated on its own line: ctest prints the list under a
+          # heading at the end of its run, and a reader given nine hundred characters
+          # spends them on the first log alphabetically if the list shares the line with
+          # the compiler tails.
+          named="$( { grep -A 12 -m 1 'The following tests FAILED' test.log; } 2>/dev/null \
+            | tr -d '\r' | tr '\n' ' ' | cut -c1-500 || true)"
+          if [ -n "${named:-}" ]; then
+            echo "::error::failing tests: ${named}"
+          fi
+          text="$( { grep -H -A 4 -m 6 -E 'error:|error [A-Z]+[0-9]+|fatal|FAILED|undefined reference|CMake Error' *.log \
+              || tail -n 15 -q *.log || echo 'no log was written'; } 2>/dev/null \
+            | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-900 || true)"
+          echo "::error::logs: ${files:-none written}"
+          echo "::error::${text:-no line to read}"
 
   # GCC and Clang are the only toolchains with the ASan/UBSan pair, so this is
   # one Linux job rather than a matrix row that would have to be excluded
@@ -158,12 +247,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install clang
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang
+          # Ubuntu ships the compiler without its sanitizer runtime, and the link
+          # step below cannot find libclang_rt.asan without it - the package is
+          # named after the major version the runner installed, so it is read back
+          # from the compiler rather than pinned to one runner image.
+          major="$(clang --version | sed -n 's/.*clang version \([0-9][0-9]*\).*/\1/p')"
+          sudo apt-get install -y --no-install-recommends "libclang-rt-${major}-dev"
 
       - name: Configure
         run: |
@@ -172,13 +267,36 @@ jobs:
           # run their allocation through the SDL backend.
           cmake -S . -B build-san -G Ninja -DCMAKE_C_COMPILER=clang \
             -DCMAKE_BUILD_TYPE=Debug -DCFORM_BUILD_TESTS=ON \
-            -DCFORM_WITH_SANITIZERS=ON -DCFORM_WITH_SDL_BACKEND=ON
+            -DCFORM_WITH_SANITIZERS=ON -DCFORM_WITH_SDL_BACKEND=ON \
+            2>&1 | tee configure.log
 
       - name: Build
-        run: cmake --build build-san --parallel
+        run: cmake --build build-san --parallel 2>&1 | tee build.log
 
       - name: Test
-        run: ctest --test-dir build-san --output-on-failure -LE bench
+        shell: bash
+        run: |
+          ctest --test-dir build-san --output-on-failure -LE bench 2>&1 | tee test.log
+
+      # The same reason as in the build job: what the sanitizer configure said is
+      # written into the runner's log, which a reader without a session cannot
+      # open - and the runtime package the link test needs is exactly the kind of
+      # thing a runner image changes underneath.
+      - name: Put the diagnostics where a reader can see them
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          files="$(ls -s *.log 2>/dev/null | tr '\n' ' ' || true)"
+          named="$( { grep -A 12 -m 1 'The following tests FAILED' test.log; } 2>/dev/null \
+            | tr -d '\r' | tr '\n' ' ' | cut -c1-500 || true)"
+          if [ -n "${named:-}" ]; then
+            echo "::error::failing tests: ${named}"
+          fi
+          text="$( { grep -H -A 4 -m 6 -E 'error:|error [A-Z]+[0-9]+|runtime error|SUMMARY:|CMake Error' *.log \
+              || tail -n 15 -q *.log || echo 'no log was written'; } 2>/dev/null \
+            | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-900 || true)"
+          echo "::error::logs: ${files:-none written}"
+          echo "::error::${text:-no line to read}"
 
   # Installing is not the same as being consumable: a package whose discovery
   # files name a build-tree path or a configure-time prefix fails on the
@@ -191,14 +309,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install pkg-config
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config
 
       - name: Install into an overridden prefix
         run: |
+          # Built before it is installed: an install rule copies what the build left
+          # behind, so a tree that was only configured has no archive to place and the
+          # step fails on a missing file rather than on anything the package got wrong.
           cmake -S . -B build-pkg -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-pkg --parallel
           cmake --install build-pkg --prefix "$PWD/stage"
 
       - name: Read the version the package has to carry
@@ -233,12 +355,48 @@ jobs:
 
       - name: Consume through pkg-config
         run: |
-          export PKG_CONFIG_PATH="$GITHUB_WORKSPACE/stage/lib/pkgconfig"
-          pkg-config --exists --print-errors "cform >= $CFORM_VERSION"
-          cc tests/consumer/main.c $(pkg-config --cflags --libs cform) \
-            -DCFORM_UI_VERSION_AT_COMPILE="'$CFORM_VERSION'" \
-            -o build-consumer-pc
-          ./build-consumer-pc
+          # Found rather than assumed: GNUInstallDirs puts the file under
+          # lib/x86_64-linux-gnu/pkgconfig on Debian and under lib/pkgconfig
+          # elsewhere, and a path named for one platform fails on the other. The rest
+          # is braced and teed as one body: the report step below reads this log, and a
+          # route that dies at its first command has to leave the same evidence as one
+          # that dies at its last. The installed file is printed because a relocatable
+          # prefix is exactly the thing that reads correctly on the machine that
+          # configured it and resolves to nothing on the one that consumes it.
+          # pipefail carries the body's status out of the pipeline, so what is gated
+          # does not change - only what a reader gets to see.
+          {
+            pcfile="$(find "$GITHUB_WORKSPACE/stage" -name cform.pc -print -quit)"
+            test -n "$pcfile" || {
+              echo "no cform.pc was installed under $GITHUB_WORKSPACE/stage"
+              exit 1
+            }
+            cat "$pcfile"
+            export PKG_CONFIG_PATH="$(dirname "$pcfile")"
+            pkg-config --exists --print-errors "cform >= $CFORM_VERSION"
+            flags="$(pkg-config --cflags --libs cform)"
+            echo "pkg-config answers: $flags"
+            # The quotes the macro needs are double ones, and they have to survive the
+            # shell to reach the source: single ones stay in the argument, so the
+            # expansion is the character constant '0.2.1' and the strcmp that checks
+            # the version compares a pointer against an integer.
+            cc tests/consumer/main.c $flags -DCFORM_UI_VERSION_AT_COMPILE="\"$CFORM_VERSION\"" \
+              -o build-consumer-pc
+            ./build-consumer-pc
+          } 2>&1 | tee pkgconfig.log
+
+      # The same report as the build job's: a step that fails while reporting leaves
+      # an exit code where the reason should be, so nothing in it may fail either.
+      - name: Put the diagnostics where a reader can see them
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          files="$(ls -s *.log 2>/dev/null | tr '\n' ' ' || true)"
+          text="$( { grep -H -A 4 -m 6 -E 'error:|error [A-Z]+[0-9]+|undefined reference|No such file|not found' *.log \
+              || tail -n 15 -q *.log || echo 'no log was written'; } 2>/dev/null \
+            | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-900 || true)"
+          echo "::error::logs: ${files:-none written}"
+          echo "::error::${text:-no line to read}"
 
   # The browser is part of the reach claim, and the gallery in a tab is the same
   # source through the same backend, so the WebAssembly compile is a gate and not
@@ -251,7 +409,7 @@ jobs:
       EMSDK_VERSION: "7.0.0"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Emscripten
         run: |

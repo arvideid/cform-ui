@@ -38,6 +38,21 @@ BACKEND_PAGE = ROOT / "examples" / "site" / "page_backend.c"
 LEVELS = ("NONE", "PATCH", "MINOR", "MAJOR", "RENUMBER")
 ABI_MACRO = "CF_BACKEND_ABI_VERSION"
 
+# version.h's own numbers state the bump rather than earn it, so they are not part of the
+# surface a caller compiles against. Gating them would price every release as a MAJOR: the
+# gate runs on the tagged tree against the previous release's baseline, and a tag that is not
+# the baseline's version has necessarily rewritten these four. That the numbers agree with
+# each other is cmake/cform_version.cmake's gate, which runs on every push and reads the same
+# header - so nothing is left unchecked here, only unchecked twice.
+VERSION_MACROS = ("CF_VERSION_MAJOR", "CF_VERSION_MINOR", "CF_VERSION_PATCH",
+                  "CF_VERSION_STRING")
+
+
+def is_version_macro(key):
+    kind, name = key
+
+    return kind == "macro" and name in VERSION_MACROS
+
 
 def read_surface():
     """The tree's own surface, or None with a message when a header is unreadable."""
@@ -99,6 +114,8 @@ def classify(baseline, current):
 
     for key in sorted(set(baseline) & set(current)):
         kind, name = key
+        if is_version_macro(key):
+            continue
         if baseline[key] == current[key]:
             continue
 
@@ -114,6 +131,8 @@ def classify(baseline, current):
 
     for key in sorted(set(baseline) - set(current)):
         kind, name = key
+        if is_version_macro(key):
+            continue
         notes.append(
             "%s %s is gone, which a caller cannot compile past" % (kind, name))
         raise_to("MAJOR")
@@ -122,6 +141,8 @@ def classify(baseline, current):
 
     for key in sorted(set(current) - set(baseline)):
         kind, name = key
+        if is_version_macro(key):
+            continue
         if kind == "value":
             added_by_enum.setdefault(
                 enum_of(name), []).append(number(current[key]))
@@ -370,6 +391,19 @@ def probe():
     inserted[("value", "cf_length_kind.CF_LENGTH_EARLY")] = "1"
     expect("a number taken from below the last is refused",
            base, inserted, "RENUMBER")
+
+    # The case a release commit is made of: the tag's tree differs from the last release's
+    # baseline in these macros and in nothing else, and a gate that called that a break would
+    # refuse every tag it is asked about.
+    reversioned = dict(base)
+    stated = ("macro", "CF_VERSION_STRING")
+    if stated not in reversioned:
+        print("probe: CF_VERSION_STRING is not in the surface, so the release probe proves "
+              "nothing", file=sys.stderr)
+        return 1
+    reversioned[stated] = '"9.9.9"' if reversioned[stated] != '"9.9.9"' else '"8.8.8"'
+    expect("a release's own version numbers are not a surface change",
+           base, reversioned, "NONE")
 
     def expect_ceiling(name, before, after, wanted):
         nonlocal failures

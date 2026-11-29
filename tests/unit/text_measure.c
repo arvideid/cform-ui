@@ -25,8 +25,9 @@ static bool mono_has_glyph(void *font, uint32_t codepoint) {
 
 static const cf_text_ops mono_ops = {
     .metrics = mono_metrics, .advance = mono_advance, .has_glyph = mono_has_glyph};
-static const cf_font mono_font = {.handle = NULL, .ops = &mono_ops};
-static const cf_font mono_stack[] = {mono_font};
+/* A stack writes its faces out rather than naming them first: MSVC reads a copy
+ * of a struct object as "initializer is not a constant" and stops the build. */
+static const cf_font mono_stack[] = {{.handle = NULL, .ops = &mono_ops}};
 
 /* AV sits tight: the pair costs four less than its glyphs. */
 static float kerned_advance(void *font, uint32_t codepoint, uint32_t previous) {
@@ -36,8 +37,7 @@ static float kerned_advance(void *font, uint32_t codepoint, uint32_t previous) {
 
 static const cf_text_ops kerned_ops = {
     .metrics = mono_metrics, .advance = kerned_advance, .has_glyph = mono_has_glyph};
-static const cf_font kerned_font = {.handle = NULL, .ops = &kerned_ops};
-static const cf_font kerned_stack[] = {kerned_font};
+static const cf_font kerned_stack[] = {{.handle = NULL, .ops = &kerned_ops}};
 
 /* The primary draws latin alone; the fallback answers for the rest at eight
  * points, so a switch shows up in the width. */
@@ -57,10 +57,9 @@ static const cf_text_ops latin_ops = {
     .metrics = mono_metrics, .advance = mono_advance, .has_glyph = latin_has_glyph};
 static const cf_text_ops wide_ops = {
     .metrics = mono_metrics, .advance = wide_advance, .has_glyph = mono_has_glyph};
-static const cf_font latin_font = {.handle = NULL, .ops = &latin_ops};
-static const cf_font wide_font = {.handle = NULL, .ops = &wide_ops};
-static const cf_font fallback_stack[] = {latin_font, wide_font};
-static const cf_font wide_stack[] = {wide_font};
+static const cf_font fallback_stack[] = {{.handle = NULL, .ops = &latin_ops},
+                                         {.handle = NULL, .ops = &wide_ops}};
+static const cf_font wide_stack[] = {{.handle = NULL, .ops = &wide_ops}};
 
 /* A face that draws the capital A and nothing else. Stacked over the kerned one it
  * splits an AV pair across an edge, which is the only way to ask whether a font
@@ -72,8 +71,8 @@ static bool only_a_has_glyph(void *font, uint32_t codepoint) {
 
 static const cf_text_ops only_a_ops = {
     .metrics = mono_metrics, .advance = mono_advance, .has_glyph = only_a_has_glyph};
-static const cf_font only_a_font = {.handle = NULL, .ops = &only_a_ops};
-static const cf_font kerning_stack[] = {only_a_font, kerned_font};
+static const cf_font kerning_stack[] = {{.handle = NULL, .ops = &only_a_ops},
+                                        {.handle = NULL, .ops = &kerned_ops}};
 
 static cf_text_content content_of(cf_string text) {
     return (cf_text_content){.stack = {.fonts = mono_stack, .count = 1u}, .text = text};

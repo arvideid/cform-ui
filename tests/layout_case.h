@@ -37,16 +37,28 @@
  */
 #define RECT_TOLERANCE 0.5f
 
-#define ZERO_BOX {CF_PX(0.0f), CF_PX(0.0f), CF_PX(0.0f), CF_PX(0.0f)}
-#define SIDES(left, top, right, bottom) {(left), (top), (right), (bottom)}
-#define RECT(x, y, width, height)                                                                  \
-    (cf_rect) {                                                                                    \
-        (x), (y), (width), (height)                                                                \
-    }
-#define AVAILABLE(offer_width, offer_height)                                                       \
-    (cf_available) {                                                                               \
-        .width = (offer_width), .height = (offer_height)                                           \
-    }
+/*
+ * A corpus row is data with static storage duration, and MSVC's C compiler reads a
+ * compound literal in such an initializer as "not a constant" and stops the build.
+ * The row macros therefore hand back a brace list, which every compiler folds into
+ * the table, and a tagged length arrives as a LEN_* spelling of the two fields
+ * cf_length declares. The price is that a row macro can only initialize: code that
+ * wants a length as an expression still reaches for CF_PX.
+ */
+#define LEN_PX(points) {.kind = CF_LENGTH_PX, .value = (points)}
+#define LEN_AUTO {.kind = CF_LENGTH_AUTO, .value = 0.0f}
+#define LEN_PERCENT(portion) {.kind = CF_LENGTH_PERCENT, .value = (portion)}
+#define LEN_FR(shares) {.kind = CF_LENGTH_FR, .value = (shares)}
+#define LEN_MAX_CONTENT {.kind = CF_LENGTH_MAX_CONTENT, .value = 0.0f}
+#define LEN_STRETCH {.kind = CF_LENGTH_STRETCH, .value = 0.0f}
+
+#define ZERO_BOX {LEN_PX(0.0f), LEN_PX(0.0f), LEN_PX(0.0f), LEN_PX(0.0f)}
+/* The row macros take a brace list for a length, so they pass the argument on
+ * without wrapping it in parentheses: a brace group inside parentheses is not an
+ * initializer any more. */
+#define SIDES(left, top, right, bottom) {left, top, right, bottom}
+#define RECT(x, y, width, height) {(x), (y), (width), (height)}
+#define AVAILABLE(offer_width, offer_height) {.width = offer_width, .height = offer_height}
 
 /*
  * A style as it reads after cf_style_default(), whose margins of 0 rather than
@@ -56,10 +68,7 @@
  * directly and a row that wants no shrink does not override a default hidden
  * behind the macro.
  */
-#define STYLE(...)                                                                                 \
-    (cf_style) {                                                                                   \
-        .margin = ZERO_BOX, __VA_ARGS__                                                            \
-    }
+#define STYLE(...) {.margin = ZERO_BOX, __VA_ARGS__}
 
 /*
  * A row from the Yoga corpus states every declaration that node carries,
@@ -69,10 +78,7 @@
  * is read against the reference engine's configuration rather than this
  * engine's.
  */
-#define YOGA_STYLE(...)                                                                            \
-    (cf_style) {                                                                                   \
-        __VA_ARGS__                                                                                \
-    }
+#define YOGA_STYLE(...) {__VA_ARGS__}
 
 /* One node of a case and the border box the pass owes it. */
 typedef struct case_node {

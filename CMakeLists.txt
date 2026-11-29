@@ -354,6 +354,14 @@ install(FILES
 # from where the installed file sits, so moving the tree under it - a vendored
 # install, an unpacked archive somewhere else - keeps the file answering without
 # being reconfigured.
+#
+# How far that is up belongs to GNUInstallDirs rather than to a guess: lib/pkgconfig
+# is two levels, Debian's multiarch lib/x86_64-linux-gnu/pkgconfig is three. Assumed
+# two on a multiarch distro, the file answered a consumer with <prefix>/lib/include
+# for its headers and a library directory that held nothing.
+file(RELATIVE_PATH CFORM_PC_PREFIX "${CMAKE_INSTALL_FULL_LIBDIR}/pkgconfig"
+     "${CMAKE_INSTALL_PREFIX}")
+
 configure_file(cmake/cform.pc.in "${CMAKE_CURRENT_BINARY_DIR}/cform.pc" @ONLY)
 
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cform.pc"
