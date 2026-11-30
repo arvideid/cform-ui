@@ -2,9 +2,8 @@
 #define CF_EXAMPLES_SITE_DOCUMENT_H
 
 /*
- * The document every page is drawn in: the site's name, the pages that document the
- * library down the left, the prose the address names, the way on to the next one, and the
- * pages about the project under it all.
+ * The document every page is drawn in: the site's name, the chapters down the left, and
+ * the prose the address names.
  *
  * One viewport holds all of it, because a document is a column a reader moves down
  * rather than a frame of panels a reader steers between. Two panes cost three things: an
@@ -13,15 +12,21 @@
  * whose role gets traded away for a colour, which is the role that lets a Tab the reader
  * has not finished bring the control it reached on screen.
  *
- * The navigation is a list beside the prose and not a row of chips above it because a
- * list of words a reader chooses between lines up, and the same words in a line make a
- * crowd. The list holds the pages that document the library; the pages that talk about
- * the project sit at the foot of the column and the showcase is a word in the bar, so the
- * list stays short without a page becoming somewhere nobody can click to. Each row is
- * filed by group, and the group is the word the page itself puts over its title, so the
- * list and the prose cannot disagree about where a page belongs. Each list is labelled by
- * what it is rather than by that word, because a reader sees the label and the heading in
- * one glance.
+ * The list stands beside the prose and not in a row of chips above it because a list of
+ * words a reader chooses between lines up, and the same words in a line make a crowd. One
+ * flat list is the whole navigation: five chapters fit down the left of a document without
+ * being filed anywhere, and a page the reader has to be told where to look for is a page
+ * they will not find.
+ *
+ * The list keeps its place while the prose walks past it. There is no `sticky` to ask the
+ * engine for, and a frame being declared has no measurements of its own to read - only the
+ * offset the wheel left behind - so the list is moved back down by exactly that offset while
+ * the scroller moves the whole page up by it. The two cancel, the list stands still against
+ * the window, and the one viewport the document is built on stays the only thing that moves.
+ * That works because the row never breaks: a list beside the prose can slide down past it,
+ * and a list above the prose would be slid down over it. The share below is what keeps the
+ * first true in a window as narrow as a phone, where the columns have to be thin rather than
+ * stacked.
  *
  * `static inline` rather than `static`, and in a header rather than in the driver,
  * because two translation units build this and must build the same one: the program that
@@ -30,6 +35,7 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 
 #include "cf/version.h"
 
@@ -41,6 +47,58 @@
 
 /* The key the document's own scroller is declared under, and the one the state is walked by. */
 #define SITE_PAGE_KEY "page"
+
+/*
+ * The chapters to choose from, down the left of the document.
+ *
+ * The whole table is the list: five rows, in the order a reader wants them, and which one
+ * is showing is asked of the table rather than repeated here.
+ *
+ * The list keeps its measure and the prose gives up its own: a column that shrank beside a
+ * paragraph would be a table of contents with words on two lines each. The measure is capped
+ * by a share of the line rather than by the window, so a phone gets a narrow list and most of
+ * its line back instead of a wide list and a column too thin to read.
+ *
+ * Following the scroll is a counter-translation rather than a second pane. The scroller moves
+ * its whole wrapper up by the offset it holds; moving just this column back down by the same
+ * amount leaves it exactly where it stood at the top of the document, which is what `sticky`
+ * asks for and all the engine has to build it with. A relative inset moves the box and never
+ * the space its parent reserved for it, so the page cannot grow taller because the list slid
+ * down it.
+ */
+static inline cf_node site_sidebar(cf_ctx *ctx, const site_view *view, const site_entry *current,
+                                   cf_on_press go_to) {
+    cf_node items[SITE_NAV_COUNT + 1u];
+
+    items[0] = site_eyebrow(ctx, view, SITE_SIDEBAR_LABEL);
+
+    for (uint32_t i = 0u; i < SITE_NAV_COUNT; ++i) {
+        const site_entry *entry = site_entry_at(i);
+        items[i + 1u] = site_row_button(ctx, view, entry->route, entry->label, entry == current,
+                                        true, go_to, (void *)entry);
+    }
+
+    cf_style rail = cf_style_default();
+    rail.direction = CF_DIRECTION_COLUMN;
+    rail.row_gap = CF_PT(SIDEBAR_ROW_GAP);
+    rail.width = CF_PERCENT(SIDEBAR_SHARE);
+    rail.max_width = CF_PT(SIDEBAR_WIDTH);
+    rail.flex_shrink = 0.0f;
+    rail.align_items = CF_ALIGN_STRETCH;
+
+    cf_node nav = cf_col(ctx, rail, items, SITE_NAV_COUNT + 1u);
+    /* Read after the row is built, and asked of the same keyed block the scroller keeps its
+     * offset in: the wheel writes it between frames, and this is the only frame that can use
+     * it. A resting page has nothing to undo. */
+    const cf_scroll *held = cf_scroll_of(ctx, cf_ctx_key(ctx, SITE_PAGE_KEY));
+
+    if (held != NULL && held->offset > 0.0f) {
+        nav.style.position = CF_POSITION_RELATIVE;
+        nav.style.inset.top = CF_PX(held->offset);
+    }
+
+    return nav;
+}
 
 /*
  * Going where the address says.
@@ -124,18 +182,14 @@ static inline cf_node site_mark(cf_ctx *ctx, const site_view *view) {
  *
  * The version is a link rather than a label, because the number a reader cannot look
  * up is a number they cannot act on, and the number is the header's own - a masthead
- * that lies about it is a build nobody shipped. The showcase is a page of this site
- * rather than an address outside it, so the bar reaches it the way the list does: a
- * press that names a route. Everything a reader might be reading is in the list beside
- * this column or at the end of it, so the two ways out are all that stands next to the
- * name.
+ * that lies about it is a build nobody shipped. Every chapter is in the list beside this
+ * column, so the one way out is all that stands next to the name.
  *
  * Both ends wrap, because this is the one row on the page that cannot be given more
  * room by asking for a wider window: a phone gets the source under the name rather than
  * a word cut off past the edge.
  */
-static inline cf_node site_masthead(cf_ctx *ctx, const site_view *view, const site_entry *current,
-                                    cf_on_press go_to) {
+static inline cf_node site_masthead(cf_ctx *ctx, const site_view *view) {
     cf_style pair = cf_style_default();
     pair.column_gap = CF_PT(CHIP_GAP);
     pair.row_gap = CF_PT(CHIP_GAP);
@@ -156,121 +210,10 @@ static inline cf_node site_masthead(cf_ctx *ctx, const site_view *view, const si
         site_link(ctx, view, "version", "v" CF_VERSION_STRING, SITE_RELEASES),
     };
 
-    /* Asked of the table rather than spelled out here: the bar has no business knowing an
-     * address, and a showcase row that is renamed or removed moves the bar in the same
-     * frame it moves everything else. */
-    const site_entry *tile[1];
-    cf_node out[2];
-    uint32_t count = 0u;
-
-    if (site_group_rows(SITE_GROUP_SHOWCASE, tile, 1u) == 1u) {
-        out[count++] = site_row_button(ctx, view, tile[0]->route, tile[0]->label,
-                                       tile[0] == current, false, go_to, (void *)tile[0]);
-    }
-
-    out[count++] = site_link(ctx, view, "github", "GitHub", SITE_REPO);
-
-    return cf_row(
-        ctx, line,
-        (cf_node[]){cf_row(ctx, pair, leading, SITE_COUNT(leading)), cf_row(ctx, pair, out, count)},
-        2u);
-}
-
-/*
- * One group of the table: a line over the rows under it.
- *
- * The caller brings the label, because a list says what it is rather than repeating the
- * group word its pages already put above their own headings. A row stretches, because a
- * list of words a reader chooses between is a column of ends lined up, not a row of them.
- */
-static inline cf_node site_group(cf_ctx *ctx, const site_view *view, const char *label,
-                                 const site_entry *const *rows, uint32_t count,
-                                 const site_entry *current, cf_on_press go_to) {
-    cf_node items[SITE_NAV_COUNT];
-    const uint32_t taken = count < SITE_NAV_COUNT ? count : SITE_NAV_COUNT;
-
-    for (uint32_t i = 0u; i < taken; ++i) {
-        items[i] = site_row_button(ctx, view, rows[i]->route, rows[i]->label, rows[i] == current,
-                                   true, go_to, (void *)rows[i]);
-    }
-
-    cf_style list = cf_style_default();
-    list.direction = CF_DIRECTION_COLUMN;
-    list.row_gap = CF_PT(SIDEBAR_ROW_GAP);
-    list.width = CF_PERCENT(100.0f);
-    list.align_items = CF_ALIGN_STRETCH;
-
-    cf_style sheet = cf_style_default();
-    sheet.direction = CF_DIRECTION_COLUMN;
-    sheet.row_gap = CF_PT(GROUP_HEAD_GAP);
-    sheet.width = CF_PERCENT(100.0f);
-    sheet.align_items = CF_ALIGN_STRETCH;
-
-    const cf_node children[] = {site_eyebrow(ctx, view, label), cf_col(ctx, list, items, taken)};
-
-    return cf_col(ctx, sheet, children, SITE_COUNT(children));
-}
-
-/*
- * The pages to choose from, down the left of the document.
- *
- * Only the documentation is listed here, because this list is a reader's table of
- * contents for the library and the rest of the table is about the project rather than
- * the code. Which rows belong is asked of the table rather than repeated here, so filing
- * a page under Documentation is the whole of what adding it to the list takes - and a
- * page filed anywhere else is offered by the foot below, not lost.
- *
- * The list keeps its measure and the prose gives up its own: a column that shrank
- * beside a paragraph would be a table of contents with words on two lines each.
- */
-static inline cf_node site_sidebar(cf_ctx *ctx, const site_view *view, const site_entry *current,
-                                   cf_on_press go_to) {
-    const site_entry *rows[SITE_NAV_COUNT];
-    const uint32_t count = site_group_rows(SITE_GROUP_DOCS, rows, SITE_NAV_COUNT);
-    cf_node list = site_group(ctx, view, SITE_SIDEBAR_LABEL, rows, count, current, go_to);
-
-    list.style.width = CF_PT(SIDEBAR_WIDTH);
-    list.style.flex_shrink = 0.0f;
-
-    return list;
-}
-
-/*
- * The foot of the document: the pages about the project, at the end of the column a
- * reader has just walked.
- *
- * These three are not the library's own documentation - each states one thing and points
- * at the file that carries the rule - so they do not belong in the list a reader of the
- * code uses. They are still routes, still pressable, still named in the semantic tree;
- * they are simply under the prose rather than beside it. A row is short and the line
- * wraps, because a foot that cost the document a second column would be the list again
- * with a worse name.
- */
-static inline cf_node site_foot(cf_ctx *ctx, const site_view *view, const site_entry *current,
-                                cf_on_press go_to) {
-    const site_entry *rows[SITE_NAV_COUNT];
-    const uint32_t count = site_group_rows(SITE_GROUP_PROJECT, rows, SITE_NAV_COUNT);
-    cf_node links[SITE_NAV_COUNT];
-
-    for (uint32_t i = 0u; i < count; ++i) {
-        links[i] = site_row_button(ctx, view, rows[i]->route, rows[i]->label, rows[i] == current,
-                                   false, go_to, (void *)rows[i]);
-    }
-
-    cf_style line = cf_style_default();
-    line.column_gap = CF_PT(CHIP_GAP);
-    line.row_gap = CF_PT(CHIP_GAP);
-    line.wrap = CF_WRAP;
-
-    cf_style sheet = cf_style_default();
-    sheet.direction = CF_DIRECTION_COLUMN;
-    sheet.row_gap = CF_PT(GROUP_HEAD_GAP);
-    sheet.align_items = CF_ALIGN_START;
-
-    const cf_node children[] = {site_eyebrow(ctx, view, SITE_FOOT_LABEL),
-                                cf_row(ctx, line, links, count)};
-
-    return cf_col(ctx, sheet, children, SITE_COUNT(children));
+    return cf_row(ctx, line,
+                  (cf_node[]){cf_row(ctx, pair, leading, SITE_COUNT(leading)),
+                              site_link(ctx, view, "github", "GitHub", SITE_REPO)},
+                  2u);
 }
 
 /*
@@ -323,13 +266,90 @@ static inline cf_node site_pager(cf_ctx *ctx, const site_view *view, const site_
 }
 
 /*
+ * Offering the words a press landed in.
+ *
+ * A canvas paints words and keeps none of them, so a browser has nothing to select: no
+ * highlight, no Ctrl+C, no long-press menu, no find-in-page. The page answers the way a
+ * browser would if it could see these runs - it works out which block the reader pressed
+ * and hands the bytes to the platform, which on a tab puts them in the document's own
+ * editable box with the whole run selected, so the copy keys a reader already knows
+ * reach them. Which text a press meant is a question about this document, so it is
+ * answered here; whether a build can offer anything at all is a question about the
+ * platform, so it goes through the function the driver chose.
+ *
+ * One walk over the boxes the frame says something about, in the order a reader meets
+ * them: children after their parent, so the last run holding the point is the block
+ * under the pointer rather than the column around it. The run is copied because the
+ * walk borrows its bytes for the visit alone. A press that lands inside a control - a
+ * row of the list, a button, a field - offers nothing, since those words are the
+ * control's and the reader pressed to do a thing rather than to take it.
+ */
+typedef struct site_offer {
+    cf_ctx *ctx;
+    const site_view *view;
+} site_offer;
+
+typedef struct site_offer_pick {
+    cf_point at;
+    char *run; /* the block chosen so far, owned here until the offer is made */
+    bool on_control;
+} site_offer_pick;
+
+static inline void site_offer_hold(const cf_semantic *node, void *user_data) {
+    site_offer_pick *const pick = user_data;
+
+    if (!(node->rect.x <= pick->at.x && pick->at.x < node->rect.x + node->rect.width &&
+          node->rect.y <= pick->at.y && pick->at.y < node->rect.y + node->rect.height)) {
+        return;
+    }
+
+    if ((node->actions & ((uint32_t)CF_SEMANTIC_ACTIVATE | (uint32_t)CF_SEMANTIC_SET_VALUE)) !=
+        0u) {
+        pick->on_control = true;
+    }
+
+    if (node->value.length == 0u) {
+        return;
+    }
+
+    char *const copy = cf_alloc_block((size_t)node->value.length + 1u);
+
+    if (copy == NULL) {
+        return;
+    }
+
+    memcpy(copy, node->value.chars, node->value.length);
+    copy[node->value.length] = '\0';
+    cf_free_block(pick->run);
+    pick->run = copy;
+}
+
+static inline void site_offer_press(cf_event *event, void *user_data) {
+    const site_offer *const offer = user_data;
+
+    if (event->type != CF_EVENT_POINTER_DOWN || event->button != (uint32_t)CF_POINTER_BUTTON_LEFT ||
+        offer == NULL || offer->view->offer_text == NULL) {
+        return;
+    }
+
+    site_offer_pick pick = {.at = event->position, .run = NULL, .on_control = false};
+
+    cf_semantic_visit(offer->ctx, site_offer_hold, &pick);
+
+    if (pick.run != NULL && !pick.on_control) {
+        offer->view->offer_text(pick.run);
+    }
+
+    cf_free_block(pick.run);
+}
+
+/*
  * The whole frame: one document, in one viewport that walks it.
  *
- * The prose is capped rather than filled, because a line a reader cannot track back
- * along is not what a wide tab asked for. The pair of columns wraps, so the list moves
- * above the prose where the two stop fitting and there is no second layout to keep in
- * step with the first - which is also why a phone gets the same rows in the same order
- * as a wide tab, only higher up.
+ * The prose has a measure and a cap rather than filling the line, because a line a reader
+ * cannot track back along is not what a wide tab asked for. The pair of columns never breaks
+ * into two lines, which is what lets the list be translated with the scroll: beside a column
+ * it can keep up with, above one it would paint over the paragraphs.
  *
  * The scroller keeps the role the widget asked for. The role is what lets a Tab the
  * reader has not finished scroll the page to whatever it moved focus onto - a control
@@ -346,32 +366,43 @@ static inline cf_node site_document(cf_ctx *ctx, const site_view *view, const si
     cf_style prose = cf_style_default();
     prose.direction = CF_DIRECTION_COLUMN;
     prose.row_gap = CF_PT(DOC_GAP);
-    /* The measure is a length rather than the rest of the line, because a percentage is
-     * what a wrapping row packs on: a column asking for all of the space is told,
-     * correctly, that it does not fit beside the list, and the two columns end up one
-     * above the other in the widest window. Given a length, the row puts them side by
-     * side while they fit and the column shrinks to the window when they do not. */
-    prose.width = CF_PT(DOC_WIDTH);
-    prose.max_width = CF_PT(DOC_WIDTH);
-    /* Stated as zero rather than left automatic: an item with no declared minimum
-     * cannot be shrunk below the widest piece of content it holds, and a page's widest
-     * piece is a file name in a table that no line break can split. Left automatic, one
-     * such name keeps the column at its own width on a window narrower than that name,
-     * which is the sideways scroll a phone reader gets. With a floor of zero the column
-     * takes the room the window has and the text inside it breaks. */
+    /* The rest of the line, which is what the column was always going to be given: the list
+     * takes its share first and refuses to shrink, so what is left over is the prose's. */
+    prose.width = CF_PERCENT(100.0f);
+    /* And no further than the width a line of words should run past. A column fixed at a
+     * measure on a wide screen is the gap a reader asks about: the window was not narrow,
+     * the page simply never claimed what it was given. */
+    prose.max_width = CF_PT(DOC_MAX_WIDTH);
+    /* Stated as zero rather than left automatic: an item with no declared minimum cannot be
+     * shrunk below the widest piece of content it holds, and a page's widest piece is a file
+     * name in a table that no line break can split. Left automatic, one such name keeps the
+     * column at its own width in a window narrower than that name, which is the sideways
+     * scroll a phone reader gets. With a floor of zero the column takes the room the window
+     * has and the text inside it breaks. */
     prose.min_width = CF_PT(0.0f);
     prose.align_items = CF_ALIGN_STRETCH;
 
-    const cf_node body =
-        cf_col(ctx, prose, (cf_node[]){page, site_pager(ctx, view, current, go_to)}, 2u);
+    /* The pair a press needs to answer with: the frame to walk and the platform to
+     * ask, both of which outlive the frame that declares them because the store owns
+     * the block and the driver owns the view. */
+    site_offer *const offer = cf_state(ctx, cf_ctx_key(ctx, "cf/site/offer"), sizeof *offer);
+
+    if (offer != NULL) {
+        offer->ctx = ctx;
+        offer->view = view;
+    }
+
+    cf_node body = cf_col(ctx, prose, (cf_node[]){page, site_pager(ctx, view, current, go_to)}, 2u);
+    /* Beside the prose rather than over the whole document: a press on the list is a
+     * press meant for the list, and the rail is where the controls live. */
+    body.handlers.pointer = site_offer_press;
+    body.handlers.pointer_data = offer;
 
     cf_style pair = cf_style_default();
+    pair.direction = CF_DIRECTION_ROW;
     pair.column_gap = CF_PT(SIDEBAR_GAP);
-    pair.row_gap = CF_PT(DOC_GAP);
     pair.width = CF_PERCENT(100.0f);
     pair.align_items = CF_ALIGN_START;
-    pair.align_content = CF_ALIGN_CONTENT_START;
-    pair.wrap = CF_WRAP;
 
     cf_style sheet = cf_style_default();
     sheet.direction = CF_DIRECTION_COLUMN;
@@ -381,19 +412,19 @@ static inline cf_node site_document(cf_ctx *ctx, const site_view *view, const si
     sheet.padding = site_pad(DOC_PADDING);
     /* Centred by auto margins rather than by the viewport's alignment. The scroller's
      * content wrapper hugs what it carries, so a document that is aligned inside it is
-     * as wide as its own widest fixed measure - 1156 points on a 420-point phone - and
+     * as wide as its own widest fixed measure - 1300 points on a 420-point phone - and
      * centring that walks the page off the left edge. An auto margin claims only what is
-     * left over, which is nothing once the window is narrower than the measure. */
+     * left over, which is nothing until the window is wider than the cap: the page runs
+     * edge to edge in every window it fits, and only centres in a really wide one. */
     sheet.margin.left = CF_AUTO;
     sheet.margin.right = CF_AUTO;
 
     const cf_node document =
         cf_col(ctx, sheet,
-               (cf_node[]){site_masthead(ctx, view, current, go_to),
+               (cf_node[]){site_masthead(ctx, view),
                            cf_row(ctx, pair,
-                                  (cf_node[]){site_sidebar(ctx, view, current, go_to), body}, 2u),
-                           site_foot(ctx, view, current, go_to)},
-               3u);
+                                  (cf_node[]){site_sidebar(ctx, view, current, go_to), body}, 2u)},
+               2u);
 
     /* Restated whole, the way a scroller's viewport is always restated: the widget asked
      * for the clip and the direction, and a style handed back over it keeps the wheel
@@ -403,10 +434,10 @@ static inline cf_node site_document(cf_ctx *ctx, const site_view *view, const si
     root.style.width = CF_PERCENT(100.0f);
     root.style.height = CF_PERCENT(100.0f);
     root.style.direction = CF_DIRECTION_COLUMN;
-    /* Stretched, not centred: this wrapper is the measure the document is capped
-     * against, and a wrapper that hugs a fixed measure instead of taking the window's
-     * width is a page that overflows it. The document centres itself inside the wrapper,
-     * by the auto margin above. */
+    /* Stretched, not centred: this wrapper is the measure the document is capped against,
+     * and a wrapper that hugs a fixed measure instead of taking the window's width is a
+     * page that overflows it. The document centres itself inside the wrapper, by the auto
+     * margin above. */
     root.style.align_items = CF_ALIGN_STRETCH;
     root.style.clips_content = true;
 

@@ -3,8 +3,8 @@
 
 The documentation site is drawn: text a person reads lives in WebGL commands, which a
 crawler cannot index, a browser cannot search with `Ctrl-F`, and a screen reader cannot
-walk. That trade is made deliberately and argued for on the site's own maintenance page -
-the price is paid here, in the three files a text browser can still open.
+walk. That trade is made deliberately, and the price is paid here, in the three files a
+text browser can still open.
 
   releases/index.html   every published version, its date, its backend ABI number and
                         the features its commits name, read out of releases.json
@@ -47,7 +47,7 @@ NAV = ROOT / "examples" / "site" / "nav.h"
 # the line the sidebar shows under it. Parsed rather than copied, because the row a page
 # adds to reach itself is the row this index has to know about without a second edit.
 NAV_ROW = re.compile(
-    r'\{SITE_GROUP_(\w+),\s*"([^"]+)",\s*(?:SITE_PREFIX\s+)?"([^"]+)",\s*\n?\s*"([^"]+)"')
+    r'\{"([^"]+)",\s*(?:SITE_PREFIX\s+)?"([^"]+)",\s*\n?\s*"([^"]+)"')
 
 
 def page(title, description, base, body):
@@ -117,7 +117,7 @@ def releases_page(releases, base):
         base,
         "<p><a href=\"./\"><strong>cform-ui</strong></a> <small>documentation</small></p>\n"
         "<h1>Releases</h1>\n<p><small>The numbers mean what "
-        "<a href=\"#/docs/versioning\">the site's versioning page</a> says they mean. "
+        "<a href=\"#/docs/releases\">the site's releases page</a> says they mean. "
         "This page is text; the site you land on is drawn.</small></p>\n" + body,
     )
 
@@ -132,7 +132,7 @@ def nav_pages():
     prefix = prefix.group(1) if prefix else "/docs/"
     rows = []
 
-    for _, label, route, description in NAV_ROW.findall(NAV.read_text(encoding="utf-8")):
+    for label, route, description in NAV_ROW.findall(NAV.read_text(encoding="utf-8")):
         rows.append((route if route.startswith("/")
                     else prefix + route, label, description))
 

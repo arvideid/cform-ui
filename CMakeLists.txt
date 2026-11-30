@@ -229,14 +229,21 @@ if(CFORM_WITH_SDL_BACKEND)
         src/backend/sdl/text.c
     )
 
-    # The address bar belongs to the browser, so the file that reads it is chosen
-    # by the platform rather than by a preprocessor branch in the page that uses
-    # it. Every other platform links the answers that do nothing, which is what
-    # lets one source navigate on both without a single #ifdef in it.
+    # The address bar and the box a reader copies out of belong to the browser, so
+    # the files that reach them are chosen by the platform rather than by a
+    # preprocessor branch in the page that uses them. Every other platform links the
+    # answers that do nothing, which is what lets one source navigate and offer text
+    # on both without a single #ifdef in it.
     if(EMSCRIPTEN)
-        target_sources(cf_backend_sdl PRIVATE src/backend/sdl/web_nav.c)
+        target_sources(cf_backend_sdl PRIVATE
+            src/backend/sdl/web_nav.c
+            src/backend/sdl/web_text.c
+        )
     else()
-        target_sources(cf_backend_sdl PRIVATE src/backend/sdl/web_nav_none.c)
+        target_sources(cf_backend_sdl PRIVATE
+            src/backend/sdl/web_nav_none.c
+            src/backend/sdl/web_text_none.c
+        )
     endif()
 
     target_link_libraries(cf_backend_sdl PUBLIC cf_paint cf_text SDL3::SDL3 SDL3_ttf::SDL3_ttf)

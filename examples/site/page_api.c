@@ -475,6 +475,9 @@ static const api_symbol backend_symbols[] = {
     {"cf_web_open_url", "void cf_web_open_url(const char *url);",
      "Asks the browser for a tab at an address that is not this document, because a drawing has no "
      "anchor element."},
+    {"cf_web_offer_text", "bool cf_web_offer_text(const char *utf8);",
+     "Puts a run of the page into the browser's own editable box and selects it, so a copy reaches "
+     "the desktop from a drawing that has no text field to copy from."},
 };
 
 /* version: the number the build was made from. */
@@ -588,7 +591,7 @@ cf_node site_page_api(cf_ctx *ctx, const site_view *view) {
     cf_node *blocks = cf_frame_alloc(ctx, (SITE_COUNT(groups) + 2u) * sizeof *blocks);
 
     if (sections == NULL || blocks == NULL) {
-        return site_page(ctx, view, SITE_GROUP_DOCS, "API reference", "api",
+        return site_page(ctx, view, "API reference", "api",
                          "Every exported function, grouped the way the headers are.", NULL, 0u);
     }
 
@@ -617,7 +620,7 @@ cf_node site_page_api(cf_ctx *ctx, const site_view *view) {
                   "a description of the API as it was.");
     blocks[SITE_COUNT(groups) + 1u] = site_strip(ctx, out, SITE_COUNT(out));
 
-    return site_page(ctx, view, SITE_GROUP_DOCS, "API reference", "api",
+    return site_page(ctx, view, "API reference", "api",
                      "Every exported function, grouped the way the headers are and stated as "
                      "the headers state them.",
                      blocks, SITE_COUNT(groups) + 2u);

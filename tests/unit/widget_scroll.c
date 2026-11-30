@@ -270,6 +270,246 @@ static void tabbing_to_an_offscreen_control_scrolls_it_into_view(void) {
     cf_ctx_free(&ctx);
 }
 
+/* One key, the way the shell hands it over: nothing held, nothing typed. */
+static void key(cf_ctx *ctx, cf_key which) {
+    cf_input(ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = (uint32_t)which});
+}
+
+/*
+ * The six keys a scrolling box is read with, answered by the tree rather than by the
+ * widget: the pane the keyboard stands on takes the key, an arrow walks a line, a page
+ * keeps a band of the last one in view, and the two ends hold. The fixture is the
+ * reveal's - a hundred points of window over two hundred of content, so the range the
+ * keys have to walk is a hundred.
+ */
+static void the_keys_walk_the_pane_the_keyboard_stands_on(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    cf_use_theme(&ctx, cf_theme_default());
+
+    reveal_frame(&ctx);
+
+    const uint32_t pane = cf_frame_root(&ctx);
+    const uint32_t content = child_of(&ctx, pane, 0u);
+
+    CF_NEAR(box_of(&ctx, content).y, 0.0f);
+
+    key(&ctx, CF_KEY_DOWN);
+    CF_CHECK(cf_frame_requested(&ctx), "a pane that moved asks for the frame that shows it");
+
+    reveal_frame(&ctx);
+    CF_NEAR(box_of(&ctx, content).y, -40.0f);
+
+    key(&ctx, CF_KEY_UP);
+    reveal_frame(&ctx);
+    CF_NEAR(box_of(&ctx, content).y, 0.0f);
+
+    key(&ctx, CF_KEY_PAGE_DOWN);
+    reveal_frame(&ctx);
+    CF_NEAR(box_of(&ctx, content).y, -90.0f);
+
+    key(&ctx, CF_KEY_END);
+    reveal_frame(&ctx);
+    CF_NEAR(box_of(&ctx, content).y, -100.0f);
+
+    key(&ctx, CF_KEY_HOME);
+    reveal_frame(&ctx);
+    CF_NEAR(box_of(&ctx, content).y, 0.0f);
+
+    /* Past either end the key is spent, and a frame the pane cannot use is one the
+     * shell would be woken for nothing. */
+    key(&ctx, CF_KEY_HOME);
+    CF_CHECK(!cf_frame_requested(&ctx), "a key at the top of a pane asks for no frame");
+
+    /* A chord is the host's: a pane that ate Ctrl+PageDown would take a binding the
+     * shell has already promised somebody else. */
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN,
+                              .key = (uint32_t)CF_KEY_PAGE_DOWN,
+                              .mods = (uint32_t)CF_MOD_CONTROL});
+
+    reveal_frame(&ctx);
+    CF_NEAR(box_of(&ctx, content).y, 0.0f);
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * A pane inside a page, both of them taller than what they show, with the one box the
+ * keyboard can stand on inside the inner pane and wholly in view - so the focus that
+ * moves onto it reveals nothing and both offsets start where a reader left them.
+ */
+static void nested_frame(cf_ctx *ctx) {
+    cf_frame_begin(ctx);
+
+    cf_node spot = {.style = cf_style_default()};
+    spot.style.width = CF_PX(100.0f);
+    spot.style.height = CF_PX(20.0f);
+    spot.focusable = true;
+
+    cf_node tail = {.style = cf_style_default()};
+    tail.style.width = CF_PX(100.0f);
+    tail.style.height = CF_PX(180.0f);
+
+    const cf_node inside[] = {spot, tail};
+    cf_node inner = cf_scroller(ctx, "inner", inside, 2u);
+    inner.style.width = CF_PX(100.0f);
+    inner.style.height = CF_PX(100.0f);
+
+    cf_node other = {.style = cf_style_default()};
+    other.style.width = CF_PX(100.0f);
+    other.style.height = CF_PX(100.0f);
+
+    const cf_node pages[] = {inner, other};
+    cf_node page = cf_scroller(ctx, "page", pages, 2u);
+    page.style.width = CF_PX(100.0f);
+    page.style.height = CF_PX(100.0f);
+
+    cf_diff(ctx, &page);
+    cf_frame_resolve(ctx);
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(100.0f), .height = CF_PX(100.0f)},
+                    (cf_point){.x = 0.0f, .y = 0.0f});
+}
+
+/* The inner pane takes the key while it has room and gives it up to the page once it
+ * has none, which is the same chaining the wheel already runs. */
+static void a_key_the_inner_pane_has_no_room_for_walks_the_page(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    cf_use_theme(&ctx, cf_theme_default());
+
+    nested_frame(&ctx);
+
+    const uint32_t page = cf_frame_root(&ctx);
+    const uint32_t page_content = child_of(&ctx, page, 0u);
+    const uint32_t inner = child_of(&ctx, page_content, 0u);
+    const uint32_t inner_content = child_of(&ctx, inner, 0u);
+    const cf_id spot = cf_node_id(&ctx, child_of(&ctx, inner_content, 0u));
+
+    cf_focus(&ctx, spot);
+    CF_CHECK(cf_focused(&ctx, spot), "the box that is wholly in view takes the keyboard");
+
+    nested_frame(&ctx);
+
+    /* Bringing a box into view is not the same as moving a pane, and the frame that
+     * would show one is not owed the other. */
+    CF_NEAR(box_of(&ctx, inner_content).y, 0.0f);
+    CF_NEAR(box_of(&ctx, page_content).y, 0.0f);
+
+    key(&ctx, CF_KEY_PAGE_DOWN);
+    nested_frame(&ctx);
+
+    /* Ninety of the inner's hundred, and the page around it was never asked. */
+    CF_NEAR(box_of(&ctx, inner_content).y, -90.0f);
+    CF_NEAR(box_of(&ctx, page_content).y, 0.0f);
+
+    key(&ctx, CF_KEY_PAGE_DOWN);
+    nested_frame(&ctx);
+
+    CF_NEAR(box_of(&ctx, inner_content).y, -100.0f);
+    CF_NEAR(box_of(&ctx, page_content).y, 0.0f);
+
+    /* Now the inner one is at its end. The rects are absolute, so the inner's content
+     * rides the page's ninety along with its own hundred. */
+    key(&ctx, CF_KEY_PAGE_DOWN);
+    nested_frame(&ctx);
+
+    CF_NEAR(box_of(&ctx, inner_content).y, -190.0f);
+    CF_NEAR(box_of(&ctx, page_content).y, -90.0f);
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * The wheel button held down, then the hand moving away from where it went down.
+ *
+ * These frames go through cf_frame_run rather than the hand-stepped begin-and-layout
+ * the other cases use, because the glide is a distance over time and a frame stepped
+ * by hand covers no time at all: the interval is the only thing that moves it.
+ */
+static cf_node glide_pane(cf_ctx *ctx, void *user_data) {
+    cf_node block = {.style = cf_style_default()};
+    block.style.width = CF_PX(100.0f);
+    block.style.height = CF_PX(200.0f);
+
+    const cf_node inside[] = {block};
+    cf_node pane = cf_scroller(ctx, "pane", inside, 1u);
+    pane.style.width = CF_PX(100.0f);
+    pane.style.height = CF_PX(100.0f);
+
+    (void)user_data;
+
+    return pane;
+}
+
+static void move_to(cf_ctx *ctx, float y) {
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 10.0f, .y = y}});
+}
+
+static void the_wheel_button_glides_the_pane_until_the_hand_lets_go(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    cf_use_theme(&ctx, cf_theme_default());
+
+    cf_command_list list = {0};
+    const cf_size window = {.width = 100.0f, .height = 100.0f};
+
+    cf_frame_run(&ctx, glide_pane, NULL, window, 0.0f, &list);
+
+    const uint32_t pane = cf_frame_root(&ctx);
+    const uint32_t content = child_of(&ctx, pane, 0u);
+
+    CF_NEAR(box_of(&ctx, content).y, 0.0f);
+
+    move_to(&ctx, 50.0f);
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN,
+                              .button = (uint32_t)CF_POINTER_BUTTON_MIDDLE,
+                              .position = {.x = 10.0f, .y = 50.0f}});
+
+    /* Three points past the anchor is the hand settling on the button, and a page that
+     * glided off that would read as a page that cannot hold still. */
+    move_to(&ctx, 53.0f);
+    cf_frame_run(&ctx, glide_pane, NULL, window, 0.5f, &list);
+    CF_NEAR(box_of(&ctx, content).y, 0.0f);
+
+    /* Sixteen points away is a hundred and twenty a second, and the frame covers half:
+     * the pane walks sixty, which is a distance rather than a wheel notch. */
+    move_to(&ctx, 66.0f);
+    cf_frame_run(&ctx, glide_pane, NULL, window, 0.5f, &list);
+    CF_NEAR(box_of(&ctx, content).y, -60.0f);
+    CF_CHECK(cf_frame_requested(&ctx), "a pane still gliding asks for the next frame");
+
+    /* The end of the range stops the ask rather than the motion: a glide that has walked
+     * all it can would otherwise wake this page forever. */
+    cf_frame_run(&ctx, glide_pane, NULL, window, 0.5f, &list);
+    CF_NEAR(box_of(&ctx, content).y, -100.0f);
+
+    cf_frame_run(&ctx, glide_pane, NULL, window, 0.5f, &list);
+    CF_NEAR(box_of(&ctx, content).y, -100.0f);
+    CF_CHECK(!cf_frame_requested(&ctx), "a glide that ran out asks for nothing more");
+
+    /* Letting go ends the session where it stands, and the hand moving on after that
+     * moves the pointer and nothing else. */
+    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 10.0f, .y = 66.0f}});
+    move_to(&ctx, 90.0f);
+    cf_frame_run(&ctx, glide_pane, NULL, window, 0.5f, &list);
+
+    CF_NEAR(box_of(&ctx, content).y, -100.0f);
+
+    cf_ctx_free(&ctx);
+}
+
 int main(void) {
     printf("widget scroll\n");
 
@@ -277,6 +517,9 @@ int main(void) {
     CF_RUN(a_scroller_without_a_height_of_its_own_never_walks);
     CF_RUN(a_notch_the_inner_pane_cannot_take_walks_the_page);
     CF_RUN(tabbing_to_an_offscreen_control_scrolls_it_into_view);
+    CF_RUN(the_keys_walk_the_pane_the_keyboard_stands_on);
+    CF_RUN(a_key_the_inner_pane_has_no_room_for_walks_the_page);
+    CF_RUN(the_wheel_button_glides_the_pane_until_the_hand_lets_go);
 
     return CF_REPORT();
 }

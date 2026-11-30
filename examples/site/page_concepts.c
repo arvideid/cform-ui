@@ -146,8 +146,8 @@ cf_node site_page_concepts(cf_ctx *ctx, const site_view *view) {
         site_strip(ctx, reading, SITE_COUNT(reading)),
     };
 
-    return site_page(ctx, view, SITE_GROUP_DOCS, "Concepts", "concepts",
-                     "The vocabulary the source uses, and the four things that happen "
-                     "between one frame and the next.",
+    return site_page(ctx, view, "Concepts", "concepts",
+                     "The words the source uses for its own parts, and the four things that "
+                     "happen between one frame and the next.",
                      blocks, SITE_COUNT(blocks));
 }

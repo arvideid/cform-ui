@@ -186,10 +186,8 @@ target_sources(site_headless PRIVATE
     "${CMAKE_SOURCE_DIR}/examples/site/page_getting_started.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_concepts.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_api.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_backend.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_project.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_status.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_showcase.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_releases.c"
     "${CMAKE_SOURCE_DIR}/src/backend/sdl/web_nav_none.c")
 
 target_include_directories(site_headless PRIVATE "${CMAKE_SOURCE_DIR}/examples/site")

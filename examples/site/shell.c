@@ -225,6 +225,11 @@ static void bind_view(site_view *view) {
     /* The one platform call a page is allowed to reach, handed over as a
      * function the driver picked rather than as a call the page makes. */
     view->open_url = cf_web_open_url;
+
+    /* And the one that gets words out of a drawing: on a tab this puts a run in the
+     * document's own editable box so the browser's copy works, and in a window it
+     * says there is nothing of that kind to do. */
+    view->offer_text = cf_web_offer_text;
 }
 
 static void close_view(site_view *view) {

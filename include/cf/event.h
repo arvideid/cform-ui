@@ -78,8 +78,33 @@ typedef enum cf_key {
      * way a pointer release inside its rect is; what a field types is still the
      * text event the device sends beside it, so naming the key borrows nothing
      * from the character. */
-    CF_KEY_SPACE = 13
+    CF_KEY_SPACE = 13,
+    /* The two keys that walk a page rather than a line. They are named because a
+     * reader expects them to move whatever is under the eye and to leave a band of
+     * the old page in view, which is one rule every scrolling box shares and no
+     * widget should be asked to opt into. A device whose codes differ maps them
+     * onto these the way it maps the rest. */
+    CF_KEY_PAGE_UP = 14,
+    CF_KEY_PAGE_DOWN = 15
 } cf_key;
+
+/*
+ * The button a press names, in the number an event carries. These are SDL's numbers, so
+ * the window's backend hands its own field over untranslated; a port reading a browser's
+ * `MouseEvent.button` adds one, because the DOM numbers from zero. A move, a wheel and a
+ * release that came from no press name no button, and none is what they carry. The middle
+ * one is the wheel itself: pressing it is how a reader asks a page to glide, which is why
+ * a number exists for it at all.
+ *
+ * Called `cf_pointer_button` rather than the shorter `cf_button` because the widget
+ * that draws a press target already answers to that name.
+ */
+typedef enum cf_pointer_button {
+    CF_POINTER_BUTTON_NONE = 0,
+    CF_POINTER_BUTTON_LEFT = 1,
+    CF_POINTER_BUTTON_MIDDLE = 2,
+    CF_POINTER_BUTTON_RIGHT = 3
+} cf_pointer_button;
 
 /*
  * The modifier keys held when an event was produced, one bit each. Whether a

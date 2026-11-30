@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -38,12 +39,52 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # The handover is stated rather than assumed: an artefact looked for in the wrong
+      # run is reported as missing, and which run an action defaulted to is not written
+      # in the log. Naming it here puts the number in the output, and a dispatch that
+      # named nothing stops here instead of hunting through its own run.
+      - name: Name the release run this publishes from
+        id: source
+        shell: bash
+        env:
+          RUN_ID: ${{ github.event.inputs.run_id }}
+          TRIGGERED_BY: ${{ github.event.workflow_run.id }}
+        run: |
+          run_id="${RUN_ID:-${TRIGGERED_BY:-}}"
+          if [ -z "$run_id" ]; then
+            echo "::error::nobody named a release run - an empty run id, and not triggered by a finished Release run."
+            exit 1
+          fi
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "pages: publishing the bundle assembled by release run $run_id"
+
+      # `actions: read` above is what lets this token list another run's artefacts. Shown
+      # no permission it answers with none, and the action reports the bundle as missing -
+      # which is exactly what the first attempt of this handover did.
       - name: Take the bundle the release run assembled
         uses: actions/download-artifact@v8
         with:
-          run-id: ${{ github.event.inputs.run_id || github.event.workflow_run.id }}
           name: pages-bundle
-          path: public
+          run-id: ${{ steps.source.outputs.run-id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dist
+
+      # The bundle is whatever the release run's `public` directory was, and a directory
+      # keeps its own name across a handover only by convention, so the root is found by
+      # the one file that sits at it: the sitemap has no sibling of the same name.
+      - name: Unwrap the bundle
+        shell: bash
+        run: |
+          root="$(find dist -name sitemap.xml -print -quit)"
+          if [ -z "$root" ]; then
+            echo "the bundle holds no sitemap.xml, only: $(find dist -type f | tr '\n' ' ')"
+            exit 1
+          fi
+          root="$(dirname "$root")"
+          echo "pages: bundle root is $root"
+          mkdir -p public
+          cp -r "$root"/. public/
 
       # The release run checked these same names on the same tree, so a gap here is
       # an artefact that did not survive the handover rather than a missing page.

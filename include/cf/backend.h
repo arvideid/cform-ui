@@ -267,4 +267,23 @@ bool cf_web_read_hash(char *out, uint32_t size);
 void cf_web_write_hash(const char *route);
 void cf_web_open_url(const char *url);
 
+/*
+ * The run a reader is owed as text.
+ *
+ * A canvas paints words and keeps none of them, so a browser has nothing to select:
+ * no highlight, no Ctrl+C, no long-press, no find-in-page. This is the seam for that.
+ * The bytes go to the document's own editable box, which is then focused and wholly
+ * selected, and the rest is the browser's - the copy needs no permission, because
+ * writing what is already selected is not a request for anything.
+ *
+ * A page offers the run it wants the reader to have: a paragraph under a press, a
+ * panel of code, the whole document. Whoever holds the answer to "which text" is the
+ * page, since that is a question about the document and not about the platform.
+ *
+ * True for a run that landed in the box, false where there is no browser to hold one
+ * and for nothing to offer. A host that gets false has the clipboard pair, which moves
+ * the same bytes the other way round - into the desk rather than into a selection.
+ */
+bool cf_web_offer_text(const char *utf8);
+
 #endif

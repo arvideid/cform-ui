@@ -107,15 +107,11 @@ cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view) {
         (cf_node[]){
             site_tabs(ctx, view, "install", routes, SITE_COUNT(routes), panels, SITE_COUNT(panels)),
             site_note(ctx, view,
-                      "Embedding is what this repository does to itself and what "
-                      "a project that ships one binary wants: the layers arrive as "
-                      "cform::cf_app, cform::cf_widget, cform::cf_layout, and every "
-                      "one of them carries its own C17 requirement. Installing is "
-                      "what a consumer who does not rebuild the world wants, and it "
-                      "is the route CI proves on every push - the package has to "
-                      "answer find_package and pkg-config from a prefix it was never "
-                      "configured with. The packed header is the layout engine "
-                      "alone: no widgets, no text, no window, one file."),
+                      "Embedding is what this repository does to itself and what a project that "
+                      "ships one binary wants. Installing is what a consumer who does not "
+                      "rebuild the world wants, and it is the route CI proves on every push. The "
+                      "packed header is the layout engine alone: no widgets, no text, no "
+                      "window, one file."),
         },
         2u);
 
@@ -148,9 +144,8 @@ cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view) {
         site_strip(ctx, ways_out, SITE_COUNT(ways_out)),
     };
 
-    return site_page(ctx, view, SITE_GROUP_DOCS, "Getting started", "getting-started",
-                     "CMake 3.25 or newer, a C17 compiler and no third-party dependency the "
-                     "engine itself needs. Take the sources, take the installed package, or take "
-                     "one generated header.",
+    return site_page(ctx, view, "Getting started", "getting-started",
+                     "CMake 3.25 or newer, a C17 compiler, and one of three ways to put the "
+                     "library in your build.",
                      blocks, SITE_COUNT(blocks));
 }

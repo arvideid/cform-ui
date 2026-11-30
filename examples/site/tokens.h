@@ -44,32 +44,35 @@ typedef enum site_face {
 #define MONO_POINT 14.0f
 
 /*
- * The document's geometry, in the shape the gallery uses: one column of blocks that
- * stops growing at a readable measure, centred in whatever window draws it, inside
- * one scroller that carries the whole page. The padding rides the column rather than
- * the viewport because a scroller's range is its content's height - a viewport's
- * padding is there at the top of the document and gone at the bottom of it.
+ * The document's geometry, in the shape the gallery uses: a list that stays beside the
+ * window's edge and one scroller that carries the prose past it. The padding rides the
+ * column rather than the viewport because a scroller's range is its content's height - a
+ * viewport's padding is there at the top of the document and gone at the bottom of it.
  *
  * None of these is a suggestion a page may overrule: a second number for the same
  * edge is how a layout starts to disagree with itself.
  */
-#define DOC_WIDTH 820.0f
-#define DOC_PADDING 28.0f
+/*
+ * The most a line of prose is ever given. Past this the page stops growing and the rest of
+ * the window is left to the sides, because a reader who cannot track a line back to its
+ * start cannot read it however wide the window is.
+ */
+#define DOC_MAX_WIDTH 1000.0f
+#define DOC_PADDING 24.0f
 /* One block of the document under the next, and one section under its heading. */
 #define DOC_GAP 24.0f
 #define BLOCK_GAP 12.0f
 /*
- * The list of pages down the left of the document: its own measure, the way across to
- * the prose, and one row under the next. The same label sits above the rows of the foot,
- * because a group is drawn the same way wherever it is offered. The shell's measure is
- * the sum of the two columns rather than a fourth number somebody has to keep equal to
- * them.
+ * The list of pages down the left of the document: the share of the line it asks for, the
+ * measure it never passes, the way across to the prose, and one row under the next. The
+ * shell's measure is the sum of the parts rather than a fourth number somebody has to keep
+ * equal to them.
  */
-#define SIDEBAR_WIDTH 240.0f
-#define SIDEBAR_GAP 40.0f
-#define GROUP_HEAD_GAP 10.0f
+#define SIDEBAR_WIDTH 220.0f
+#define SIDEBAR_SHARE 32.0f
+#define SIDEBAR_GAP 32.0f
 #define SIDEBAR_ROW_GAP 4.0f
-#define SHELL_WIDTH (SIDEBAR_WIDTH + SIDEBAR_GAP + DOC_WIDTH + 2.0f * DOC_PADDING)
+#define SHELL_WIDTH (SIDEBAR_WIDTH + SIDEBAR_GAP + DOC_MAX_WIDTH + 2.0f * DOC_PADDING)
 /*
  * A press target that is a box rather than a line of prose: a row of the list
  * beside the document, the tab strip, the way to the page before this one. The edge
@@ -82,25 +85,8 @@ typedef enum site_face {
 #define CHIP_EDGE 1.0f
 #define PANEL_PADDING 16.0f
 #define PANEL_LINE_GAP 2.0f
+/* The padding of the well a note sits in. */
 #define CARD_PADDING 16.0f
-#define CARD_GAP 12.0f
-/* The narrowest a card gets before the row gives it a line of its own. This is
- * the one layout number stated as a length rather than as a count: a grid asks how
- * many columns a card wants and the point below which two columns stop being
- * readable is the same answer at any window width. */
-#define CARD_MIN_WIDTH 240.0f
-/*
- * The card's preview band: the height a chapter's own shape is drawn at, the boxes
- * it is drawn out of and the space between them. A preview says what a chapter is
- * made of at one scale for every card rather than at the scale the chapter runs at
- * - the gallery is the page for that - so the numbers belong to the block.
- */
-#define PREVIEW_HEIGHT 64.0f
-#define PREVIEW_ITEM 16.0f
-#define PREVIEW_TALL 32.0f
-#define PREVIEW_LINE 6.0f
-#define PREVIEW_GAP 6.0f
-#define PREVIEW_COUNT 6u
 /* The first column of a word table: as wide as the longest word the table defines,
  * so every meaning starts on the same edge without a column count in the page. */
 #define WORD_WIDTH 120.0f
@@ -164,7 +150,6 @@ typedef struct site_view {
     /* Surfaces, each read from the theme's own box. */
     cf_style surface; /* the field behind the whole page */
     cf_style chrome;  /* a note, the well a chosen row wears */
-    cf_style card;    /* a callout, a showcase tile */
     cf_style accent;  /* the primary action's box, used for the mark */
     cf_style panel;   /* a code panel: the one box the theme has no slot for */
 
@@ -180,6 +165,13 @@ typedef struct site_view {
      * nothing. Either way the page has said something true about the link and
      * nothing about the machine showing it. */
     void (*open_url)(const char *url);
+
+    /* Handing the page's words to whoever can copy them. A drawing keeps no text,
+     * so a browser has nothing to select and a reader cannot copy what they are
+     * looking at; a press picks the block the reader meant and calls this with it.
+     * Stated as a question the driver answers, because a build with nowhere to put
+     * the run is not the page's problem - it is one more box with no way out. */
+    bool (*offer_text)(const char *utf8);
 
     /* The faces the driver opened, and the stacks that walk them. Filled by
      * site_view_bind; nobody else decides whether a stack has fonts. */
@@ -200,7 +192,6 @@ static inline void site_view_bind(site_view *view, const cf_font *fonts) {
 
     view->surface = theme->page;
     view->chrome = theme->bar;
-    view->card = theme->body;
     view->prose = theme->ink;
     view->aside = theme->muted;
     view->on_accent = theme->on_ink;

@@ -38,37 +38,22 @@
  * the tags, because a canvas cannot fetch and a link can. */
 #define SITE_RELEASES "releases/"
 
-/*
- * The groups, named here so the navigation table can file a page and the page can put
- * that filing above its own heading - one spelling, and the list, the foot and the bar
- * all read the filing rather than restating it.
- *
- * A group's word is printed once per screen, over the heading of the page filed under
- * it. The surfaces that offer rows are labelled by what they are rather than by the
- * group, because a label read beside the prose and a label read over it are the same
- * glance, and the same word twice in one glance reads as a drawing that repeated itself.
- *
- * The showcase's group is the gallery rather than the showcase, because the page's own
- * title is already the word the bar reads - a group named the same as the heading under
- * it would say the page's name twice and describe nothing.
- */
-#define SITE_GROUP_DOCS "Documentation"
-#define SITE_GROUP_PROJECT "The project"
-#define SITE_GROUP_SHOWCASE "Gallery"
-
-/* The words over the two lists: the pages beside the document, and the pages under it. */
+/* The words over the one list the document carries. */
 #define SITE_SIDEBAR_LABEL "Contents"
-#define SITE_FOOT_LABEL "More pages"
 
+/*
+ * The five chapters, in the order nav.h lists them and a reader wants them: take it
+ * into a build, learn the words, look a symbol up, see where the project stands, see
+ * how it ships.
+ *
+ * The single list is the whole navigation. A page that needed filing under a group
+ * was a page the reader had to be told where to look for, and five chapters fit down
+ * the left of a document without one.
+ */
 cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view);
 cf_node site_page_concepts(cf_ctx *ctx, const site_view *view);
 cf_node site_page_api(cf_ctx *ctx, const site_view *view);
-cf_node site_page_backend(cf_ctx *ctx, const site_view *view);
-cf_node site_page_versioning(cf_ctx *ctx, const site_view *view);
-cf_node site_page_releases(cf_ctx *ctx, const site_view *view);
-cf_node site_page_principles(cf_ctx *ctx, const site_view *view);
 cf_node site_page_status(cf_ctx *ctx, const site_view *view);
-cf_node site_page_maintenance(cf_ctx *ctx, const site_view *view);
-cf_node site_page_showcase(cf_ctx *ctx, const site_view *view);
+cf_node site_page_releases(cf_ctx *ctx, const site_view *view);
 
 #endif

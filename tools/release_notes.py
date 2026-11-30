@@ -33,13 +33,14 @@ import subprocess
 import sys
 
 # Where each number a release note cannot restate is kept, so a record that moved can be
-# traced to the file that now holds it. The conformance score and the slot contract live in
-# the documentation site's pages, because that is the one copy of the prose.
+# traced to the file that now holds it. The conformance score and the versioning contract live
+# in the documentation site's pages, because that is the one copy of the prose; the slot
+# contract lives in the header a driver is written against.
 RECORDS = {
     "examples/site/page_status.c": "the conformance score",
     "docs/bench.md": "the bench numbers",
-    "examples/site/page_backend.c": "the backend slot contract",
-    "examples/site/page_project.c": "the versioning contract",
+    "include/cf/backend.h": "the backend slot contract",
+    "examples/site/page_releases.c": "the versioning contract",
 }
 
 # The type set the commit convention uses, in the order a reader wants them:
@@ -213,9 +214,9 @@ def notes_for(tag, previous, revision_range, url):
     if abi_before and abi_after and abi_before != abi_after:
         lines += ["## The backend ABI moved", "",
                   "`CF_BACKEND_ABI_VERSION` went from %s to %s. A driver built against "
-                  "%s is refused before frame one rather than drawing something wrong; "
-                  "rebuild it, and read what the added slots mean on the site's backend "
-                  "page, examples/site/page_backend.c."
+                  "%s is refused before frame one rather than drawing something wrong; rebuild "
+                  "it, and read what each added slot means in the comment above the number, in "
+                  "include/cf/backend.h."
                   % (abi_before, abi_after, abi_before), ""]
 
     records = [what for path, what in RECORDS.items()

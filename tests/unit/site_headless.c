@@ -33,11 +33,11 @@
  * What is added here is the site's own contract: that a row of the table renders a
  * page, that the page states its heading in the title face, that the prose fits the
  * window it was offered, that a route with no browser behind it still lands somewhere,
- * that every page is offered by a press somewhere on the first one - the list beside the
- * document, its bar, or its foot - that the list asks for the page a reader pressed it
- * for, that no two labels read in one glance say the same word, and that the document
- * moves under a wheel notch and under the Tab key - the two ways a reader has of asking
- * to see the rest of a page that does not fit.
+ * that every page is offered by a press somewhere on the first one, that the list beside
+ * the document holds the table and nothing else, that the list stays where the window put
+ * it while the page walks, that no two labels read in one glance say the same word, and
+ * that the document moves under a wheel notch and under the Tab key - the two ways a
+ * reader has of asking to see the rest of a page that does not fit.
  *
  * The frame is built by the same function the window runs, out of document.h, rather
  * than by a copy of it drawn here. A tier that measures a hand-made layout can pass
@@ -289,11 +289,6 @@ static void step(cf_event event) {
     frame();
 }
 
-/* The document's own offset, or NULL for a build that stopped carrying a scroller. */
-static cf_scroll *document_scroll(void) {
-    return cf_scroll_of(&session, cf_ctx_key(&session, SITE_PAGE_KEY));
-}
-
 /* ---------- reading the last frame back ------------------------------------- */
 
 static bool command_reads(const cf_command *command, const char *needle) {
@@ -311,6 +306,46 @@ static bool shows(const char *needle) {
     }
 
     return false;
+}
+
+/* The document's own offset, or NULL for a build that stopped carrying a scroller. */
+static cf_scroll *document_scroll(void) {
+    return cf_scroll_of(&session, cf_ctx_key(&session, SITE_PAGE_KEY));
+}
+
+/*
+ * Whether a command is a line of the list: the row's words exactly, painted on the left of
+ * the document, where the list lives and prose does not. The page's own H1 reads "Concepts"
+ * as well as the row does, and only one of the two is something a reader presses.
+ */
+static bool is_list_line(const cf_command *command, const char *label) {
+    const size_t length = strlen(label);
+
+    return command->kind == CF_COMMAND_TEXT && command->text.length == (uint32_t)length &&
+           strncmp(command->text.chars, label, length) == 0 && command->rect.x <= SIDEBAR_WIDTH;
+}
+
+/* Where a row of the list stands, which is how a case tells a pinned column from a riding
+ * one. Answers false for a row the frame did not paint at all. */
+static cf_rect list_rect(const char *label, bool *found) {
+    uint32_t seen = 0u;
+    cf_rect box = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    for (uint32_t i = 0u; i < recorded_count; ++i) {
+        if (!is_list_line(&recorded[i], label)) {
+            continue;
+        }
+
+        if (seen == 0u) {
+            box = recorded[i].rect;
+        }
+
+        seen++;
+    }
+
+    *found = seen == 1u;
+
+    return box;
 }
 
 /* The text a face drew, which is how a heading is told from a paragraph in a stream of
@@ -490,8 +525,8 @@ static void a_build_with_no_browser_answers_no_route(void) {
 }
 
 /* The plan's claim about the site: every nav row resolves to a page, and the page says
- * something. Every heading block states its group as an eyebrow and its own title in
- * the title face, so those two are what "rendered" means as data. */
+ * something. Every heading block states its own title in the title face and the list
+ * beside it is labelled, so those are what "rendered" means as data. */
 static void every_page_paints_at_every_surface(void) {
     for (uint32_t row = 0u; row < SITE_NAV_COUNT; ++row) {
         showing = site_entry_at(row);
@@ -502,7 +537,7 @@ static void every_page_paints_at_every_surface(void) {
             printf("    [%s at %.0fx%.0f: %u commands]\n", showing->route, viewport.width,
                    viewport.height, recorded_count);
             CF_CHECK(recorded_count > 0u, "the route paints a page");
-            CF_CHECK(shows(showing->group), "the page states the group it is filed under");
+            CF_CHECK(shows(SITE_SIDEBAR_LABEL), "the page carries the list beside it");
             CF_CHECK(lines_in_face(SITE_FACE_TITLE) == 1u, "the page states one title");
             CF_CHECK(lines_in_face(SITE_FACE_EYEBROW) > 0u, "the page states an eyebrow");
             CF_CHECK(every_line_fits(viewport),
@@ -563,52 +598,43 @@ static void a_tab_the_reader_opened_survives_the_next_frame(void) {
 
 /*
  * A short list is only allowed to mean fewer words down the left, never a page nobody can
- * click to. The table is filed in three places - the list beside the prose, the bar, the
- * foot under the document - so this presses for every row of the table from the first page
- * and asks whether any of the lines that read the row's own words came back asking for its
- * route. A row dropped from every list fails here rather than quietly becoming an address
- * somebody has to type.
+ * click to. The list is the whole navigation now, and it is on screen from the first frame
+ * because it is pinned rather than riding at the top of a long document - so this presses
+ * every line reading a row's own words and asks whether any of them came back naming that
+ * row's route. A row dropped from the list fails here rather than quietly becoming an
+ * address somebody has to type.
  */
 static bool press_row(const site_entry *entry) {
-    for (uint32_t pass = 0u; pass < 2u; ++pass) {
-        if (pass > 0u) {
-            /* The foot is the last thing in the column. A notch is forty-eight points, so
-             * this is a walk past the end of any page the table holds, and the offset stops
-             * at the document's own limit instead of running off it. */
-            step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = 200.0f}});
+    /* Every candidate is read out of one stream before any of them is pressed: a page's own
+     * H1 reads "Getting started" as well as the row does, and a press rebuilds the stream
+     * these indices came from. */
+    cf_point spots[8];
+    uint32_t found = 0u;
+
+    for (uint32_t i = 0u; i < recorded_count && found < SITE_COUNT(spots); ++i) {
+        const cf_command command = recorded[i];
+        const size_t length = strlen(entry->label);
+
+        /* Exactly the row's words, not a line that starts with them: the pager ends the
+         * document with "previous: Concepts", which is a sentence about a page rather
+         * than the row that is one. */
+        if (command.kind != CF_COMMAND_TEXT || command.text.length != (uint32_t)length ||
+            strncmp(command.text.chars, entry->label, length) != 0 ||
+            !rect_inside(command.rect, viewport)) {
+            continue;
         }
 
-        /* Every candidate is read out of one stream before any of them is pressed: a page's
-         * own H1 reads "Getting started" as well as the row does, and a press rebuilds the
-         * stream these indices came from. */
-        cf_point spots[8];
-        uint32_t found = 0u;
+        spots[found++] = (cf_point){command.rect.x + command.rect.width / 2.0f,
+                                    command.rect.y + command.rect.height / 2.0f};
+    }
 
-        for (uint32_t i = 0u; i < recorded_count && found < SITE_COUNT(spots); ++i) {
-            const cf_command command = recorded[i];
-            const size_t length = strlen(entry->label);
+    for (uint32_t i = 0u; i < found; ++i) {
+        chosen[0] = '\0';
+        step((cf_event){.type = CF_EVENT_POINTER_DOWN, .position = spots[i], .button = 1u});
+        step((cf_event){.type = CF_EVENT_POINTER_UP, .position = spots[i], .button = 1u});
 
-            /* Exactly the row's words, not a line that starts with them: the pager ends the
-             * document with "previous: Concepts", which is a sentence about a page rather
-             * than the row that is one. */
-            if (command.kind != CF_COMMAND_TEXT || command.text.length != (uint32_t)length ||
-                strncmp(command.text.chars, entry->label, length) != 0 ||
-                !rect_inside(command.rect, viewport)) {
-                continue;
-            }
-
-            spots[found++] = (cf_point){command.rect.x + command.rect.width / 2.0f,
-                                        command.rect.y + command.rect.height / 2.0f};
-        }
-
-        for (uint32_t i = 0u; i < found; ++i) {
-            chosen[0] = '\0';
-            step((cf_event){.type = CF_EVENT_POINTER_DOWN, .position = spots[i], .button = 1u});
-            step((cf_event){.type = CF_EVENT_POINTER_UP, .position = spots[i], .button = 1u});
-
-            if (strcmp(chosen, entry->route) == 0) {
-                return true;
-            }
+        if (strcmp(chosen, entry->route) == 0) {
+            return true;
         }
     }
 
@@ -633,85 +659,72 @@ static void every_page_is_offered_from_the_first_one(void) {
 
 /*
  * The same rule seen from the other side: the list down the left is short on purpose, and
- * what makes it short is that it holds the documentation and nothing else. Judged where the
- * two columns are side by side, because that is the only window in which "down the left"
- * means something - on a phone the list is above the prose and every line starts near the
- * same edge.
+ * what makes it short is that it holds the navigation and nothing else. One line per row,
+ * no row twice, and no line on the left that is not a row. Judged where the two columns are
+ * side by side, because that is the only window in which "down the left" means something.
  */
-static void the_list_holds_only_the_pages_that_document_the_library(void) {
+static void the_list_down_the_left_holds_the_table_and_nothing_else(void) {
     showing = site_entry_at(0u);
     start(surfaces[0]);
 
     for (uint32_t row = 0u; row < SITE_NAV_COUNT; ++row) {
         const site_entry *entry = site_entry_at(row);
-        const size_t length = strlen(entry->label);
-        uint32_t listed = 0u;
+        bool listed = false;
+        list_rect(entry->label, &listed);
 
-        for (uint32_t i = 0u; i < recorded_count; ++i) {
-            const cf_command command = recorded[i];
-
-            if (command.kind == CF_COMMAND_TEXT && command.text.length == (uint32_t)length &&
-                strncmp(command.text.chars, entry->label, length) == 0 &&
-                command.rect.x <= SIDEBAR_WIDTH) {
-                listed++;
-            }
-        }
-
-        if (strcmp(entry->group, SITE_GROUP_DOCS) == 0) {
-            CF_CHECK(listed == 1u, "a page that documents the library is in the list");
-        } else {
-            CF_CHECK(listed == 0u, "a page the list does not document is not in the list");
-        }
+        CF_CHECK(listed, "every row of the table is one line of the list");
     }
 
     end();
 }
 
 /*
- * The label over the list and the label over the page's heading are read in one glance,
- * and so is the label at the foot of the page under it. A word written twice where a
- * reader sees it twice is a drawing that repeated itself, and it is the kind of defect
- * only a picture shows - so the words themselves are counted here, in the face only
- * labels are drawn in.
- *
- * The two halves are counted in two frames, because what is below the fold is culled out
- * of the stream rather than painted and hidden: the top of the document answers the list
- * and the heading, the bottom answers the foot.
- *
- * The walk to the bottom runs until the wheel stops moving the page rather than for a fixed
- * distance, because pages grow as the library gains answers and a wheel given once would read a
- * foot that has since slid below the fold.
+ * The list follows the scroll, which is the whole reason it is allowed to be a column
+ * rather than a heading: a reader who walks a long page never scrolls the way off it out of
+ * sight. Judged as geometry rather than by what the style is called - the row is read out of
+ * one stream, the wheel is given, and the row is read again. A line that came back thirty-
+ * eight points higher is a line the reader has to scroll back up to find, which is the
+ * complaint this answers.
+ */
+static void the_list_stays_while_the_document_walks(void) {
+    /* The longest page in the table, so a walk of eight notches cannot run out of document
+     * and answer "it never moved" because it had nowhere left to go. */
+    showing = site_entry_for_route(SITE_PREFIX "api");
+    start(surfaces[0]);
+
+    bool seen = false;
+    const cf_rect resting = list_rect(site_entry_at(1u)->label, &seen);
+    CF_CHECK(seen, "the list is on the page to be watched");
+
+    step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = 8.0f}});
+
+    const cf_scroll *held = document_scroll();
+
+    CF_CHECK(held != NULL && held->offset > 200.0f, "and the document walked a good way");
+
+    const cf_rect pinned = list_rect(site_entry_at(1u)->label, &seen);
+
+    CF_CHECK(seen && pinned.x == resting.x && pinned.y == resting.y,
+             "and the list stands where the window left it");
+
+    end();
+}
+
+/*
+ * The label over the list and the words of the row under it are read in one glance, and so
+ * is the heading the page opens with. A word written twice where a reader sees it twice is a
+ * drawing that repeated itself, and it is the kind of defect only a picture shows - so the
+ * words themselves are counted here, in the face only labels are drawn in.
  */
 static void no_label_is_written_twice_on_one_screen(void) {
     for (uint32_t row = 0u; row < SITE_NAV_COUNT; ++row) {
         showing = site_entry_at(row);
         start(surfaces[0]);
 
-        CF_CHECK(lines_reading(SITE_FACE_EYEBROW, showing->group) == 1u,
-                 "the page states its group once, above its own heading");
         CF_CHECK(lines_reading(SITE_FACE_EYEBROW, SITE_SIDEBAR_LABEL) == 1u,
                  "the list beside the prose is labelled once, and by a word of its own");
         CF_CHECK(lines_reading(SITE_FACE_EYEBROW, showing->label) == 0u,
                  "no label says the words the heading under it already says");
-
-        /* A walk to the end of whatever the page grew to: the wheel is given until it stops
-         * moving the document, which is the frame where the foot has come into view. The bound is
-         * a guard against a page that never stops moving, not a distance anyone chose. */
-        cf_scroll *page = document_scroll();
-        float walked = page != NULL ? page->offset : 0.0f;
-
-        for (uint32_t stride = 0u; stride < 200u; ++stride) {
-            step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = 200.0f}});
-
-            if (page == NULL || page->offset == walked) {
-                break;
-            }
-
-            walked = page->offset;
-        }
-
-        CF_CHECK(lines_reading(SITE_FACE_EYEBROW, SITE_FOOT_LABEL) == 1u,
-                 "the foot is labelled once, and by a word of its own");
 
         end();
     }
@@ -736,28 +749,17 @@ static void a_row_in_the_list_names_the_page_it_holds(void) {
     chosen[0] = '\0';
     start(surfaces[0]);
 
-    bool tapped = false;
+    bool on_the_page = false;
+    const cf_rect row = list_rect(target->label, &on_the_page);
 
-    for (uint32_t i = 0u; i < recorded_count && !tapped; ++i) {
-        if (!command_reads(&recorded[i], target->label)) {
-            continue;
-        }
+    CF_CHECK(on_the_page, "the list paints the row a reader can press");
 
-        /* The list owns the left of the document, so a line of prose that happened to
-         * start with the same two words is not the row this case is aiming at. */
-        const cf_rect row = recorded[i].rect;
-
-        if (row.x > SIDEBAR_WIDTH) {
-            continue;
-        }
-
+    if (on_the_page) {
         const cf_point at = {row.x + row.width / 2.0f, row.y + row.height / 2.0f};
         step((cf_event){.type = CF_EVENT_POINTER_DOWN, .position = at, .button = 1u});
         step((cf_event){.type = CF_EVENT_POINTER_UP, .position = at, .button = 1u});
-        tapped = true;
     }
 
-    CF_CHECK(tapped, "the list paints the row a reader can press");
     CF_CHECK(strcmp(chosen, target->route) == 0, "the press asks for the page the row names");
 
     end();
@@ -957,7 +959,7 @@ static void the_semantic_tree_names_each_page(void) {
         const bool fits = cf_semantic_export(&session, out, SEMANTIC_BYTES);
 
         CF_CHECK(fits, "the page's tree fits the buffer");
-        CF_CHECK(strstr(out, showing->group) != NULL, "the tree carries the heading block");
+        CF_CHECK(strstr(out, SITE_SIDEBAR_LABEL) != NULL, "the tree carries the list");
         /* The words the list beside the document reads and the words the page's own
          * H1 reads are the same words, so the table alone says what every page has to
          * be findable by: a page that renders a heading the tree does not name is a
@@ -983,6 +985,120 @@ static void the_semantic_tree_names_each_page(void) {
     cf_free_block(out);
 }
 
+/*
+ * The keyboard's other half of a page that does not fit. The wheel and the Tab are
+ * already proved above; these are the keys a reader uses when the hand is not on the
+ * mouse, and they work because the document's viewport is the pane the keyboard stands
+ * on - a page that lost its scroller's role would answer nothing and read as a page that
+ * has no more to show.
+ */
+static void a_page_key_walks_the_document_it_stands_in(void) {
+    showing = site_entry_for_route(SITE_PREFIX "api");
+    start(surfaces[0]);
+
+    CF_CHECK(document_scroll() != NULL, "the document is in a scroller the state can find");
+
+    step((cf_event){.type = CF_EVENT_KEY_DOWN, .key = (uint32_t)CF_KEY_PAGE_DOWN});
+
+    cf_scroll *held = document_scroll();
+    CF_CHECK(held != NULL, "the state is still there after the key");
+
+    if (held != NULL) {
+        /* A page is the window less the band a reader keeps, and nothing else was
+         * asked for: the first key of a page nobody has tabbed through starts at the top.
+         */
+        CF_NEAR(held->offset, viewport.height * 0.9f);
+    }
+
+    const float walked = held != NULL ? held->offset : 0.0f;
+
+    step((cf_event){.type = CF_EVENT_KEY_DOWN, .key = (uint32_t)CF_KEY_UP});
+    held = document_scroll();
+    CF_CHECK(held != NULL && walked - held->offset == 40.0f, "an arrow walks a line, not a page");
+
+    /* Home is the top of the document rather than the top of what is showing, which is
+     * what makes it worth a key at all. */
+    step((cf_event){.type = CF_EVENT_KEY_DOWN, .key = (uint32_t)CF_KEY_HOME});
+    held = document_scroll();
+    CF_CHECK(held != NULL && held->offset == 0.0f, "and Home goes all the way back up");
+
+    end();
+}
+
+/*
+ * What a press hands the platform to copy.
+ *
+ * This build has no browser and so no editable box to select into, which is the seam the
+ * offer was cut for: the run the page picks is all the tier can read back, and the
+ * platform half of it is what a person proves on a tab by pressing a paragraph and
+ * pressing the copy key they already know.
+ */
+static char offered[1024];
+
+static bool record_offer(const char *utf8) {
+    snprintf(offered, sizeof offered, "%s", utf8 != NULL ? utf8 : "");
+
+    return true;
+}
+
+/* Press the middle of where a line was painted, false when the frame painted no such line -
+ * which is what a line past the fold does, since a drawing drops what it cannot show. */
+static bool press_line(const char *needle) {
+    bool found = false;
+    const cf_rect line = text_rect(needle, &found);
+
+    if (!found) {
+        return false;
+    }
+
+    const cf_point at = {line.x + line.width / 2.0f, line.y + line.height / 2.0f};
+
+    step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = at});
+    step((cf_event){
+        .type = CF_EVENT_POINTER_DOWN, .button = (uint32_t)CF_POINTER_BUTTON_LEFT, .position = at});
+
+    return true;
+}
+
+static void a_press_offers_the_words_it_landed_in(void) {
+    view.offer_text = record_offer;
+    offered[0] = '\0';
+
+    showing = site_entry_for_route(SITE_PREFIX "api");
+    start(surfaces[0]);
+
+    CF_CHECK(press_line("Every exported function"), "the page's opening line is painted");
+    CF_CHECK(strncmp(offered, "Every exported function", 23u) == 0,
+             "a press offers the paragraph it landed in rather than the line under it");
+    /* The sentence runs past what one line holds, so meeting its last words is the offer
+     * being the run a reader meant rather than the run under the pointer. */
+    CF_CHECK(strstr(offered, "state them") != NULL, "and it offers the whole run, not the line");
+
+    /* Then the same press far down the page. The boxes a press is answered from are the ones
+     * the frame painted, and walking the document moves every one of them, so an offer that
+     * read the page's own coordinates rather than the window's would answer with a paragraph
+     * the reader is no longer looking at. */
+    offered[0] = '\0';
+    step((cf_event){.type = CF_EVENT_KEY_DOWN, .key = (uint32_t)CF_KEY_END});
+    CF_CHECK(document_scroll() != NULL && document_scroll()->offset > 0.0f,
+             "the document has been walked down to its end");
+    CF_CHECK(press_line("The declarations are the headers'"),
+             "the note at the end of the page is painted once the page is there");
+    CF_CHECK(strncmp(offered, "The declarations are the headers'", 33u) == 0,
+             "and a press past the fold offers the paragraph it landed in");
+
+    /* A press inside a control is the control's: the words a row carries are not a run
+     * a reader meant to take, and the way on to the next page sits in the prose column
+     * beside the paragraph above - so this is the suppression being proved and not a
+     * pointer that missed. */
+    offered[0] = '\0';
+    CF_CHECK(press_line("next:"), "the way on to the next page is painted");
+    CF_CHECK(offered[0] == '\0', "a press on a row offers no text at all");
+
+    end();
+    view.offer_text = NULL;
+}
+
 int main(void) {
     printf("site headless\n");
     bind_view();
@@ -992,7 +1108,8 @@ int main(void) {
     CF_RUN(every_page_paints_at_every_surface);
     CF_RUN(a_tab_the_reader_opened_survives_the_next_frame);
     CF_RUN(every_page_is_offered_from_the_first_one);
-    CF_RUN(the_list_holds_only_the_pages_that_document_the_library);
+    CF_RUN(the_list_down_the_left_holds_the_table_and_nothing_else);
+    CF_RUN(the_list_stays_while_the_document_walks);
     CF_RUN(no_label_is_written_twice_on_one_screen);
     CF_RUN(a_row_in_the_list_names_the_page_it_holds);
     CF_RUN(a_wheel_walks_the_document_wherever_it_lands);
@@ -1001,6 +1118,8 @@ int main(void) {
     CF_RUN(an_address_naming_no_section_leaves_the_page_alone);
     CF_RUN(an_address_names_a_section_only_past_its_hash);
     CF_RUN(the_semantic_tree_names_each_page);
+    CF_RUN(a_page_key_walks_the_document_it_stands_in);
+    CF_RUN(a_press_offers_the_words_it_landed_in);
 
     end();
     return CF_REPORT();

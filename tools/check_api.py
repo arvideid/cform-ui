@@ -28,9 +28,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 INCLUDE = ROOT / "include" / "cf"
 API = ROOT / "tests" / "api"
 
-# The ABI's history table is a row of the site's backend page: the same file a porter reads
-# is the file the gate makes a new number be written into.
-BACKEND_PAGE = ROOT / "examples" / "site" / "page_backend.c"
+# The ABI's history is written above the number it describes: the header a porter implements
+# against is the file the gate makes a new number be written into.
+ABI_HEADER = INCLUDE / "backend.h"
 
 # Ordered by what a caller owes, with RENUMBER past a MAJOR: a MAJOR is a break
 # someone can read about in release notes and migrate, and a renumbered member is
@@ -222,16 +222,16 @@ def abi_change(baseline, current):
 
 
 def abi_is_documented(new):
-    """Whether the site's backend page carries a history row for the new number.
+    """Whether the header carrying the number says what this one added.
 
-    A row is `<version> <number> <slot> - <what it is for>`, so the check wants the number
-    standing between a release and a name rather than the digit written anywhere at all.
+    An entry is a line that starts with the number and the word `added`, so the check wants
+    the new number opening a sentence rather than the digit written anywhere at all.
     """
-    if not BACKEND_PAGE.exists():
+    if not ABI_HEADER.exists():
         return False
 
-    return re.search(r'"\s*[\d.]+\s+%s\s+\w' % re.escape(str(new).rstrip("u")),
-                     BACKEND_PAGE.read_text(encoding="utf-8")) is not None
+    return re.search(r'^\s*\*+\s*%s\s+added\b' % re.escape(str(new).rstrip("u")),
+                     ABI_HEADER.read_text(encoding="utf-8"), re.MULTILINE) is not None
 
 
 def latest_baseline(stated):
@@ -287,8 +287,9 @@ def gate(baseline_path=None):
 
     moved = abi_change(before, after)
     if moved and not abi_is_documented(moved[1]):
-        print("check api: %s moved from %s to %s and examples/site/page_backend.c carries no "
-              "row for %s. Its table is where a backend author learns what to implement." %
+        print("check api: %s moved from %s to %s and include/cf/backend.h carries no line "
+              "saying what %s added. That comment is where a driver author learns what to "
+              "implement." %
               (ABI_MACRO, moved[0], moved[1], moved[1]), file=sys.stderr)
         return 1
 

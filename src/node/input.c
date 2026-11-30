@@ -350,6 +350,99 @@ bool cf_reveal(cf_ctx *ctx, uint32_t slot) {
     return true;
 }
 
+/* What an arrow walks in a pane, and what a page keeps of the last one. A line is
+ * the distance a key takes at a time, in the order of a line of text; a page is the
+ * pane's own height less a band, so a reader keeps their place at the top of the
+ * screen instead of wondering where the sentence went. */
+#define SCROLL_LINE 40.0f
+#define SCROLL_PAGE_KEEP 0.9f
+
+/* Whether a key asks for a pane to move, which is the question the walk cannot ask
+ * for itself: the step a page takes is measured by the pane, and a pane is only
+ * found by climbing from the box the keyboard stands on. */
+static bool key_walks_pane(uint32_t key) {
+    switch (key) {
+    case CF_KEY_UP:
+    case CF_KEY_DOWN:
+    case CF_KEY_PAGE_UP:
+    case CF_KEY_PAGE_DOWN:
+    case CF_KEY_HOME:
+    case CF_KEY_END:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/*
+ * The keys that walk a pane, which are the tree's move for the same reason Tab is:
+ * every box that scrolls wants the same six keys, and a page that had to ask each
+ * widget for them is a page some widget forgot. The pane is the nearest scrolling
+ * ancestor of wherever the keyboard stands - the same reading the reveal walks,
+ * except that it starts at the box itself, since a pane that holds the keyboard
+ * scrolls itself. A pane with no room left to walk gives the key up to the one
+ * around it, so a scroll inside a scroll keeps moving the way the wheel does.
+ *
+ * The offset is written between frames and the next build draws it, which is how a
+ * wheel already moves a pane. The ask for a frame is here because the page is now in
+ * motion from a key the shell's idle rule reads as a key and nothing more.
+ */
+static void scroll_key(cf_ctx *ctx, const cf_event *event, uint32_t from) {
+    if (ctx->rects == NULL) {
+        /* Nothing has been measured, so there is no pane height to page by and no
+         * end to walk to. The key is nobody's, and the next layout will take it. */
+        return;
+    }
+
+    for (uint32_t at = from; at != CF_NO_LINK; at = record_of(ctx, at)->parent) {
+        const node_record *record = record_of(ctx, at);
+
+        if (record->role != CF_ROLE_SCROLL || record->key == CF_NO_NAME) {
+            continue;
+        }
+
+        const uint32_t content = record->child_first;
+        cf_scroll *held = cf_scroll_of(ctx, record->key);
+
+        if (held == NULL || content == CF_NO_LINK) {
+            continue;
+        }
+
+        const float viewport = ctx->rects[at].height;
+        const float full = ctx->rects[content].height;
+        const float before = held->offset;
+        float walked = before;
+
+        switch (event->key) {
+        case CF_KEY_UP:
+            walked -= SCROLL_LINE;
+            break;
+        case CF_KEY_DOWN:
+            walked += SCROLL_LINE;
+            break;
+        case CF_KEY_PAGE_UP:
+            walked -= viewport * SCROLL_PAGE_KEEP;
+            break;
+        case CF_KEY_PAGE_DOWN:
+            walked += viewport * SCROLL_PAGE_KEEP;
+            break;
+        case CF_KEY_HOME:
+            walked = 0.0f;
+            break;
+        default:
+            walked = full;
+            break;
+        }
+
+        held->offset = cf_scroll_clamp(walked, viewport, full);
+
+        if (held->offset != before) {
+            cf_request_frame(ctx);
+            return;
+        }
+    }
+}
+
 /*
  * The claim, the box it stands in and the run inside it are one state, written and cleared whole:
  * a reader that finds no claim finds no numbers to place, and a run is never left held by nobody.
@@ -640,6 +733,20 @@ void cf_input(cf_ctx *ctx, cf_event event) {
                 event.captured = false;
                 record->handlers.activate(&event, record->handlers.activate_data);
             }
+        }
+
+        /* The keys that walk a pane are the tree's answer when nobody below wanted
+         * them, wherever the keyboard happens to stand - on a control, or on nothing
+         * at all. A box editing bytes is left out of it: arrows belong to its caret and
+         * a pane that slid under the sentence being typed takes the words away from the
+         * hand, which is the same reason a field stops the keys it serves. A chord with
+         * the shell's keys in it is the host's to keep, and shift alone changes nothing
+         * about where a page is. */
+        const bool no_chord = (event.mods & ((uint32_t)CF_MOD_CONTROL | (uint32_t)CF_MOD_ALT |
+                                             (uint32_t)CF_MOD_META)) == 0u;
+
+        if (!event.stopped && no_chord && !cf_frame_takes_text(ctx) && key_walks_pane(event.key)) {
+            scroll_key(ctx, &event, focused != CF_NO_LINK ? focused : ctx->root_slot);
         }
 
         return;

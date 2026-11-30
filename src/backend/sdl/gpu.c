@@ -538,6 +538,10 @@ static uint32_t named_key(SDL_Keycode key) {
         /* The bar is a control's ask and a field's character at once: the key
          * event names the ask, and SDL's text event still carries the space. */
         return (uint32_t)CF_KEY_SPACE;
+    case SDLK_PAGEUP:
+        return (uint32_t)CF_KEY_PAGE_UP;
+    case SDLK_PAGEDOWN:
+        return (uint32_t)CF_KEY_PAGE_DOWN;
     case SDLK_F12:
         return (uint32_t)CF_KEY_F12;
     default:

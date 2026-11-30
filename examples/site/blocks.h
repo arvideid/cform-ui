@@ -48,7 +48,13 @@ static inline cf_node site_text(cf_ctx *ctx, const site_view *view, site_face fa
      * width asks; the measure, not a guess, sizes the box. */
     style.max_width = CF_PERCENT(100.0f);
 
-    return (cf_node){.style = style, .measure = cf_text_measure, .measure_data = content};
+    /* The words are the box, so the box says them: a run that announced nothing would be
+     * missing from the tree a screen reader walks, and from the answer to "what did this
+     * press land in" - which is the same question in other words. */
+    return (cf_node){.style = style,
+                     .measure = cf_text_measure,
+                     .measure_data = content,
+                     .access = CF_ACCESS_LABEL};
 }
 
 /* The small tracked line above a heading. */
@@ -355,16 +361,18 @@ static inline cf_node site_section(cf_ctx *ctx, const site_view *view, const cha
 }
 
 /*
- * The whole page: the group it belongs to, the title a reader links to, one line
- * saying what they will get, and the sections under it.
+ * The whole page: the title a reader links to, one line saying what they will get,
+ * and the sections under it.
  *
  * Every page starts the same way, which is the point - the shape of a document is
  * not something each author gets to decide, and the headless tier can therefore
- * hunt the same text in the same place on every route.
+ * hunt the same text in the same place on every route. There is no line over the
+ * title: with one list of chapters, the page and the row that reached it already
+ * agree on where it is.
  */
-static inline cf_node site_page(cf_ctx *ctx, const site_view *view, const char *group,
-                                const char *title, const char *slug, const char *lede,
-                                const cf_node *blocks, uint32_t count) {
+static inline cf_node site_page(cf_ctx *ctx, const site_view *view, const char *title,
+                                const char *slug, const char *lede, const cf_node *blocks,
+                                uint32_t count) {
     cf_style head = cf_style_default();
     head.direction = CF_DIRECTION_COLUMN;
     head.row_gap = CF_PT(BLOCK_GAP);
@@ -373,9 +381,7 @@ static inline cf_node site_page(cf_ctx *ctx, const site_view *view, const char *
 
     const cf_node opening =
         cf_col(ctx, head,
-               (cf_node[]){site_eyebrow(ctx, view, group), site_title(ctx, view, title, slug),
-                           site_aside(ctx, view, lede)},
-               3u);
+               (cf_node[]){site_title(ctx, view, title, slug), site_aside(ctx, view, lede)}, 2u);
 
     cf_node *rows = cf_frame_alloc(ctx, (size_t)(count + 1u) * sizeof *rows);
 
@@ -408,56 +414,6 @@ static inline cf_node site_strip(cf_ctx *ctx, const cf_node *items, uint32_t cou
     row.wrap = CF_WRAP;
 
     return cf_row(ctx, row, items, count);
-}
-
-/*
- * A tile: the card box the theme states, a heading, a line about it, and the
- * footer the page hands - a preview, a panel, a way out.
- *
- * The two fields that make a card a card rather than a bordered paragraph are
- * stated here: it grows to fill the line it is on and it refuses to shrink past
- * the width where its own prose stops being readable.
- */
-static inline cf_node site_card(cf_ctx *ctx, const site_view *view, const char *slug,
-                                const char *title, const char *prose, const cf_node *footer) {
-    const uint32_t count = footer != NULL ? 3u : 2u;
-    cf_node *rows = cf_frame_alloc(ctx, (size_t)count * sizeof *rows);
-
-    if (rows == NULL) {
-        return (cf_node){.style = cf_style_default()};
-    }
-
-    rows[0] = site_head(ctx, view, title, slug);
-    rows[1] = site_aside(ctx, view, prose);
-
-    if (footer != NULL) {
-        rows[2] = *footer;
-    }
-
-    cf_style sheet = view->card;
-    sheet.direction = CF_DIRECTION_COLUMN;
-    sheet.row_gap = CF_PT(CARD_GAP);
-    sheet.padding = site_pad(CARD_PADDING);
-    sheet.align_items = CF_ALIGN_START;
-    sheet.min_width = CF_PT(CARD_MIN_WIDTH);
-    sheet.flex_grow = 1.0f;
-
-    return cf_col(ctx, sheet, rows, count);
-}
-
-/* The row a set of cards rides in: wrapped, so the measure holds as many columns
- * as it can and a card that cannot get its minimum width takes a line of its own.
- * No column count is stated, which is what lets the same grid answer a wide tab and
- * a phone. */
-static inline cf_node site_grid(cf_ctx *ctx, const cf_node *cards, uint32_t count) {
-    cf_style sheet = cf_style_default();
-    sheet.wrap = CF_WRAP;
-    sheet.column_gap = CF_PT(CARD_GAP);
-    sheet.row_gap = CF_PT(CARD_GAP);
-    sheet.width = CF_PERCENT(100.0f);
-    sheet.align_content = CF_ALIGN_CONTENT_START;
-
-    return cf_row(ctx, sheet, cards, count);
 }
 
 /* One word and what it means, in the two columns a table of them needs: the word
@@ -538,90 +494,6 @@ static inline cf_node site_step(cf_ctx *ctx, const site_view *view, const char *
     sheet.align_items = CF_ALIGN_START;
 
     return cf_col(ctx, sheet, body, 3u);
-}
-
-/*
- * A card's preview: a band of boxes drawn in the page's own tones.
- *
- * This is what the showcase exists for - a site about a drawing library describing
- * itself by drawing rather than by a screenshot of a thing that cannot be read by
- * the code. Each kind is one chapter's shape at one scale, and an unknown kind
- * answers the plainest of them rather than nothing.
- */
-typedef enum site_preview {
-    SITE_PREVIEW_BOXES,
-    SITE_PREVIEW_LINES,
-    SITE_PREVIEW_TRACK,
-    SITE_PREVIEW_PILL,
-    SITE_PREVIEW_CELLS,
-    SITE_PREVIEW_KINDS
-} site_preview;
-
-/* One filled box, sized in points, in a tone the view already owns. */
-static inline cf_node preview_box(cf_color tone, float width, float height, float radius) {
-    cf_style style = cf_style_default();
-    style.width = CF_PT(width);
-    style.height = CF_PT(height);
-    style.radius = radius;
-    style.background = (cf_opt_color){.present = true, .value = tone};
-
-    return (cf_node){.style = style};
-}
-
-static inline cf_node site_preview_of(cf_ctx *ctx, const site_view *view, site_preview kind) {
-    cf_node items[PREVIEW_COUNT];
-    uint32_t count = 0u;
-    /* A band is a box the card's own chrome tone, so the boxes inside it need a
-     * darker one: the aside tone is the one the page already uses for a line that
-     * is there without being read. */
-    const cf_style band = view->chrome;
-
-    switch (kind) {
-    case SITE_PREVIEW_BOXES:
-        while (count < 4u) {
-            items[count++] = preview_box(view->aside, PREVIEW_ITEM, PREVIEW_TALL, band.radius);
-        }
-        break;
-    case SITE_PREVIEW_LINES:
-        while (count < 3u) {
-            /* The middle line in the ink tone: read as the sentence a reader's eye
-             * lands on. Spelled as a separate step because `count` is the index this
-             * very statement advances, and a read beside a write in one expression is
-             * an order the language does not settle. */
-            const cf_color tone = count == 1u ? view->prose : view->aside;
-            items[count++] = preview_box(tone, PREVIEW_TALL * 3.0f, PREVIEW_LINE, band.radius);
-        }
-        break;
-    case SITE_PREVIEW_TRACK:
-        items[count++] = preview_box(view->aside, PREVIEW_TALL * 4.0f, PREVIEW_LINE, band.radius);
-        items[count++] = preview_box(view->prose, PREVIEW_TALL, PREVIEW_LINE, band.radius);
-        count = 2u;
-        break;
-    case SITE_PREVIEW_PILL:
-        items[count++] =
-            preview_box(view->prose, PREVIEW_TALL * 3.0f, PREVIEW_ITEM * 2.0f, PREVIEW_ITEM);
-        break;
-    case SITE_PREVIEW_CELLS:
-    case SITE_PREVIEW_KINDS:
-        break;
-    }
-
-    if (kind == SITE_PREVIEW_CELLS) {
-        while (count < 4u) {
-            const cf_color tone = count % 2u == 0u ? view->aside : view->prose;
-            items[count++] = preview_box(tone, PREVIEW_TALL, PREVIEW_TALL, band.radius);
-        }
-    }
-
-    cf_style sheet = band;
-    sheet.width = CF_PERCENT(100.0f);
-    sheet.height = CF_PT(PREVIEW_HEIGHT);
-    sheet.column_gap = CF_PT(PREVIEW_GAP);
-    sheet.row_gap = CF_PT(PREVIEW_GAP);
-    sheet.align_items = CF_ALIGN_CENTER;
-    sheet.wrap = CF_NO_WRAP;
-
-    return cf_row(ctx, sheet, items, count);
 }
 
 #endif
