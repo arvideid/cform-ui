@@ -358,8 +358,9 @@ bool cf_reveal(cf_ctx *ctx, uint32_t slot) {
 #define SCROLL_PAGE_KEEP 0.9f
 
 /* Whether a key asks for a pane to move, which is the question the walk cannot ask
- * for itself: the step a page takes is measured by the pane, and a pane is only
- * found by climbing from the box the keyboard stands on. */
+ * for itself: the step a page takes is measured by the pane, and a pane is found by
+ * climbing from the box the keyboard stands on, or by reading down from the root when the
+ * keyboard stands on nothing at all. */
 static bool key_walks_pane(uint32_t key) {
     switch (key) {
     case CF_KEY_UP:
@@ -375,13 +376,96 @@ static bool key_walks_pane(uint32_t key) {
 }
 
 /*
+ * Whether this one box is a pane the key can walk, and whether it moved.
+ *
+ * A box that cannot answer - no role, no key to book its offset under, no content of its
+ * own - says nothing, so the ask carries on past it. A pane that answered and had nowhere
+ * left to go moved nothing and also says nothing: the key belongs to whoever still can.
+ */
+static bool scroll_pane(cf_ctx *ctx, const cf_event *event, uint32_t at) {
+    const node_record *record = record_of(ctx, at);
+
+    if (record == NULL || record->role != CF_ROLE_SCROLL || record->key == CF_NO_NAME) {
+        return false;
+    }
+
+    const uint32_t content = record->child_first;
+    cf_scroll *held = cf_scroll_of(ctx, record->key);
+
+    if (held == NULL || content == CF_NO_LINK) {
+        return false;
+    }
+
+    const float viewport = ctx->rects[at].height;
+    const float full = ctx->rects[content].height;
+    const float before = held->offset;
+    float walked = before;
+
+    switch (event->key) {
+    case CF_KEY_UP:
+        walked -= SCROLL_LINE;
+        break;
+    case CF_KEY_DOWN:
+        walked += SCROLL_LINE;
+        break;
+    case CF_KEY_PAGE_UP:
+        walked -= viewport * SCROLL_PAGE_KEEP;
+        break;
+    case CF_KEY_PAGE_DOWN:
+        walked += viewport * SCROLL_PAGE_KEEP;
+        break;
+    case CF_KEY_HOME:
+        walked = 0.0f;
+        break;
+    default:
+        walked = full;
+        break;
+    }
+
+    held->offset = cf_scroll_clamp(walked, viewport, full);
+
+    return held->offset != before;
+}
+
+/*
+ * The first pane at or below this box, in the order the page is read: a box comes
+ * before the ones inside it, which is the order a reader meets them. Depth strictly
+ * increases down every child chain, so the walk cannot turn back on itself.
+ */
+static uint32_t pane_below(const cf_ctx *ctx, uint32_t slot) {
+    const node_record *record = record_of(ctx, slot);
+
+    if (record == NULL) {
+        return CF_NO_LINK;
+    }
+
+    if (record->role == CF_ROLE_SCROLL) {
+        return slot;
+    }
+
+    for (uint32_t child = record->child_first; child != CF_NO_LINK;
+         child = record_of(ctx, child)->next_sibling) {
+        const uint32_t found = pane_below(ctx, child);
+
+        if (found != CF_NO_LINK) {
+            return found;
+        }
+    }
+
+    return CF_NO_LINK;
+}
+
+/*
  * The keys that walk a pane, which are the tree's move for the same reason Tab is:
  * every box that scrolls wants the same six keys, and a page that had to ask each
  * widget for them is a page some widget forgot. The pane is the nearest scrolling
  * ancestor of wherever the keyboard stands - the same reading the reveal walks,
  * except that it starts at the box itself, since a pane that holds the keyboard
  * scrolls itself. A pane with no room left to walk gives the key up to the one
- * around it, so a scroll inside a scroll keeps moving the way the wheel does.
+ * around it, so a scroll inside a scroll keeps moving the way the wheel does. Where
+ * the keyboard stands on nothing there is no ancestor to climb, so the page's own pane
+ * is looked for below instead - a header kept out of the document it walks is the shape
+ * a page that stays put at the top needs, and the keys have to follow it down.
  *
  * The offset is written between frames and the next build draws it, which is how a
  * wheel already moves a pane. The ask for a frame is here because the page is now in
@@ -395,50 +479,25 @@ static void scroll_key(cf_ctx *ctx, const cf_event *event, uint32_t from) {
     }
 
     for (uint32_t at = from; at != CF_NO_LINK; at = record_of(ctx, at)->parent) {
-        const node_record *record = record_of(ctx, at);
-
-        if (record->role != CF_ROLE_SCROLL || record->key == CF_NO_NAME) {
-            continue;
-        }
-
-        const uint32_t content = record->child_first;
-        cf_scroll *held = cf_scroll_of(ctx, record->key);
-
-        if (held == NULL || content == CF_NO_LINK) {
-            continue;
-        }
-
-        const float viewport = ctx->rects[at].height;
-        const float full = ctx->rects[content].height;
-        const float before = held->offset;
-        float walked = before;
-
-        switch (event->key) {
-        case CF_KEY_UP:
-            walked -= SCROLL_LINE;
-            break;
-        case CF_KEY_DOWN:
-            walked += SCROLL_LINE;
-            break;
-        case CF_KEY_PAGE_UP:
-            walked -= viewport * SCROLL_PAGE_KEEP;
-            break;
-        case CF_KEY_PAGE_DOWN:
-            walked += viewport * SCROLL_PAGE_KEEP;
-            break;
-        case CF_KEY_HOME:
-            walked = 0.0f;
-            break;
-        default:
-            walked = full;
-            break;
-        }
-
-        held->offset = cf_scroll_clamp(walked, viewport, full);
-
-        if (held->offset != before) {
+        if (scroll_pane(ctx, event, at)) {
             cf_request_frame(ctx);
+
             return;
+        }
+    }
+
+    /* A keyboard standing on nothing has no ancestor to climb, and a page that
+     * keeps its header out of the document it walks - which is the only way a
+     * header can stay put while the prose moves under it - has its pane below the
+     * box the key started from rather than at it. Reading order is the order the
+     * page is in, so an outer document is walked before a list nested in it, and
+     * the key goes to whichever of them has room left to give.
+     */
+    if (from == ctx->root_slot) {
+        const uint32_t below = pane_below(ctx, from);
+
+        if (below != CF_NO_LINK && below != from && scroll_pane(ctx, event, below)) {
+            cf_request_frame(ctx);
         }
     }
 }

@@ -192,10 +192,10 @@ target_sources(site_headless PRIVATE
 
 target_include_directories(site_headless PRIVATE "${CMAKE_SOURCE_DIR}/examples/site")
 
-# Four headers carry the blocks, the values and the table every page reads, so a
-# change to any of them has to rebuild the tier that draws the result.
+# Six headers carry the blocks, the values, the words a hand takes hold of and the table
+# every page reads, so a change to any of them has to rebuild the tier that draws the result.
 set_source_files_properties(unit/site_headless.c PROPERTIES
-    OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/examples/site/nav.h;${CMAKE_SOURCE_DIR}/examples/site/pages.h;${CMAKE_SOURCE_DIR}/examples/site/blocks.h;${CMAKE_SOURCE_DIR}/examples/site/tokens.h")
+    OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/examples/site/nav.h;${CMAKE_SOURCE_DIR}/examples/site/pages.h;${CMAKE_SOURCE_DIR}/examples/site/blocks.h;${CMAKE_SOURCE_DIR}/examples/site/document.h;${CMAKE_SOURCE_DIR}/examples/site/select.h;${CMAKE_SOURCE_DIR}/examples/site/tokens.h")
 
 # The route a host with its own loop takes, asserted over the header the example runs: the page
 # links no cf_app and no backend library, because the whole claim of the route is that frames come

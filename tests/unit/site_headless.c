@@ -34,10 +34,10 @@
  * page, that the page states its heading in the title face, that the prose fits the
  * window it was offered, that a route with no browser behind it still lands somewhere,
  * that every page is offered by a press somewhere on the first one, that the list beside
- * the document holds the table and nothing else, that the list stays where the window put
- * it while the page walks, that no two labels read in one glance say the same word, and
- * that the document moves under a wheel notch and under the Tab key - the two ways a
- * reader has of asking to see the rest of a page that does not fit.
+ * the document holds the table and nothing else, that the list and the bar above it stay
+ * where the window put them while the page walks, that a row the reader is not on still
+ * shows a shape to press, and that the document moves under a wheel notch and under the Tab
+ * key - the two ways a reader has of asking to see the rest of a page that does not fit.
  *
  * The frame is built by the same function the window runs, out of document.h, rather
  * than by a copy of it drawn here. A tier that measures a hand-made layout can pass
@@ -481,6 +481,53 @@ static bool text_in_view(const char *needle) {
     return false;
 }
 
+/* Whether a command wears this tone. A band is told from a panel by its colour and by
+ * nothing else, because the paint lays both as a plain fill. */
+static bool tones_are(cf_color a, cf_color b) {
+    return a.red == b.red && a.green == b.green && a.blue == b.blue && a.alpha == b.alpha;
+}
+
+/* How many bands the last frame laid: the words a hand is holding, counted as the fills
+ * the text puts under its own glyphs. */
+static uint32_t bands_painted(void) {
+    uint32_t seen = 0u;
+
+    for (uint32_t i = 0u; i < recorded_count; ++i) {
+        if (recorded[i].kind == CF_COMMAND_FILL &&
+            tones_are(recorded[i].color, view.selection.value)) {
+            seen++;
+        }
+    }
+
+    return seen;
+}
+
+/* How many boxes were stroked around a line of the list - the row's own shape, and the
+ * only thing saying it is something to press before a hand comes near it. */
+static uint32_t edges_around(const char *label) {
+    bool found = false;
+    const cf_rect line = list_rect(label, &found);
+
+    if (!found) {
+        return 0u;
+    }
+
+    uint32_t seen = 0u;
+
+    for (uint32_t i = 0u; i < recorded_count; ++i) {
+        const cf_command command = recorded[i];
+
+        if (command.kind == CF_COMMAND_BORDER && command.rect.x <= line.x &&
+            command.rect.y <= line.y &&
+            command.rect.x + command.rect.width >= line.x + line.width - 0.01f &&
+            command.rect.y + command.rect.height >= line.y + line.height - 0.01f) {
+            seen++;
+        }
+    }
+
+    return seen;
+}
+
 /* ---------- cases ----------------------------------------------------------- */
 
 /* The table is the site's whole structure, so it is checked as data before anything is
@@ -537,9 +584,8 @@ static void every_page_paints_at_every_surface(void) {
             printf("    [%s at %.0fx%.0f: %u commands]\n", showing->route, viewport.width,
                    viewport.height, recorded_count);
             CF_CHECK(recorded_count > 0u, "the route paints a page");
-            CF_CHECK(shows(SITE_SIDEBAR_LABEL), "the page carries the list beside it");
+            CF_CHECK(shows("GitHub"), "the page carries the bar the site is named in");
             CF_CHECK(lines_in_face(SITE_FACE_TITLE) == 1u, "the page states one title");
-            CF_CHECK(lines_in_face(SITE_FACE_EYEBROW) > 0u, "the page states an eyebrow");
             CF_CHECK(every_line_fits(viewport),
                      "no line of the page reaches past its window sideways");
             CF_CHECK(no_lines_are_painted_on_each_other(),
@@ -711,23 +757,61 @@ static void the_list_stays_while_the_document_walks(void) {
 }
 
 /*
- * The label over the list and the words of the row under it are read in one glance, and so
- * is the heading the page opens with. A word written twice where a reader sees it twice is a
- * drawing that repeated itself, and it is the kind of defect only a picture shows - so the
- * words themselves are counted here, in the face only labels are drawn in.
+ * The bar across the top of the window stands outside the document that walks, which is the
+ * only way it can be read at both ends of a long page: inside the pane it rides away with the
+ * prose, and painted over the prose it is drawn on top of the words. Both halves are judged
+ * here - that nothing sits above the site's name, and that the name keeps its place while the
+ * page moves under it.
  */
-static void no_label_is_written_twice_on_one_screen(void) {
-    for (uint32_t row = 0u; row < SITE_NAV_COUNT; ++row) {
-        showing = site_entry_at(row);
-        start(surfaces[0]);
+static void the_bar_stands_while_the_document_walks(void) {
+    showing = site_entry_for_route(SITE_PREFIX "api");
+    start(surfaces[0]);
 
-        CF_CHECK(lines_reading(SITE_FACE_EYEBROW, SITE_SIDEBAR_LABEL) == 1u,
-                 "the list beside the prose is labelled once, and by a word of its own");
-        CF_CHECK(lines_reading(SITE_FACE_EYEBROW, showing->label) == 0u,
-                 "no label says the words the heading under it already says");
+    bool seen = false;
+    const cf_rect resting = text_rect("cform", &seen);
 
-        end();
+    CF_CHECK(seen, "the bar states what site this is");
+    CF_CHECK(lines_reading(SITE_FACE_HEAD, "cform") == 1u, "and writes it once per screen");
+
+    bool highest = true;
+
+    for (uint32_t i = 0u; i < recorded_count; ++i) {
+        if (recorded[i].kind == CF_COMMAND_TEXT && recorded[i].rect.y < resting.y - 0.01f) {
+            highest = false;
+        }
     }
+
+    CF_CHECK(highest, "nothing on the page is painted above the bar");
+
+    step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = 8.0f}});
+
+    cf_scroll *held = document_scroll();
+    CF_CHECK(held != NULL && held->offset > 200.0f, "and the document walked a good way");
+
+    const cf_rect still = text_rect("cform", &seen);
+
+    CF_CHECK(seen && still.x == resting.x && still.y == resting.y,
+             "while the bar stands where the window left it");
+
+    end();
+}
+
+/*
+ * A row of the list the reader is not on is a word on the page and nothing else until it is
+ * given a shape. The chosen row is marked by the well under it; the rest have to say they can
+ * be pressed without competing with the one that is. Judged as the stroke a box arrives with,
+ * because an edge that was declared and never painted is the same nothing as one never stated.
+ */
+static void an_unchosen_row_shows_a_shape_to_press(void) {
+    showing = site_entry_at(0u);
+    start(surfaces[0]);
+
+    CF_CHECK(edges_around(site_entry_at(0u)->label) == 0u,
+             "the row the page is on is marked by its well rather than by an edge");
+    CF_CHECK(edges_around(site_entry_at(1u)->label) == 1u,
+             "and a row beside it is drawn with the shape a reader can aim at");
+
+    end();
 }
 
 /*
@@ -780,12 +864,17 @@ static void a_wheel_walks_the_document_wherever_it_lands(void) {
 
     CF_CHECK(document_scroll() != NULL, "the document is in a scroller the state can find");
 
-    /* A notch is forty-eight points, so two are worth ninety-six - asked for as two so
-     * that a page which moved by a rounding does not pass for one that walked. */
+    /* A notch is ninety-six points, so two are worth a hundred and ninety-two - asked for as
+     * two so that a page which moved by a rounding does not pass for one that walked. */
     step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = 2.0f}});
 
     cf_scroll *held = document_scroll();
-    CF_CHECK(held != NULL && held->offset >= 96.0f, "a notch the pointer never moved still walks");
+    CF_CHECK(held != NULL && held->offset >= 192.0f, "a notch the pointer never moved still walks");
+
+    /* Back up the distance it just spent. The opening line is aimed at a moment from now, and a
+     * walk of two notches at ninety-six each has carried it above the fold, where a hunt through
+     * the painted stream cannot see it and would report a page that never painted prose at all. */
+    step((cf_event){.type = CF_EVENT_SCROLL, .wheel = {.x = 0.0f, .y = -2.0f}});
 
     /* The same notch over prose, which is where a reader's hand actually rests. */
     bool found = false;
@@ -959,7 +1048,7 @@ static void the_semantic_tree_names_each_page(void) {
         const bool fits = cf_semantic_export(&session, out, SEMANTIC_BYTES);
 
         CF_CHECK(fits, "the page's tree fits the buffer");
-        CF_CHECK(strstr(out, SITE_SIDEBAR_LABEL) != NULL, "the tree carries the list");
+        CF_CHECK(strstr(out, "GitHub") != NULL, "the tree carries the bar above the document");
         /* The words the list beside the document reads and the words the page's own
          * H1 reads are the same words, so the table alone says what every page has to
          * be findable by: a page that renders a heading the tree does not name is a
@@ -994,9 +1083,28 @@ static void the_semantic_tree_names_each_page(void) {
  */
 static void a_page_key_walks_the_document_it_stands_in(void) {
     showing = site_entry_for_route(SITE_PREFIX "api");
-    start(surfaces[0]);
+    /* The phone, because it is the window this page is certainly longer than: a key that
+     * pages by the height of its pane needs a pane with a document's worth of prose under
+     * it before the distance means anything. */
+    start(surfaces[2]);
 
     CF_CHECK(document_scroll() != NULL, "the document is in a scroller the state can find");
+
+    /* The pane's own height, read off the frame that measured it and kept as a number. The
+     * window is not the pane - a bar stands above it - and a case that paged by the window
+     * would be judging the layout's arithmetic rather than the key's. Held as a value because
+     * the rects live in the frame's arena, which the next frame wipes. */
+    const cf_rect *measured =
+        cf_frame_rect(&session, cf_slot_named(&session, cf_ctx_key(&session, SITE_PAGE_KEY)));
+    const float page = measured != NULL ? measured->height : 0.0f;
+
+    CF_CHECK(page > 0.0f, "the pane the keys walk has been measured");
+
+    if (page <= 0.0f) {
+        end();
+
+        return;
+    }
 
     step((cf_event){.type = CF_EVENT_KEY_DOWN, .key = (uint32_t)CF_KEY_PAGE_DOWN});
 
@@ -1004,10 +1112,9 @@ static void a_page_key_walks_the_document_it_stands_in(void) {
     CF_CHECK(held != NULL, "the state is still there after the key");
 
     if (held != NULL) {
-        /* A page is the window less the band a reader keeps, and nothing else was
-         * asked for: the first key of a page nobody has tabbed through starts at the top.
-         */
-        CF_NEAR(held->offset, viewport.height * 0.9f);
+        /* A page is the pane less the band a reader keeps, and nothing else was
+         * asked for: the first key of a page nobody has tabbed through starts at the top. */
+        CF_NEAR(held->offset, page * 0.9f);
     }
 
     const float walked = held != NULL ? held->offset : 0.0f;
@@ -1041,8 +1148,10 @@ static bool record_offer(const char *utf8) {
     return true;
 }
 
-/* Press the middle of where a line was painted, false when the frame painted no such line -
- * which is what a line past the fold does, since a drawing drops what it cannot show. */
+/* Press the middle of where a line was painted and let go again, false when the frame
+ * painted no such line - which is what a line past the fold does, since a drawing drops
+ * what it cannot show. The release is part of taking words: a page hands the platform the
+ * bytes when the hand comes off, the way a browser does. */
 static bool press_line(const char *needle) {
     bool found = false;
     const cf_rect line = text_rect(needle, &found);
@@ -1056,6 +1165,8 @@ static bool press_line(const char *needle) {
     step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = at});
     step((cf_event){
         .type = CF_EVENT_POINTER_DOWN, .button = (uint32_t)CF_POINTER_BUTTON_LEFT, .position = at});
+    step((cf_event){
+        .type = CF_EVENT_POINTER_UP, .button = (uint32_t)CF_POINTER_BUTTON_LEFT, .position = at});
 
     return true;
 }
@@ -1099,6 +1210,111 @@ static void a_press_offers_the_words_it_landed_in(void) {
     view.offer_text = NULL;
 }
 
+/*
+ * The half of taking words a clipboard cannot prove: that the reader can see what they are
+ * holding. A press closes on a run and bands nothing - one caret and its mark are the same
+ * byte - and a hand that drags leaves the bytes between the two painted under the glyphs.
+ * Judged as the fills the text lays, because a page that only handed the platform the words
+ * would copy perfectly and still show a reader nothing.
+ */
+static void a_drag_bands_the_words_it_covers(void) {
+    showing = site_entry_for_route(SITE_PREFIX "api");
+    start(surfaces[0]);
+
+    bool found = false;
+    const cf_rect line = text_rect("Every exported function", &found);
+
+    CF_CHECK(found, "the page's opening line is painted");
+
+    if (!found) {
+        end();
+        return;
+    }
+
+    const cf_point at = {line.x + 8.0f, line.y + line.height / 2.0f};
+
+    step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = at});
+    step((cf_event){
+        .type = CF_EVENT_POINTER_DOWN, .button = (uint32_t)CF_POINTER_BUTTON_LEFT, .position = at});
+
+    CF_CHECK(bands_painted() == 0u, "closing on a run has taken no words yet");
+
+    /* The fake face advances eight points a character, so four characters of hand is four
+     * characters of band - long enough to be a mark rather than a rounding. */
+    step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {at.x + 32.0f, at.y}});
+
+    CF_CHECK(bands_painted() > 0u, "and a drag lays a band under the words it covers");
+
+    step((cf_event){
+        .type = CF_EVENT_POINTER_UP, .button = (uint32_t)CF_POINTER_BUTTON_LEFT, .position = at});
+
+    end();
+}
+
+/*
+ * The wheel, spent on the bar.
+ *
+ * The bar stands outside the document that walks, so no scroller is above it and a reader
+ * sitting at the top of a page with their hand over the site's name would move nothing at
+ * all. The notch has to be answered from the frame that has already been measured, which is
+ * the claim this makes: a page that read the length of its own words instead of the last
+ * layout's would find a document of no height and scroll a page that stayed put.
+ */
+static void a_wheel_over_the_bar_walks_the_document(void) {
+    showing = site_entry_for_route(SITE_PREFIX "api");
+    start(surfaces[0]);
+
+    bool found = false;
+    const cf_rect name = text_rect("cform", &found);
+
+    CF_CHECK(found, "the bar is painted to be wheeled over");
+
+    const cf_point at = {name.x + name.width / 2.0f, name.y + name.height / 2.0f};
+
+    step((cf_event){.type = CF_EVENT_SCROLL, .position = at, .wheel = {.x = 0.0f, .y = 1.0f}});
+
+    cf_scroll *held = document_scroll();
+
+    CF_CHECK(held != NULL && held->offset == SCROLL_NOTCH,
+             "a notch over the bar walks the document by the distance a notch over prose does");
+
+    end();
+}
+
+/*
+ * The middle button, on the page a reader is actually looking at.
+ *
+ * The scroller widget answers the glide itself; what the document owes is that the press
+ * reaches it. A page that took every pointer down for its own would leave the one gesture a
+ * three-button mouse has for scrolling doing nothing at all, and nothing looks more like a
+ * dead page than a gesture that is answered by nobody.
+ */
+static void a_middle_press_glides_the_page(void) {
+    showing = site_entry_for_route(SITE_PREFIX "api");
+    start(surfaces[0]);
+
+    bool found = false;
+    const cf_rect line = text_rect("Every exported function", &found);
+
+    CF_CHECK(found, "there is prose to put the pointer on");
+
+    const cf_point at = {line.x + line.width / 2.0f, line.y + line.height / 2.0f};
+
+    step((cf_event){.type = CF_EVENT_POINTER_DOWN,
+                    .button = (uint32_t)CF_POINTER_BUTTON_MIDDLE,
+                    .position = at});
+    step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {at.x, at.y + 60.0f}});
+
+    cf_scroll *held = document_scroll();
+
+    CF_CHECK(held != NULL && held->offset > 0.0f, "and the page glides the way the widget says");
+
+    step((cf_event){
+        .type = CF_EVENT_POINTER_UP, .button = (uint32_t)CF_POINTER_BUTTON_MIDDLE, .position = at});
+
+    end();
+}
+
 int main(void) {
     printf("site headless\n");
     bind_view();
@@ -1110,7 +1326,8 @@ int main(void) {
     CF_RUN(every_page_is_offered_from_the_first_one);
     CF_RUN(the_list_down_the_left_holds_the_table_and_nothing_else);
     CF_RUN(the_list_stays_while_the_document_walks);
-    CF_RUN(no_label_is_written_twice_on_one_screen);
+    CF_RUN(the_bar_stands_while_the_document_walks);
+    CF_RUN(an_unchosen_row_shows_a_shape_to_press);
     CF_RUN(a_row_in_the_list_names_the_page_it_holds);
     CF_RUN(a_wheel_walks_the_document_wherever_it_lands);
     CF_RUN(a_tab_past_the_fold_moves_the_page);
@@ -1120,6 +1337,9 @@ int main(void) {
     CF_RUN(the_semantic_tree_names_each_page);
     CF_RUN(a_page_key_walks_the_document_it_stands_in);
     CF_RUN(a_press_offers_the_words_it_landed_in);
+    CF_RUN(a_drag_bands_the_words_it_covers);
+    CF_RUN(a_wheel_over_the_bar_walks_the_document);
+    CF_RUN(a_middle_press_glides_the_page);
 
     end();
     return CF_REPORT();

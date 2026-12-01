@@ -5,7 +5,7 @@
  * The primitives every page is made of, each one a function that answers a
  * declaration.
  *
- * These are the only place a page's vocabulary is spelled: an eyebrow, a heading,
+ * These are the only place a page's vocabulary is spelled: a heading,
  * a paragraph, a panel of code, a tabbed block, a nav row. A page says what a
  * thing *is* and never how it is drawn, because the drawing is what the design
  * system is allowed to change. Nothing here names a length, a tone or a radius -
@@ -22,6 +22,10 @@
 #include "cf/widget.h"
 
 #include "tokens.h"
+
+/* The band one run of these boxes can be wearing, which is stated here rather than by
+ * the page that owns the words. */
+#include "select.h"
 
 /* How many rows an array of them holds. A page states its content and never counts
  * it by hand, because a hand-counted array is a block that renders one line short
@@ -48,6 +52,20 @@ static inline cf_node site_text(cf_ctx *ctx, const site_view *view, site_face fa
      * width asks; the measure, not a guess, sizes the box. */
     style.max_width = CF_PERCENT(100.0f);
 
+    /* The words the reader is holding, banded under the glyphs by the same pair of
+     * offsets a field's selection is drawn from. Stating them costs this box nothing it
+     * was not already doing: the run, its length and where the lines fall are the same
+     * answer the paint walk reaches for, and a run nobody chose keeps painting as a
+     * label. */
+    uint32_t from = 0u;
+    uint32_t to = 0u;
+
+    if (site_marks(ctx, chars, &from, &to)) {
+        content->caret = (cf_opt_u32){.present = true, .value = from};
+        content->mark = (cf_opt_u32){.present = true, .value = to};
+        style.selection = view->selection;
+    }
+
     /* The words are the box, so the box says them: a run that announced nothing would be
      * missing from the tree a screen reader walks, and from the answer to "what did this
      * press land in" - which is the same question in other words. */
@@ -55,11 +73,6 @@ static inline cf_node site_text(cf_ctx *ctx, const site_view *view, site_face fa
                      .measure = cf_text_measure,
                      .measure_data = content,
                      .access = CF_ACCESS_LABEL};
-}
-
-/* The small tracked line above a heading. */
-static inline cf_node site_eyebrow(cf_ctx *ctx, const site_view *view, const char *chars) {
-    return site_text(ctx, view, SITE_FACE_EYEBROW, view->aside, chars);
 }
 
 /*
@@ -167,10 +180,12 @@ static inline cf_node site_note(cf_ctx *ctx, const site_view *view, const char *
  * well a hovered row already wears, so the row the reader is on is filled and inked
  * and the rows beside it are a word and nothing more.
  *
- * An edge is stated on every box and coloured on none. A border paints nothing
- * without a tone, which leaves the box quiet until the keyboard reaches it, and it
- * is stated on all four sides at once because a box stroked on one edge alone has
- * three edges for the stroke to leak along.
+ * An edge is stated on every box and given the hairline tone on the ones that are not
+ * chosen, so the shape a reader is meant to press is visible without the resting row
+ * wearing the fill the chosen one is. The active row goes back to no tone at all: its
+ * well is the mark, and an edge the same colour as the fill under it would be a line
+ * drawn for nobody. It is stated on all four sides at once because a box stroked on one
+ * edge alone has three edges for the stroke to leak along.
  */
 static inline cf_node site_row_of(cf_ctx *ctx, const site_view *view, const char *name,
                                   const cf_node *label, uint32_t label_count, bool active,
@@ -190,6 +205,8 @@ static inline cf_node site_row_of(cf_ctx *ctx, const site_view *view, const char
 
     if (active) {
         row.style.background = view->chrome.background;
+    } else {
+        row.style.border_color = view->edge;
     }
 
     if (stretch) {

@@ -10,9 +10,9 @@
  * missing from the tests and a page that is not in the table cannot be reached at
  * all.
  *
- * The order is the reading order: take it into a build, learn what the words mean,
- * look a symbol up, see where the project stands, see how it ships. The pager walks
- * the same line the reader does, so the table is the red thread rather than a
+ * The order is the reading order: take it into a build, learn how a page is written,
+ * look a symbol up, see what it is ready for, see how to take a version. The pager
+ * walks the same line the reader does, so the table is the red thread rather than a
  * catalogue someone files pages into.
  *
  * Included by the driver and by the headless tier only - never by a page, which
@@ -53,15 +53,16 @@ static const site_entry site_nav[] = {
      "Three ways to take cform into a build, and the whole program any one of them runs.",
      site_page_getting_started},
     {"Concepts", SITE_PREFIX "concepts",
-     "The words the source uses, and what happens between two frames.", site_page_concepts},
+     "How a page is written: what you describe, what survives between frames, and the rules that "
+     "bite.",
+     site_page_concepts},
     {"API reference", SITE_PREFIX "api",
      "Every public function, by layer, with the contract one line long.", site_page_api},
     {"Status", SITE_PREFIX "status",
-     "What the four test tiers prove, what they cannot see, and what is still missing.",
+     "How the layout is scored, what runs on every push, and the limits you will meet.",
      site_page_status},
     {"Releases", SITE_PREFIX "releases",
-     "What a version number promises, how a tag becomes an archive, and what CI answers on the "
-     "way.",
+     "Where to get a version, what its number promises your code, and what the archive holds.",
      site_page_releases},
 };
 

@@ -107,11 +107,10 @@ cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view) {
         (cf_node[]){
             site_tabs(ctx, view, "install", routes, SITE_COUNT(routes), panels, SITE_COUNT(panels)),
             site_note(ctx, view,
-                      "Embedding is what this repository does to itself and what a project that "
-                      "ships one binary wants. Installing is what a consumer who does not "
-                      "rebuild the world wants, and it is the route CI proves on every push. The "
-                      "packed header is the layout engine alone: no widgets, no text, no "
-                      "window, one file."),
+                      "Embedding is what a project that ships one binary wants, and what this "
+                      "repository does to itself. Installing is what a program that does not "
+                      "rebuild the world wants. The packed header is the layout engine alone: no "
+                      "widgets, no text, no window, one file."),
         },
         2u);
 
@@ -123,7 +122,9 @@ cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view) {
                                 "whole of what using the library looks like: a build function "
                                 "that answers what the screen should hold, and a shell that "
                                 "calls it as often as the screen needs. Nothing is registered, "
-                                "nothing is subscribed and nothing is torn down."),
+                                "nothing is subscribed and nothing is torn down. It is the same "
+                                "program the README walks through, so either one can be typed "
+                                "out and run."),
                          site_panel(ctx, view, program, SITE_COUNT(program)),
                          site_aside(ctx, view,
                                     "The string \"greet\" is the button's name: it is how the "

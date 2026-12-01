@@ -2,15 +2,22 @@
 #define CF_EXAMPLES_SITE_DOCUMENT_H
 
 /*
- * The document every page is drawn in: the site's name, the chapters down the left, and
- * the prose the address names.
+ * The document every page is drawn in: the site's name across the top, the chapters down the
+ * left, and the prose the address names.
  *
- * One viewport holds all of it, because a document is a column a reader moves down
- * rather than a frame of panels a reader steers between. Two panes cost three things: an
- * edge every pane has to agree about, a wheel notch that has to guess which pane the
- * reader meant - and a notch that guesses wrong scrolls nothing at all - and a viewport
- * whose role gets traded away for a colour, which is the role that lets a Tab the reader
- * has not finished bring the control it reached on screen.
+ * One viewport holds the prose and the list, because a document is a column a reader moves
+ * down rather than a frame of panels a reader steers between. Two panes cost three things: an
+ * edge every pane has to agree about, a wheel notch that has to guess which pane the reader
+ * meant - and a notch that guesses wrong scrolls nothing at all - and a viewport whose role
+ * gets traded away for a colour, which is the role that lets a Tab the reader has not
+ * finished bring the control it reached on screen.
+ *
+ * The name across the top is not part of that column. A bar inside the document walks away
+ * with it, and a bar painted over the top of it hides the words under it - there is no
+ * stacking order above the order blocks are declared in, and text over text is what a page
+ * gets if it tries. Standing the bar outside the pane costs one box, and the pane starts
+ * below it: what the reader is given below the bar is the document, and none of it is ever
+ * covered.
  *
  * The list stands beside the prose and not in a row of chips above it because a list of
  * words a reader chooses between lines up, and the same words in a line make a crowd. One
@@ -35,7 +42,6 @@
  */
 
 #include <stdio.h>
-#include <string.h>
 
 #include "cf/version.h"
 
@@ -68,14 +74,12 @@
  */
 static inline cf_node site_sidebar(cf_ctx *ctx, const site_view *view, const site_entry *current,
                                    cf_on_press go_to) {
-    cf_node items[SITE_NAV_COUNT + 1u];
-
-    items[0] = site_eyebrow(ctx, view, SITE_SIDEBAR_LABEL);
+    cf_node items[SITE_NAV_COUNT];
 
     for (uint32_t i = 0u; i < SITE_NAV_COUNT; ++i) {
         const site_entry *entry = site_entry_at(i);
-        items[i + 1u] = site_row_button(ctx, view, entry->route, entry->label, entry == current,
-                                        true, go_to, (void *)entry);
+        items[i] = site_row_button(ctx, view, entry->route, entry->label, entry == current, true,
+                                   go_to, (void *)entry);
     }
 
     cf_style rail = cf_style_default();
@@ -86,7 +90,7 @@ static inline cf_node site_sidebar(cf_ctx *ctx, const site_view *view, const sit
     rail.flex_shrink = 0.0f;
     rail.align_items = CF_ALIGN_STRETCH;
 
-    cf_node nav = cf_col(ctx, rail, items, SITE_NAV_COUNT + 1u);
+    cf_node nav = cf_col(ctx, rail, items, SITE_NAV_COUNT);
     /* Read after the row is built, and asked of the same keyed block the scroller keeps its
      * offset in: the wheel writes it between frames, and this is the only frame that can use
      * it. A resting page has nothing to undo. */
@@ -149,31 +153,42 @@ static inline void site_walk_to(cf_ctx *ctx, const char *address) {
 }
 
 /*
- * The mark: a rounded square in the accent tone with two columns of the tone a
- * button's label carries inside it. Drawn, not loaded - the repository carries no
- * binary it can regenerate, and an image would mean a decoder, which is a
- * backend-ABI conversation rather than a logo.
+ * A wheel notch that lands on the bar.
+ *
+ * The bar is out of the document that walks, so no scroller is above it in the tree and a
+ * notch spent here would scroll nothing - the one thing a reader standing at the top of a
+ * page cannot tell apart from a page that will not move. The site has one pane and it is
+ * named by its key, so the notch is spent the way the pane spends its own: the same
+ * distance, the same clamp, and the two boxes the last frame measured rather than a guess.
  */
-static inline cf_node site_mark(cf_ctx *ctx, const site_view *view) {
-    cf_style column = cf_style_default();
-    column.width = CF_PT(MARK_STROKE);
-    column.height = CF_PERCENT(56.0f);
-    column.background = (cf_opt_color){.present = true, .value = view->on_accent};
+static inline void site_bar_wheel(cf_event *event, void *user_data) {
+    cf_ctx *ctx = user_data;
 
-    cf_style pair = cf_style_default();
-    pair.column_gap = CF_PT(MARK_STROKE);
-    pair.align_items = CF_ALIGN_CENTER;
-    pair.justify_content = CF_JUSTIFY_CENTER;
+    if (event->type != CF_EVENT_SCROLL || ctx == NULL) {
+        return;
+    }
 
-    const cf_node columns[] = {{.style = column}, {.style = column}};
+    const cf_name page = cf_ctx_key(ctx, SITE_PAGE_KEY);
+    const uint32_t pane = cf_slot_named(ctx, page);
+    cf_scroll *held = cf_scroll_of(ctx, page);
+    const cf_rect *viewport = pane != CF_NO_LINK ? cf_frame_rect(ctx, pane) : NULL;
+    const cf_tree *tree = cf_frame_tree(ctx);
+    const uint32_t sheet = tree != NULL && pane != CF_NO_LINK
+                               ? tree->child_slots[tree->child_start[pane]]
+                               : CF_NO_LINK;
+    const cf_rect *content = sheet != CF_NO_LINK ? cf_frame_rect(ctx, sheet) : NULL;
 
-    cf_style square = view->accent;
-    square.width = CF_PT(MARK_SIZE);
-    square.height = CF_PT(MARK_SIZE);
-    square.align_items = CF_ALIGN_CENTER;
-    square.justify_content = CF_JUSTIFY_CENTER;
+    if (held == NULL || viewport == NULL || content == NULL) {
+        return;
+    }
 
-    return cf_col(ctx, square, (cf_node[]){cf_row(ctx, pair, columns, 2u)}, 1u);
+    const float walked = cf_scroll_clamp(held->offset + event->wheel.y * SCROLL_NOTCH,
+                                         viewport->height, content->height);
+
+    if (walked != held->offset) {
+        held->offset = walked;
+        cf_stop(event);
+    }
 }
 
 /*
@@ -205,7 +220,6 @@ static inline cf_node site_masthead(cf_ctx *ctx, const site_view *view) {
     line.wrap = CF_WRAP;
 
     const cf_node leading[] = {
-        site_mark(ctx, view),
         site_text(ctx, view, SITE_FACE_HEAD, view->prose, "cform"),
         site_link(ctx, view, "version", "v" CF_VERSION_STRING, SITE_RELEASES),
     };
@@ -214,6 +228,41 @@ static inline cf_node site_masthead(cf_ctx *ctx, const site_view *view) {
                   (cf_node[]){cf_row(ctx, pair, leading, SITE_COUNT(leading)),
                               site_link(ctx, view, "github", "GitHub", SITE_REPO)},
                   2u);
+}
+
+/*
+ * The bar the masthead stands in, across the top of the window and outside the pane.
+ *
+ * It wears the page's own tone so the hairline under it is the only line between the site's
+ * name and its prose, and it refuses to shrink so a short window takes the pane down with it
+ * rather than cutting the row. The words inside are capped and centred by the same measure
+ * the document below is, which is what makes the name line up with the prose under it instead
+ * of standing in a column of its own.
+ */
+static inline cf_node site_bar(cf_ctx *ctx, const site_view *view) {
+    cf_style strip = cf_style_default();
+    strip.width = CF_PERCENT(100.0f);
+    strip.flex_shrink = 0.0f;
+    strip.background = view->surface.background;
+    strip.border.bottom = CF_PT(CHIP_EDGE);
+    strip.border_color = view->edge;
+    strip.padding.left = CF_PT(DOC_PADDING);
+    strip.padding.top = CF_PT(BAR_PAD);
+    strip.padding.right = CF_PT(DOC_PADDING);
+    strip.padding.bottom = CF_PT(BAR_PAD);
+
+    cf_style cap = cf_style_default();
+    cap.width = CF_PERCENT(100.0f);
+    cap.max_width = CF_PT(SHELL_WIDTH);
+    cap.margin.left = CF_AUTO;
+    cap.margin.right = CF_AUTO;
+
+    cf_node bar = cf_col(
+        ctx, strip, (cf_node[]){cf_col(ctx, cap, (cf_node[]){site_masthead(ctx, view)}, 1u)}, 1u);
+    bar.handlers.pointer = site_bar_wheel;
+    bar.handlers.pointer_data = ctx;
+
+    return bar;
 }
 
 /*
@@ -266,85 +315,7 @@ static inline cf_node site_pager(cf_ctx *ctx, const site_view *view, const site_
 }
 
 /*
- * Offering the words a press landed in.
- *
- * A canvas paints words and keeps none of them, so a browser has nothing to select: no
- * highlight, no Ctrl+C, no long-press menu, no find-in-page. The page answers the way a
- * browser would if it could see these runs - it works out which block the reader pressed
- * and hands the bytes to the platform, which on a tab puts them in the document's own
- * editable box with the whole run selected, so the copy keys a reader already knows
- * reach them. Which text a press meant is a question about this document, so it is
- * answered here; whether a build can offer anything at all is a question about the
- * platform, so it goes through the function the driver chose.
- *
- * One walk over the boxes the frame says something about, in the order a reader meets
- * them: children after their parent, so the last run holding the point is the block
- * under the pointer rather than the column around it. The run is copied because the
- * walk borrows its bytes for the visit alone. A press that lands inside a control - a
- * row of the list, a button, a field - offers nothing, since those words are the
- * control's and the reader pressed to do a thing rather than to take it.
- */
-typedef struct site_offer {
-    cf_ctx *ctx;
-    const site_view *view;
-} site_offer;
-
-typedef struct site_offer_pick {
-    cf_point at;
-    char *run; /* the block chosen so far, owned here until the offer is made */
-    bool on_control;
-} site_offer_pick;
-
-static inline void site_offer_hold(const cf_semantic *node, void *user_data) {
-    site_offer_pick *const pick = user_data;
-
-    if (!(node->rect.x <= pick->at.x && pick->at.x < node->rect.x + node->rect.width &&
-          node->rect.y <= pick->at.y && pick->at.y < node->rect.y + node->rect.height)) {
-        return;
-    }
-
-    if ((node->actions & ((uint32_t)CF_SEMANTIC_ACTIVATE | (uint32_t)CF_SEMANTIC_SET_VALUE)) !=
-        0u) {
-        pick->on_control = true;
-    }
-
-    if (node->value.length == 0u) {
-        return;
-    }
-
-    char *const copy = cf_alloc_block((size_t)node->value.length + 1u);
-
-    if (copy == NULL) {
-        return;
-    }
-
-    memcpy(copy, node->value.chars, node->value.length);
-    copy[node->value.length] = '\0';
-    cf_free_block(pick->run);
-    pick->run = copy;
-}
-
-static inline void site_offer_press(cf_event *event, void *user_data) {
-    const site_offer *const offer = user_data;
-
-    if (event->type != CF_EVENT_POINTER_DOWN || event->button != (uint32_t)CF_POINTER_BUTTON_LEFT ||
-        offer == NULL || offer->view->offer_text == NULL) {
-        return;
-    }
-
-    site_offer_pick pick = {.at = event->position, .run = NULL, .on_control = false};
-
-    cf_semantic_visit(offer->ctx, site_offer_hold, &pick);
-
-    if (pick.run != NULL && !pick.on_control) {
-        offer->view->offer_text(pick.run);
-    }
-
-    cf_free_block(pick.run);
-}
-
-/*
- * The whole frame: one document, in one viewport that walks it.
+ * The whole frame: a bar across the top, and one viewport under it that walks the document.
  *
  * The prose has a measure and a cap rather than filling the line, because a line a reader
  * cannot track back along is not what a wide tab asked for. The pair of columns never breaks
@@ -356,6 +327,11 @@ static inline void site_offer_press(cf_event *event, void *user_data) {
  * below the fold is reachable but invisible without it - and the theme's scroll family
  * states a resting box and no marks for the pointer's states, so restating the style
  * whole takes the page's tone and leaves nothing to paint over it.
+ *
+ * What is restated over it is a height of nothing that grows into whatever the bar leaves,
+ * rather than the whole of the line it used to be given. Stated as a full height, the pane
+ * would be as tall as the window and the bottom of it - and the last rows of the document -
+ * would sit past the edge of the screen under a bar nobody told it about.
  *
  * `address` is the whole of what the bar says, fragment included: an address naming one of the
  * page's sections is walked to it here, so a link copied out of the bar lands on the heading it
@@ -382,21 +358,21 @@ static inline cf_node site_document(cf_ctx *ctx, const site_view *view, const si
     prose.min_width = CF_PT(0.0f);
     prose.align_items = CF_ALIGN_STRETCH;
 
-    /* The pair a press needs to answer with: the frame to walk and the platform to
-     * ask, both of which outlive the frame that declares them because the store owns
-     * the block and the driver owns the view. */
-    site_offer *const offer = cf_state(ctx, cf_ctx_key(ctx, "cf/site/offer"), sizeof *offer);
+    /* The words a hand may close on: the frame to walk and the platform to ask, both of
+     * which outlive the frame that declares them because the store owns the block and the
+     * driver owns the view. */
+    site_words *const words = site_words_of(ctx);
 
-    if (offer != NULL) {
-        offer->ctx = ctx;
-        offer->view = view;
+    if (words != NULL) {
+        words->ctx = ctx;
+        words->view = view;
     }
 
     cf_node body = cf_col(ctx, prose, (cf_node[]){page, site_pager(ctx, view, current, go_to)}, 2u);
     /* Beside the prose rather than over the whole document: a press on the list is a
      * press meant for the list, and the rail is where the controls live. */
-    body.handlers.pointer = site_offer_press;
-    body.handlers.pointer_data = offer;
+    body.handlers.pointer = site_words_press;
+    body.handlers.pointer_data = words;
 
     cf_style pair = cf_style_default();
     pair.direction = CF_DIRECTION_ROW;
@@ -410,6 +386,9 @@ static inline cf_node site_document(cf_ctx *ctx, const site_view *view, const si
     sheet.width = CF_PERCENT(100.0f);
     sheet.max_width = CF_PT(SHELL_WIDTH);
     sheet.padding = site_pad(DOC_PADDING);
+    /* No air above the first heading: the bar has already given the document its own, and a
+     * second padding on the sheet is a gap between the two that nobody asked for. */
+    sheet.padding.top = CF_PT(0.0f);
     /* Centred by auto margins rather than by the viewport's alignment. The scroller's
      * content wrapper hugs what it carries, so a document that is aligned inside it is
      * as wide as its own widest fixed measure - 1300 points on a 420-point phone - and
@@ -419,33 +398,42 @@ static inline cf_node site_document(cf_ctx *ctx, const site_view *view, const si
     sheet.margin.left = CF_AUTO;
     sheet.margin.right = CF_AUTO;
 
-    const cf_node document =
-        cf_col(ctx, sheet,
-               (cf_node[]){site_masthead(ctx, view),
-                           cf_row(ctx, pair,
-                                  (cf_node[]){site_sidebar(ctx, view, current, go_to), body}, 2u)},
-               2u);
+    cf_node prose_and_rail =
+        cf_row(ctx, pair, (cf_node[]){site_sidebar(ctx, view, current, go_to), body}, 2u);
+
+    const cf_node document = cf_col(ctx, sheet, &prose_and_rail, 1u);
 
     /* Restated whole, the way a scroller's viewport is always restated: the widget asked
      * for the clip and the direction, and a style handed back over it keeps the wheel
      * handler it installed on the node. */
-    cf_node root = cf_scroller(ctx, SITE_PAGE_KEY, &document, 1u);
-    root.style = view->surface;
-    root.style.width = CF_PERCENT(100.0f);
-    root.style.height = CF_PERCENT(100.0f);
-    root.style.direction = CF_DIRECTION_COLUMN;
+    cf_node pane = cf_scroller(ctx, SITE_PAGE_KEY, &document, 1u);
+    pane.style = view->surface;
+    pane.style.width = CF_PERCENT(100.0f);
+    /* Nothing of its own, and every point the bar leaves: see the note above the pair. A
+     * floor of zero goes with it, because a box with no stated minimum refuses to shrink
+     * below the document it shows, which is the whole height of a page. */
+    pane.style.height = CF_PT(0.0f);
+    pane.style.min_height = CF_PT(0.0f);
+    pane.style.flex_grow = 1.0f;
+    pane.style.direction = CF_DIRECTION_COLUMN;
     /* Stretched, not centred: this wrapper is the measure the document is capped against,
      * and a wrapper that hugs a fixed measure instead of taking the window's width is a
      * page that overflows it. The document centres itself inside the wrapper, by the auto
      * margin above. */
-    root.style.align_items = CF_ALIGN_STRETCH;
-    root.style.clips_content = true;
+    pane.style.align_items = CF_ALIGN_STRETCH;
+    pane.style.clips_content = true;
+
+    cf_style shell = view->surface;
+    shell.width = CF_PERCENT(100.0f);
+    shell.height = CF_PERCENT(100.0f);
+    shell.direction = CF_DIRECTION_COLUMN;
+    shell.align_items = CF_ALIGN_STRETCH;
 
     /* After the blocks are handed over, because the ask is about where the reader wants to be
      * rather than about what the page is: nothing declared here depends on it. */
     site_walk_to(ctx, address);
 
-    return root;
+    return cf_col(ctx, shell, (cf_node[]){site_bar(ctx, view), pane}, 2u);
 }
 
 #endif

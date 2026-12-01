@@ -1,3 +1,4 @@
+#include "cf/build.h"
 #include "cf/node.h"
 #include "cf/widget.h"
 
@@ -97,7 +98,7 @@ static void the_wheel_walks_the_content_and_clamps_at_both_ends(void) {
 
     frame_of(&ctx, true);
 
-    CF_NEAR(box_of(&ctx, content).y, -48.0f);
+    CF_NEAR(box_of(&ctx, content).y, -96.0f);
 
     wheel(&ctx, 10.0f);
     frame_of(&ctx, true);
@@ -188,7 +189,7 @@ static void a_notch_the_inner_pane_cannot_take_walks_the_page(void) {
     wheel(&ctx, 1.0f);
     chained_frame(&ctx);
 
-    CF_NEAR(box_of(&ctx, pane_content).y, -48.0f);
+    CF_NEAR(box_of(&ctx, pane_content).y, -96.0f);
     CF_NEAR(box_of(&ctx, page_content).y, 0.0f);
 
     /* Two more notches than the pane has left: it still moves, so the notch
@@ -202,13 +203,13 @@ static void a_notch_the_inner_pane_cannot_take_walks_the_page(void) {
     /* Now the pane is at its end. A notch it cannot spend is not its to keep,
      * and a page that stood still for it would read as a column that has
      * swallowed the wheel. The rects are absolute, so the pane's content rides
-     * the page's forty-eight: its own offset has not moved, and had the pane
-     * kept the notch as well this would read a hundred and ninety-six. */
+     * the page's ninety-six on top of its own hundred: the pane's offset has not
+     * moved, and the notch has been spent once rather than twice. */
     wheel(&ctx, 1.0f);
     chained_frame(&ctx);
 
-    CF_NEAR(box_of(&ctx, pane_content).y, -148.0f);
-    CF_NEAR(box_of(&ctx, page_content).y, -48.0f);
+    CF_NEAR(box_of(&ctx, pane_content).y, -196.0f);
+    CF_NEAR(box_of(&ctx, page_content).y, -96.0f);
 
     cf_ctx_free(&ctx);
 }
@@ -333,6 +334,76 @@ static void the_keys_walk_the_pane_the_keyboard_stands_on(void) {
 
     reveal_frame(&ctx);
     CF_NEAR(box_of(&ctx, content).y, 0.0f);
+
+    cf_ctx_free(&ctx);
+}
+
+/*
+ * A header kept out of the document it walks.
+ *
+ * That is the only shape a bar which stays put while the prose moves under it can have -
+ * declared inside the pane it rides away with the page, declared over it and it buries the
+ * words - and the price is that the box the keyboard stands on is no longer a pane. The keys
+ * read down as well as up, or a page with a header at the top cannot be read to its end.
+ */
+static cf_node header_page(cf_ctx *ctx, void *user_data) {
+    cf_node block = {.style = cf_style_default()};
+    block.style.width = CF_PX(100.0f);
+    block.style.height = CF_PX(200.0f);
+
+    const cf_node inside[] = {block};
+    cf_node pane = cf_scroller(ctx, "pane", inside, 1u);
+    pane.style.width = CF_PX(100.0f);
+    pane.style.height = CF_PX(100.0f);
+
+    cf_node head = {.style = cf_style_default()};
+    head.style.width = CF_PX(100.0f);
+    head.style.height = CF_PX(20.0f);
+
+    const cf_node parts[] = {head, pane};
+    cf_node root = {.style = cf_style_default()};
+    root.style.direction = CF_DIRECTION_COLUMN;
+    root.style.width = CF_PX(100.0f);
+    /* The list is copied into the frame rather than pointed at: this tree is read after
+     * the callback returns, when an array on its stack is gone. */
+    root.children = cf_children(ctx, parts, 2u);
+    root.child_count = 2u;
+
+    (void)user_data;
+
+    return root;
+}
+
+static void a_key_walks_the_pane_under_a_root_that_is_not_one(void) {
+    cf_ctx ctx;
+    cf_command_list list = {0};
+    const cf_size window = {100.0f, 120.0f};
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    cf_use_theme(&ctx, cf_theme_default());
+    cf_frame_run(&ctx, header_page, NULL, window, 1.0f / 60.0f, &list);
+
+    const uint32_t content = child_of(&ctx, child_of(&ctx, cf_frame_root(&ctx), 1u), 0u);
+    const float resting = box_of(&ctx, content).y;
+
+    CF_NEAR(resting, 20.0f);
+
+    key(&ctx, CF_KEY_PAGE_DOWN);
+    CF_CHECK(cf_frame_requested(&ctx),
+             "the pane under the header took the key the root could not answer");
+
+    cf_frame_run(&ctx, header_page, NULL, window, 1.0f / 60.0f, &list);
+
+    /* Ninety of the pane's own hundred, the same reading the case above gets from a root
+     * that is the pane: where the scroller sits in the tree is none of a key's business. */
+    CF_NEAR(box_of(&ctx, content).y, resting - 90.0f);
+
+    key(&ctx, CF_KEY_HOME);
+    cf_frame_run(&ctx, header_page, NULL, window, 1.0f / 60.0f, &list);
+    CF_NEAR(box_of(&ctx, content).y, resting);
 
     cf_ctx_free(&ctx);
 }
@@ -518,6 +589,7 @@ int main(void) {
     CF_RUN(a_notch_the_inner_pane_cannot_take_walks_the_page);
     CF_RUN(tabbing_to_an_offscreen_control_scrolls_it_into_view);
     CF_RUN(the_keys_walk_the_pane_the_keyboard_stands_on);
+    CF_RUN(a_key_walks_the_pane_under_a_root_that_is_not_one);
     CF_RUN(a_key_the_inner_pane_has_no_room_for_walks_the_page);
     CF_RUN(the_wheel_button_glides_the_pane_until_the_hand_lets_go);
 

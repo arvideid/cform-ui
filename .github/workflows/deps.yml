@@ -5,8 +5,9 @@ name: Dependency freshness
 # gap between what this repository names and what upstream published, once a week.
 #
 # Informational, never red: a scheduled job that fails at three in the morning teaches
-# one lesson only, which is to disable it. See examples/site/page_status.c, under
-# "Maintenance", for the rule a new dependency has to clear before it joins this list.
+# one lesson only, which is to disable it. The bar a new pin has to clear is stated here
+# so it does not have to be remembered elsewhere: it removes more code than it imports,
+# and it stays behind the backend so nothing above the backend learns its name.
 
 on:
   schedule:

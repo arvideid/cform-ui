@@ -1224,14 +1224,14 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
      * the row the keystroke came in on. */
     const float stood_on = held.y;
 
-    /* One notch, which the scroller walks as forty-eight pixels of the document. */
+    /* One notch, which the scroller walks as ninety-six points of the document. */
     step(wheel_at(held.x + held.width / 2.0f, held.y + held.height / 2.0f, 1.0f));
 
     const cf_rect ridden = cf_frame_composition_rect(&session);
 
     CF_CHECK(ridden.width == 20.0f && ridden.height == 20.0f,
              "the notch takes nothing away from the run still being weighed");
-    CF_CHECK(ridden.y == stood_on - 48.0f,
+    CF_CHECK(ridden.y == stood_on - 96.0f,
              "and a page that moved under the run moved the box the candidates stand beside");
     CF_CHECK(the_run_is_ruled(),
              "the rule the paint lays and the box a platform is told are still the same numbers");
@@ -1440,9 +1440,14 @@ static void the_gallery_page_lays_its_strip_where_the_shell_is_told(void) {
     CF_CHECK(the_strip_stands_under_the_run(),
              "the strip the page lays stands on the box a platform is told to put its list beside");
 
-    /* One notch the other way, which the scroller walks as forty-eight logical points of the
-     * document - the case a person on a touchpad makes without meaning to. */
-    step(wheel_at(box.x + 30.0f, box.y + box.height / 2.0f, -1.0f));
+    /*
+     * Half a notch the other way, which the scroller walks as forty-eight logical points of the
+     * document. What this case is about is a page that moved between two readings, not how far a
+     * whole detent goes: asked for the full ninety-six, the box rides out of the viewport and the
+     * strip under it stops being painted for a reason that has nothing to do with the agreement
+     * being checked. The whole distance a notch walks is pinned in the scroller's own unit case.
+     */
+    step(wheel_at(box.x + 30.0f, box.y + box.height / 2.0f, -0.5f));
 
     const cf_rect moved = cf_frame_composition_rect(&session);
 
@@ -1695,7 +1700,7 @@ static void the_panel_keeps_its_own_wheel_and_reveals_its_rows(void) {
     const cf_scroll *page_before = cf_scroll_of(&session, cf_ctx_key(&session, "page"));
     const float page_offset = page_before != NULL ? page_before->offset : 0.0f;
 
-    /* One wheel unit is forty-eight pixels; the pane's eight rows of sixty
+    /* One wheel unit is ninety-six points; the pane's eight rows of sixty
      * want more than one notch to visibly move. */
     step(wheel_at(first.x + first.width / 2.0f, first.y + first.height / 2.0f, 4.0f));
     end_session();

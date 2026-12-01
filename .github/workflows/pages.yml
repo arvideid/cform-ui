@@ -6,14 +6,17 @@ name: Pages
 # the refused job cannot explain, because it never starts. The content is untouched
 # by the move: the bundle is built and gated by the release run, from the tree the
 # tag named, and this workflow only carries it to Pages.
+#
+# The release run asks for that carry instead of this workflow watching it finish. A
+# deploy started by `workflow_run` cannot find the artefact its own job uploaded - it
+# fails on the last step saying there is no artefact named `github-pages`, twice here -
+# while the same file reached Pages when a person dispatched it. Asking is also the only
+# door left open: a run started by GITHUB_TOKEN triggers no other runs, except through
+# `workflow_dispatch` and `repository_dispatch`.
 
 on:
-  # A release run that finished, whatever it concluded: a run whose bench job fell
-  # over still assembled and checked a site, and the download below is what answers
-  # for a run that never got that far.
-  workflow_run:
-    workflows: ["Release"]
-    types: [completed]
+  # Named by the release run's last job, and startable by hand for the same reason: a
+  # site can need republishing after a run that already assembled its bundle passed.
   workflow_dispatch:
     inputs:
       run_id:
@@ -48,15 +51,13 @@ jobs:
         shell: bash
         env:
           RUN_ID: ${{ github.event.inputs.run_id }}
-          TRIGGERED_BY: ${{ github.event.workflow_run.id }}
         run: |
-          run_id="${RUN_ID:-${TRIGGERED_BY:-}}"
-          if [ -z "$run_id" ]; then
-            echo "::error::nobody named a release run - an empty run id, and not triggered by a finished Release run."
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::the dispatch named no release run, and there is no bundle to find without one."
             exit 1
           fi
-          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
-          echo "pages: publishing the bundle assembled by release run $run_id"
+          echo "run-id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "pages: publishing the bundle assembled by release run $RUN_ID"
 
       # `actions: read` above is what lets this token list another run's artefacts. Shown
       # no permission it answers with none, and the action reports the bundle as missing -

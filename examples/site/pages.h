@@ -38,13 +38,10 @@
  * the tags, because a canvas cannot fetch and a link can. */
 #define SITE_RELEASES "releases/"
 
-/* The words over the one list the document carries. */
-#define SITE_SIDEBAR_LABEL "Contents"
-
 /*
  * The five chapters, in the order nav.h lists them and a reader wants them: take it
- * into a build, learn the words, look a symbol up, see where the project stands, see
- * how it ships.
+ * into a build, learn how a page is written, look a symbol up, see what it is ready
+ * for, see how to take a version.
  *
  * The single list is the whole navigation. A page that needed filing under a group
  * was a page the reader had to be told where to look for, and five chapters fit down

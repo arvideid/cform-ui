@@ -21,13 +21,12 @@
 #include "cf/text.h"
 
 /*
- * The faces, named for the job rather than the size. Five, because a document
- * has five jobs to do with type: an eyebrow over a heading, the heading itself,
- * the title of a page, prose at the measure a reader sits at, and code in the one
- * family that lines a column of glyphs up.
+ * The faces, named for the job rather than the size. Four, because a document has
+ * four jobs to do with type: the heading of a section, the title of a page, prose at
+ * the measure a reader sits at, and code in the one family that lines a column of
+ * glyphs up.
  */
 typedef enum site_face {
-    SITE_FACE_EYEBROW,
     SITE_FACE_PROSE,
     SITE_FACE_HEAD,
     SITE_FACE_TITLE,
@@ -37,7 +36,6 @@ typedef enum site_face {
 
 /* Point sizes. The framework lays out in logical points, so a number here is the
  * size on any display and the backend's density does the rest. */
-#define EYEBROW_POINT 11.0f
 #define PROSE_POINT 16.0f
 #define HEAD_POINT 20.0f
 #define TITLE_POINT 34.0f
@@ -74,11 +72,19 @@ typedef enum site_face {
 #define SIDEBAR_ROW_GAP 4.0f
 #define SHELL_WIDTH (SIDEBAR_WIDTH + SIDEBAR_GAP + DOC_MAX_WIDTH + 2.0f * DOC_PADDING)
 /*
+ * The bar across the top of the window, and how much of the page's own padding it
+ * takes for itself. It is out of the document that walks, so the only length it needs
+ * is its own air: the row inside it is as tall as the words in it, which on a phone
+ * become two lines rather than getting cut.
+ */
+#define BAR_PAD 12.0f
+/*
  * A press target that is a box rather than a line of prose: a row of the list
  * beside the document, the tab strip, the way to the page before this one. The edge
- * width is stated on every box and coloured on none - an unstated tone paints
- * nothing - so the box is quiet at rest and the theme's focus mark has something to
- * colour when the keyboard arrives.
+ * is stated on every box and given the hairline tone on the ones that are not chosen:
+ * a reader can then see the shape they are meant to press without the resting row
+ * competing with the one they are on, and the theme's focus mark has the same edge to
+ * recolour when the keyboard arrives.
  */
 #define CHIP_GAP 8.0f
 #define CHIP_PADDING 10.0f
@@ -94,10 +100,14 @@ typedef enum site_face {
  * the API table is longer than any word in the glossary, and a table whose first
  * column wraps is a table that has stopped aligning anything. */
 #define TERM_WIDTH 200.0f
-/* The mark's square and the two columns drawn inside it, in points, so the mark is
- * the same object at any window size and needs no file to be drawn from. */
-#define MARK_SIZE 28.0f
-#define MARK_STROKE 4.0f
+/*
+ * How far one turn of the wheel walks the document. The scroller widget keeps its own
+ * copy of this number; the bar above the pane has to repeat it because a notch that
+ * lands on the bar is forwarded to the pane by hand rather than reaching it on the
+ * way up. Two places spelling one distance is the exception this file usually refuses,
+ * and the test that scrolls the page from both ends is what keeps them equal.
+ */
+#define SCROLL_NOTCH 96.0f
 
 /*
  * The bound a tab block's caller cannot cross, stated here because it is a
@@ -112,8 +122,6 @@ typedef enum site_face {
  * the page that names the face cannot disagree about what title means. */
 static inline float site_face_point(site_face face) {
     switch (face) {
-    case SITE_FACE_EYEBROW:
-        return EYEBROW_POINT;
     case SITE_FACE_PROSE:
         return PROSE_POINT;
     case SITE_FACE_HEAD:
@@ -150,14 +158,20 @@ typedef struct site_view {
     /* Surfaces, each read from the theme's own box. */
     cf_style surface; /* the field behind the whole page */
     cf_style chrome;  /* a note, the well a chosen row wears */
-    cf_style accent;  /* the primary action's box, used for the mark */
     cf_style panel;   /* a code panel: the one box the theme has no slot for */
 
     /* Tones. */
-    cf_color prose;     /* the ink a body of text reads in */
-    cf_color aside;     /* secondary text: an eyebrow, a caption, a row at rest */
-    cf_color on_accent; /* the tone text carries over the accent */
-    cf_color on_panel;  /* the tone code carries over the panel */
+    cf_color prose;    /* the ink a body of text reads in */
+    cf_color aside;    /* secondary text: a caption, a row at rest */
+    cf_color on_panel; /* the tone code carries over the panel */
+
+    /* The hairline a box that is not chosen still wears, and the tone a run the
+     * reader has taken hold of is banded with. Both are stated as optional colours
+     * rather than as tones because both come from a theme slot that may state
+     * nothing: a box with no edge tone paints no edge, which is the right answer on
+     * a theme that has no hairline, and not a black square. */
+    cf_opt_color edge;
+    cf_opt_color selection;
 
     /* Leaving the document. A page names an address and never a platform: the
      * driver decides whether this build has a browser to ask, and a build with
@@ -194,14 +208,8 @@ static inline void site_view_bind(site_view *view, const cf_font *fonts) {
     view->chrome = theme->bar;
     view->prose = theme->ink;
     view->aside = theme->muted;
-    view->on_accent = theme->on_ink;
-
-    /* The mark wears the accent the theme hands its primary action, with the
-     * button's padding off: a mark is a shape, not something to press. */
-    view->accent = theme->variants[CF_ROLE_BUTTON].base;
-    view->accent.padding = site_pad(0.0f);
-    view->accent.margin = site_pad(0.0f);
-    view->accent.border_color.present = false;
+    view->edge = theme->body.border_color;
+    view->selection = theme->variants[CF_ROLE_FIELD].focused.selection;
 
     /*
      * A code panel is a dark box on a light page, and no slot of a theme answers

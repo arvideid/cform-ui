@@ -491,3 +491,59 @@ jobs:
           name: pages-bundle
           path: public
           retention-days: 90
+
+  # The bundle is an artefact by now and the tag's promise is kept, so the site is the
+  # last thing a release owes. It is asked for rather than done here because the ref
+  # this run arrived on is a tag, and the github-pages environment refuses a deployment
+  # that comes in on one; .github/workflows/pages.yml says why the ask is a dispatch
+  # rather than that workflow watching this run finish. A skipped bundle skips this job
+  # too, which is the answer an -rc wants: a release to try leaves the site alone.
+  site:
+    name: Ask for the site to be published
+    needs: bundle
+    runs-on: ubuntu-latest
+    # Writing an Actions resource is what a dispatch is, and reading the run list below
+    # is covered by the same scope. Nothing else in this job is permitted: naming the one
+    # scope a job needs is how the grant stays small.
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the Pages workflow at this run's bundle
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATED: ${{ github.event.repository.default_branch }}
+        run: |
+          # The ref the dispatch names is the ref the deploy will run on, and it has to be
+          # a branch for the environment to take it. A push payload usually states the
+          # default branch; asking is the fallback for an event that carries no repository.
+          branch="${STATED:-}"
+          [ -n "$branch" ] || branch="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
+
+          # Timestamped before the call so the run this started is separable from the runs
+          # that were already there, without matching on anything the API promises to keep.
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/dispatches" \
+            --input - <<EOF
+          {"ref": "$branch", "inputs": {"run_id": "$GITHUB_RUN_ID"}}
+          EOF
+
+          # The endpoint answers 204 whether or not a run follows it: a dispatch is a
+          # request to start a run, and a repository whose Actions settings decline the
+          # request declines it silently. Looking for the run is all this job can do to tell
+          # a publish under way from a publish that was never going to happen. A read that
+          # answers nothing counts as no run yet - the step is waiting on GitHub either way,
+          # and the message at the end is the one a person can act on.
+          for _ in 1 2 3 4 5 6; do
+            sleep 10
+            latest="$(gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?per_page=1" \
+              --jq '.workflow_runs[0] | "\(.created_at) \(.id)"' || true)"
+            set -- $latest
+            if [ -n "${2:-}" ] && [[ "$1" > "$started" ]]; then
+              echo "pages: release run $GITHUB_RUN_ID handed the bundle to Pages run $2"
+              exit 0
+            fi
+          done
+          echo "::error::GitHub took the dispatch and started no Pages run - Settings -> Actions -> General has to let a workflow start another."
+          exit 1

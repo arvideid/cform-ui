@@ -90,8 +90,8 @@ jobs:
         run: python3 tools/check_docs.py
 
       # Informational for one release: it prints the public names nothing in the tree
-      # calls, and turns red only once that list has been worked through. See
-      # examples/site/page_status.c, under "Maintenance", for the day it becomes a gate.
+      # calls, and it turns red only once that list has been worked through - a name
+      # nobody outside can reach is a name nobody has decided what it is for.
       - name: Public reachability
         run: python3 tools/check_reachability.py
 

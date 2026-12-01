@@ -12,7 +12,7 @@
  * declaration in the headers and fails the one that has gone missing here, and it
  * fails a name this page still lists after the header dropped it. That check is the
  * only reason a hand-written API page is an honest thing to maintain; without it this
- * page would be a slow lie, and the plan says so.
+ * page would be a slow lie.
  */
 #include "pages.h"
 
@@ -454,8 +454,8 @@ static const api_symbol backend_symbols[] = {
      "A backend drawing to a new window; a window that will not open is a backend that draws "
      "nothing, reported once."},
     {"cf_backend_recorder", "cf_backend cf_backend_recorder(cf_recorder *recorder);",
-     "A backend that records instead of draws, which is what every headless check in this "
-     "repository runs against."},
+     "A backend that records instead of drawing, which is how a frame gets checked without a "
+     "window."},
     {"cf_sdl_install_log_sink", "void cf_sdl_install_log_sink(void);",
      "Routes the library's diagnostics into SDL's log channel, for a host that has no sink of its "
      "own."},
@@ -517,13 +517,14 @@ static const api_group groups[] = {
     {"include/cf/layout.h", "Layout", "layout",
      "The pass that turns a declaration into geometry, and a target a program can link by "
      "itself. It allocates from the scratch arena it is handed and reads no clock, no "
-     "window and no global, which is what makes it testable against somebody else's "
-     "answer instead of this one's.",
+     "window and no global, so a program can measure a document without ever opening a "
+     "display.",
      layout_symbols, SITE_COUNT(layout_symbols)},
     {"include/cf/paint.h", "Paint", "paint",
      "The pass that turns geometry into the stream a backend draws: fills, borders, text "
      "lines and images, back to front, each carrying the clip it may not be seen outside. "
-     "That list is the paint contract, and the golden tier snapshots it as data.",
+     "That list is the whole agreement with a device: something draws it, and a test can read "
+     "it back instead of a picture.",
      paint_symbols, SITE_COUNT(paint_symbols)},
     {"include/cf/node.h", "The tree and a frame", "node",
      "The largest layer, because it is the one a build lives in: the context, the frame's "
@@ -548,14 +549,12 @@ static const api_group groups[] = {
      app_symbols, SITE_COUNT(app_symbols)},
     {"include/cf/backend.h", "Backends", "backend",
      "The struct of function slots a window, a GPU and a font live behind, and its own "
-     "version number apart from the API above it. The names below are the SDL backend's "
-     "link: they exist when the library is built with it, they are not part of the "
-     "installed package's headers a stranger would include, and a build with no browser "
-     "answers the web three with nothing.",
+     "version number apart from the API above it. The names below are what the SDL backend "
+     "adds: they exist when the library was built with it, they are not in the headers of the "
+     "installed package, and a build with no browser answers the web three with nothing.",
      backend_symbols, SITE_COUNT(backend_symbols)},
     {"include/cf/version.h", "Version", "version",
-     "One number, stated once in a header, printed by a function and checked by a release "
-     "gate against the tag and the package.",
+     "One number, stated once in a header, read back at run time by the call below.",
      version_symbols, SITE_COUNT(version_symbols)},
 };
 
@@ -605,19 +604,19 @@ cf_node site_page_api(cf_ctx *ctx, const site_view *view) {
     };
 
     /* The layers first, then the ways out: a reader who came for a signature should
-     * meet it above the paragraph about how the page is kept honest. */
+     * meet it above the paragraph about how the page is kept in step. */
     for (uint32_t i = 0u; i < SITE_COUNT(groups); ++i) {
         blocks[i] = sections[i];
     }
 
-    /* The page's own honesty clause, on the page it applies to: the gate is named here
-     * so a reader who finds a line that has drifted knows what failed to run. */
-    blocks[SITE_COUNT(groups)] =
-        site_note(ctx, view,
-                  "The declarations are the headers' and the sentences under them are this page's. "
-                  "CI checks that every name in include/cf appears here and that no name here "
-                  "has left the headers, because a page about an API that nobody checks becomes "
-                  "a description of the API as it was.");
+    /* The page's own honesty clause, on the page it applies to: a reader who finds a
+     * line that has drifted is told what was supposed to have caught it. */
+    blocks[SITE_COUNT(groups)] = site_note(
+        ctx, view,
+        "The declarations are the headers' and the sentences under them are this page's. "
+        "Every name in include/cf is checked to appear here, and every name here to still "
+        "be in a header, because a page about an API that nobody checks becomes a "
+        "description of the API as it was.");
     blocks[SITE_COUNT(groups) + 1u] = site_strip(ctx, out, SITE_COUNT(out));
 
     return site_page(ctx, view, "API reference", "api",

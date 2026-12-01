@@ -14,8 +14,14 @@ typedef struct scroll_data {
     cf_name gesture;
 } scroll_data;
 
-/* One wheel notch walks forty-eight pixels, about three lines of text. */
-#define WHEEL_NOTCH 48.0f
+/*
+ * One wheel notch walks ninety-six points. SDL reports a detent as one whole notch and
+ * leaves the system's lines-per-wheel setting where it found it, so this number is the
+ * whole distance a click moves the page rather than a per-line one. A browser walks about
+ * a hundred points for the same click; a pane that moves half of it reads as a page that
+ * trails the hand rather than one that answers it.
+ */
+#define WHEEL_NOTCH 96.0f
 
 /* The points a held wheel ignores before the pane moves: the hand is still settling
  * on the button, and a page that glided off the first pixel of jitter would read as a
