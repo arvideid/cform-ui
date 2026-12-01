@@ -142,16 +142,17 @@ cf_node site_page_status(cf_ctx *ctx, const site_view *view) {
             site_p(ctx, view,
                    "Everything below is a limit rather than a bug: the widget works, and this is "
                    "what it does not do yet."),
-            site_pairs(ctx, view, edges, edge_means, SITE_COUNT(edges), TERM_WIDTH),
+            site_pairs(ctx, view, SITE_FACE_PROSE, edges, edge_means, SITE_COUNT(edges),
+                       TERM_WIDTH),
         },
         2u);
 
-    const cf_node text =
-        site_section(ctx, view, "What text still cannot do", "text",
-                     (cf_node[]){
-                         site_pairs(ctx, view, gaps, gap_means, SITE_COUNT(gaps), WORD_WIDTH),
-                     },
-                     1u);
+    const cf_node text = site_section(
+        ctx, view, "What text still cannot do", "text",
+        (cf_node[]){
+            site_pairs(ctx, view, SITE_FACE_PROSE, gaps, gap_means, SITE_COUNT(gaps), WORD_WIDTH),
+        },
+        1u);
 
     const cf_node blocks[] = {
         layout,

@@ -153,7 +153,8 @@ cf_node site_page_concepts(cf_ctx *ctx, const site_view *view) {
                                 "Most of this is the box model you already know under other "
                                 "spellings. Two ideas are different, and they account for most of "
                                 "what surprises a first page."),
-                         site_pairs(ctx, view, habits, habit_means, SITE_COUNT(habits), TERM_WIDTH),
+                         site_pairs(ctx, view, SITE_FACE_PROSE, habits, habit_means,
+                                    SITE_COUNT(habits), TERM_WIDTH),
                      },
                      2u),
         site_section(ctx, view, "Words you meet in your code", "words",
@@ -163,7 +164,8 @@ cf_node site_page_concepts(cf_ctx *ctx, const site_view *view) {
                                 "code: functions and types are lowercase behind a `cf_` prefix, "
                                 "macros and enum values are uppercase behind the same one, and no "
                                 "type carries a `_t` ending."),
-                         site_pairs(ctx, view, words, meanings, SITE_COUNT(words), WORD_WIDTH),
+                         site_pairs(ctx, view, SITE_FACE_MONO, words, meanings, SITE_COUNT(words),
+                                    WORD_WIDTH),
                      },
                      2u),
         site_section(
@@ -189,7 +191,8 @@ cf_node site_page_concepts(cf_ctx *ctx, const site_view *view) {
                                 "Four rules about how long things live and how motion is driven. "
                                 "Each is cheap to follow and unpleasant to debug from the other "
                                 "side of a window."),
-                         site_pairs(ctx, view, rules, rule_means, SITE_COUNT(rules), TERM_WIDTH),
+                         site_pairs(ctx, view, SITE_FACE_PROSE, rules, rule_means,
+                                    SITE_COUNT(rules), TERM_WIDTH),
                      },
                      2u),
         site_strip(ctx, reading, SITE_COUNT(reading)),

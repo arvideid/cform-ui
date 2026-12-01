@@ -439,15 +439,25 @@ static inline cf_node site_strip(cf_ctx *ctx, const cf_node *items, uint32_t cou
  * - a glossary of words and a list of symbols - and the number belongs to what is
  * being listed rather than to the block that lines it up.
  *
+ * The face is a parameter for the same reason: a column of names the reader types
+ * (`ctx`, `cf_frame_run`) is set in the family they would type it in, and a column of
+ * sentences is not. A page says which of the two it is listing.
+ *
+ * The row is cut by a hairline rather than boxed: the rule between two rows is what
+ * makes them a table instead of a list of indented paragraphs, and a box around the
+ * whole block would put a frame around the page's own column. One edge is stated and
+ * three left at nothing, which the backend draws as the one line - see the note on
+ * uneven borders in `src/backend/sdl/gpu.c`.
+ *
  * The meaning is given no minimum of its own. A meaning that carries a long name -
  * `tools/check_includes.py`, a header - has one piece no line break can take, and a row
  * that treats that piece as a floor holds the document column open to it: the page stops
  * shrinking because one table cell named a file, which is a sideways scrollbar on a
  * phone. The text walk breaks a run that fits no line where the line runs out, so the
  * name arrives over two lines rather than past the edge. */
-static inline cf_node site_pair(cf_ctx *ctx, const site_view *view, const char *word,
-                                const char *meaning, float word_width) {
-    cf_node term = site_text(ctx, view, SITE_FACE_PROSE, view->prose, word);
+static inline cf_node site_pair(cf_ctx *ctx, const site_view *view, site_face face,
+                                const char *word, const char *meaning, float word_width) {
+    cf_node term = site_text(ctx, view, face, view->prose, word);
     term.style.width = CF_PT(word_width);
     term.style.flex_shrink = 0.0f;
 
@@ -459,13 +469,20 @@ static inline cf_node site_pair(cf_ctx *ctx, const site_view *view, const char *
     row.column_gap = CF_PT(BLOCK_GAP);
     row.width = CF_PERCENT(100.0f);
     row.align_items = CF_ALIGN_START;
+    row.padding.top = CF_PT(PAIR_ROW_PAD);
+    row.padding.bottom = CF_PT(PAIR_ROW_PAD);
+    row.border.bottom = CF_PT(CHIP_EDGE);
+    row.border_color = view->edge;
 
     return cf_row(ctx, row, (cf_node[]){term, aside}, 2u);
 }
 
-/* The table, from an array of the pairs. */
-static inline cf_node site_pairs(cf_ctx *ctx, const site_view *view, const char *const *words,
-                                 const char *const *meanings, uint32_t count, float word_width) {
+/* The table, from an array of the pairs. The rows carry their own air, so the block
+ * states no gap between them: a gap and a padding would both be counted, and the rule
+ * would then sit closer to the words above it than to the words below. */
+static inline cf_node site_pairs(cf_ctx *ctx, const site_view *view, site_face face,
+                                 const char *const *words, const char *const *meanings,
+                                 uint32_t count, float word_width) {
     cf_node *rows = cf_frame_alloc(ctx, (size_t)count * sizeof *rows);
 
     if (rows == NULL) {
@@ -473,12 +490,11 @@ static inline cf_node site_pairs(cf_ctx *ctx, const site_view *view, const char 
     }
 
     for (uint32_t i = 0u; i < count; ++i) {
-        rows[i] = site_pair(ctx, view, words[i], meanings[i], word_width);
+        rows[i] = site_pair(ctx, view, face, words[i], meanings[i], word_width);
     }
 
     cf_style sheet = cf_style_default();
     sheet.direction = CF_DIRECTION_COLUMN;
-    sheet.row_gap = CF_PT(BLOCK_GAP);
     sheet.width = CF_PERCENT(100.0f);
 
     return cf_col(ctx, sheet, rows, count);

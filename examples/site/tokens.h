@@ -100,6 +100,10 @@ typedef enum site_face {
  * the API table is longer than any word in the glossary, and a table whose first
  * column wraps is a table that has stopped aligning anything. */
 #define TERM_WIDTH 200.0f
+/* The air inside one row of a table, above and below its words. The rule between two
+ * rows falls between two of these, so the block needs no gap of its own and the line
+ * sits as far from the words above it as from the words below. */
+#define PAIR_ROW_PAD 10.0f
 /*
  * How far one turn of the wheel walks the document. The scroller widget keeps its own
  * copy of this number; the bar above the pane has to repeat it because a notch that

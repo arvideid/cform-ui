@@ -475,6 +475,18 @@ static void draw_submit(void *user_data, const cf_command *commands, uint32_t co
     state->damaged = true;
     state->pending = false;
 
+    /*
+     * The scissor is the renderer's state, not the frame's, and RenderClear honours
+     * the one that is already set rather than resetting it. So the region is dropped
+     * before the clear and not after it: a frame that only reset its own cache would
+     * clear the part inside the last frame's region and then draw every command that
+     * names no clip - anything outside a scroller, which on the site is the bar -
+     * inside a box it never asked for. The device and the cache are told the same
+     * thing, which is also what makes a resize that handed over a fresh target safe.
+     */
+    SDL_SetRenderClipRect(state->renderer, NULL);
+    state->clip_set = false;
+
     /* The frame starts from black on a native window: what the stream does not
      * cover is the window's own color, not the last frame's leftovers. In a
      * browser the canvas carries an alpha channel and its own CSS backdrop, so
@@ -486,10 +498,6 @@ static void draw_submit(void *user_data, const cf_command *commands, uint32_t co
     SDL_SetRenderDrawColorFloat(state->renderer, 0.0f, 0.0f, 0.0f, 1.0f);
 #endif
     SDL_RenderClear(state->renderer);
-
-    /* A resize can hand the renderer a new target with the state that went
-     * with it forgotten, so the cached scissor is not trusted across it. */
-    state->clip_set = false;
 
     const float scale = SDL_GetWindowPixelDensity(state->window);
 

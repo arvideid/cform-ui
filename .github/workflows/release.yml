@@ -523,10 +523,20 @@ jobs:
           # Timestamped before the call so the run this started is separable from the runs
           # that were already there, without matching on anything the API promises to keep.
           started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/dispatches" \
-            --input - <<EOF
-          {"ref": "$branch", "inputs": {"run_id": "$GITHUB_RUN_ID"}}
-          EOF
+          body="{\"ref\": \"$branch\", \"inputs\": {\"run_id\": \"$GITHUB_RUN_ID\"}}"
+
+          # A refused dispatch and an unstarted one are different failures, and only one of
+          # them is a setting. The API answers 404 when the token cannot write Actions at all
+          # and keeps its silence when the repository will not let one workflow start
+          # another, so the status line is what the person reading this has to see.
+          if ! refused="$(printf '%s' "$body" \
+            | gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/dispatches" \
+              --input - 2>&1)"; then
+            echo "::error::GitHub refused the Pages dispatch: $refused"
+            echo "release: a person with the right scope hands the bundle over with the same ask:"
+            echo "    printf '%s' '$body' | gh api -X PUT repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/dispatches --input -"
+            exit 1
+          fi
 
           # The endpoint answers 204 whether or not a run follows it: a dispatch is a
           # request to start a run, and a repository whose Actions settings decline the
@@ -546,4 +556,6 @@ jobs:
             fi
           done
           echo "::error::GitHub took the dispatch and started no Pages run - Settings -> Actions -> General has to let a workflow start another."
+          echo "release: the bundle is an artefact for 90 days, so the ask can be made by hand:"
+          echo "    printf '%s' '$body' | gh api -X PUT repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/dispatches --input -"
           exit 1

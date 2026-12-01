@@ -579,7 +579,7 @@ static cf_node api_group_block(cf_ctx *ctx, const site_view *view, const api_gro
     const cf_node body[] = {
         site_aside(ctx, view, group->blurb),
         site_panel(ctx, view, lines, count),
-        site_pairs(ctx, view, names, contracts, count, TERM_WIDTH),
+        site_pairs(ctx, view, SITE_FACE_MONO, names, contracts, count, TERM_WIDTH),
     };
 
     return site_section(ctx, view, group->title, group->slug, body, SITE_COUNT(body));

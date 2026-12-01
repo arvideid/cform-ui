@@ -85,7 +85,8 @@ cf_node site_page_releases(cf_ctx *ctx, const site_view *view) {
                    "source and your rebuild rather than about a binary you download and drop in: "
                    "within one major, a program that compiled and ran against one release compiles "
                    "and runs the same way against a later one, with nothing for you to edit."),
-            site_pairs(ctx, view, bumps, bump_promises, SITE_COUNT(bumps), TERM_WIDTH),
+            site_pairs(ctx, view, SITE_FACE_MONO, bumps, bump_promises, SITE_COUNT(bumps),
+                       TERM_WIDTH),
             site_note(
                 ctx, view,
                 "That is deliberately not a claim that an archive built by one compiler links "
@@ -113,12 +114,13 @@ cf_node site_page_releases(cf_ctx *ctx, const site_view *view) {
         },
         2u);
 
-    const cf_node carrying = site_section(
-        ctx, view, "What a release carries", "artefacts",
-        (cf_node[]){
-            site_pairs(ctx, view, artefacts, artefact_means, SITE_COUNT(artefacts), TERM_WIDTH),
-        },
-        1u);
+    const cf_node carrying =
+        site_section(ctx, view, "What a release carries", "artefacts",
+                     (cf_node[]){
+                         site_pairs(ctx, view, SITE_FACE_MONO, artefacts, artefact_means,
+                                    SITE_COUNT(artefacts), TERM_WIDTH),
+                     },
+                     1u);
 
     const cf_node blocks[] = {
         numbers_section,

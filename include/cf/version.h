@@ -12,12 +12,12 @@
  */
 #define CF_VERSION_MAJOR 0
 #define CF_VERSION_MINOR 3
-#define CF_VERSION_PATCH 1
+#define CF_VERSION_PATCH 2
 
 /* The three numbers as one string. Kept beside them rather than assembled by
  * the preprocessor so the literal a caller prints is the literal a release
  * names; cmake/cform_version.cmake fails a build where the two disagree. */
-#define CF_VERSION_STRING "0.3.1"
+#define CF_VERSION_STRING "0.3.2"
 
 /*
  * CF_VERSION_STRING as a call rather than a macro, for whoever needs the
