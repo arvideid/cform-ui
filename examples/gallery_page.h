@@ -123,6 +123,11 @@ typedef struct gallery_host {
      * theme has to stand for every frame after the swap, and a cf_state block is free to move
      * when it grows. */
     cf_theme dense;
+    /* A preference the driver holds rather than one the page looks up. Nothing in the framework
+     * reads an OS setting - a page is laid in points and drawn by whoever asked for it - so this
+     * is the shape a real program fills from its own platform: the build is the place that can
+     * still change its mind about motion, since it is the place that asks for the next frame. */
+    bool less_motion;
     cf_font body_font;
     cf_font title_font;
     cf_text_stack body;
@@ -1317,7 +1322,12 @@ static cf_node make_motion_demo(gallery_host *host, cf_ctx *ctx) {
     float at = 0.0f;
 
     if (tween != NULL) {
-        at = cf_tween_step(tween, cf_frame_seconds(ctx));
+        /* Less motion means the destination rather than the same trip slowed down, so the frame
+         * the build runs in is handed the whole length the tween still had. Nothing else moves:
+         * the press still aims at the far end, because the preference is about the travel and not
+         * about where the person was going. */
+        const float seconds = host->less_motion ? tween->duration : cf_frame_seconds(ctx);
+        at = cf_tween_step(tween, seconds);
 
         /* The step clamps what it advances, so the only reading left is whether
          * it ran out: the frame that lands the value is the last one the page
@@ -1378,15 +1388,24 @@ static cf_node make_motion_demo(gallery_host *host, cf_ctx *ctx) {
 
     const cf_style row = wrap_row(8.0f);
 
-    const int length = snprintf(
-        host->motion_bytes, sizeof host->motion_bytes, "%.0f of %.0f points, %s", at, SLIDE_TRAVEL,
-        travelling ? "and the page asked for another frame" : "and the page is at rest");
+    /* The switch names the ask rather than the answer it is on: a button that renames itself
+     * would be retired and re-added every press, which is a different box in the diff and a
+     * keyboard that loses its place. The line below carries which way it stands. */
+    const cf_node sends[] = {
+        make_button(host, ctx, aimed_far(tween) ? "bring it back" : "send it", send_it, NULL),
+        make_button(host, ctx, "less motion", flip, &host->less_motion),
+    };
+
+    const int length =
+        snprintf(host->motion_bytes, sizeof host->motion_bytes, "%s%.0f of %.0f points, %s",
+                 host->less_motion ? "settled at once: " : "", at, SLIDE_TRAVEL,
+                 travelling ? "and the page asked for another frame" : "and the page is at rest");
 
     const cf_node parts[] = {
         cf_row(ctx, lane, (cf_node[]){(cf_node){.style = puck}}, 1u),
         cf_row(ctx, meter, (cf_node[]){(cf_node){.style = fill}}, 1u),
         cf_row(ctx, row, chips, EASE_COUNT),
-        make_button(host, ctx, aimed_far(tween) ? "bring it back" : "send it", send_it, NULL),
+        cf_row(ctx, row, sends, (uint32_t)(sizeof sends / sizeof sends[0])),
         cf_label(ctx, (cf_string){host->motion_bytes, (uint32_t)length}, &host->body,
                  host->theme->muted),
     };
@@ -2017,7 +2036,10 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
             "page whose own state is mid-motion asks for the next frame by name, and stops asking "
             "in the frame that lands the value: the line below says which of the two this frame "
             "was. The puck is placed in points inside a lane of stated width; the bar under it is "
-            "the same number as a share, so it keeps stretching when the window does.",
+            "the same number as a share, so it keeps stretching when the window does. Press less "
+            "motion and the same aim lands in the frame that made it, asking for nothing after "
+            "it - the preference belongs to the program, since nothing here reads an OS setting, "
+            "and the build is where it has to be honoured because the build is what asks.",
             make_motion_demo(host, ctx)),
         make_chapter(
             host, ctx, "10", "The box the keyboard stands on",
