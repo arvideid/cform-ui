@@ -180,8 +180,10 @@ static void a_role_the_theme_does_not_know_reads_as_a_box(void) {
 
 /* Every family the theme knows is a word a person reading the dump gets: the table is spelled one
  * name per enum member, and a positional list let a slider - and any family appended after the
- * words ran out - print as nothing at all. A role appended below without a word beside it fails
- * here, which is the reason the table is written with designators rather than in order. */
+ * words ran out - print as nothing at all. The walk runs to CF_ROLE_LIMIT rather than over a list
+ * someone keeps in step, so a role appended to the enum without a word beside it is caught the
+ * frame it arrives: an empty slot is the failure, and it is the same hole the export would fall
+ * into. */
 static void every_family_names_itself_in_the_export(void) {
     cf_ctx ctx;
 
@@ -189,20 +191,20 @@ static void every_family_names_itself_in_the_export(void) {
         return;
     }
 
-    const char *const words[] = {"box",   "button",   "field",  "list", "scroll",
-                                 "image", "checkbox", "slider", "radio"};
-    const cf_role families[] = {CF_ROLE_NONE,     CF_ROLE_BUTTON, CF_ROLE_FIELD,
-                                CF_ROLE_LIST,     CF_ROLE_SCROLL, CF_ROLE_IMAGE,
-                                CF_ROLE_CHECKBOX, CF_ROLE_SLIDER, CF_ROLE_RADIO};
-    const uint32_t count = sizeof families / sizeof *families;
+    const char *const words[CF_ROLE_LIMIT] = {
+        [CF_ROLE_NONE] = "box",          [CF_ROLE_BUTTON] = "button", [CF_ROLE_FIELD] = "field",
+        [CF_ROLE_LIST] = "list",         [CF_ROLE_SCROLL] = "scroll", [CF_ROLE_IMAGE] = "image",
+        [CF_ROLE_CHECKBOX] = "checkbox", [CF_ROLE_SLIDER] = "slider", [CF_ROLE_RADIO] = "radio",
+        [CF_ROLE_PROGRESS] = "progress"};
+    const uint32_t count = CF_ROLE_LIMIT;
     cf_node boxes[32];
 
     CF_CHECK(count <= sizeof boxes / sizeof *boxes, "the fixture has room for every family");
-    CF_CHECK(count == sizeof words / sizeof *words,
-             "a family appended to the enum needs its word here as well");
 
     for (uint32_t i = 0u; i < count; ++i) {
-        boxes[i] = (cf_node){.key = CF_NO_NAME, .role = families[i]};
+        CF_CHECK(words[i] != NULL, "every family the enum names is given a word here");
+
+        boxes[i] = (cf_node){.key = CF_NO_NAME, .role = (cf_role)i};
         boxes[i].style = cf_style_default();
         boxes[i].style.width = CF_PX(20.0f);
         boxes[i].style.height = CF_PX(20.0f);

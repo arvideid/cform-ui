@@ -3417,6 +3417,194 @@ static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
     end_session();
 }
 
+/*
+ * The chapter's bars, its switch, its two buttons and its line in the fold together. A rect the
+ * viewport cuts is still laid and still answers a name, so a press aimed there belongs to no frame
+ * a person is looking at; and the bar's whole story is that the painted width, the written line and
+ * the announced figure are readings of one number, which only holds when all of them are in the
+ * frame being read. The walk ends when the first bar stops climbing, which is the page running out
+ * of document rather than this file running out of a number to count to.
+ */
+static bool reveal_work(void) {
+    float above = -1.0f;
+
+    for (uint32_t n = 0u; n < 96u; ++n) {
+        bool found = false;
+        const cf_rect first = box_keyed("fetched", &found);
+        const cf_rect second = box_keyed("quota", &found);
+        const cf_rect third = box_keyed("stalled", &found);
+
+        if (found && reaches_pointer(first) && reaches_pointer(second) && reaches_pointer(third) &&
+            page_reads("the page holds") && page_reveals("do another chunk") &&
+            page_reveals("begin again") && page_reveals("pause the work")) {
+            return true;
+        }
+
+        if (above >= 0.0f && first.y >= above) {
+            return false;
+        }
+
+        above = first.y;
+
+        if (!page_scroll_to((float)(n + 1u) * REVEAL_STEP_PX)) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Chapter twenty on the page a person would look at. One float, held by the driver's block, is read
+ * by the two bars that divide their widths by it, by the third that reports it while stopped, by
+ * the line the page writes under them and by the figure a bridge is handed - five copies of one
+ * claim, checked where they meet. Nothing a hand does to a bar is in that list, and the case is
+ * where the chapter's rule that a bar answers nobody is checked on the real page rather than on a
+ * fixture.
+ */
+static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
+    cf_rect filled = {0};
+    cf_rect other = {0};
+
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_work()) {
+        CF_CHECK(false, "the chapter's bars, boxes and line can all be reached on the page");
+        end_session();
+        return;
+    }
+
+    const cf_theme *const theme = cf_theme_of(&session);
+    CF_CHECK(theme != NULL, "the bars are drawn out of the table the frame styles from");
+
+    bool found = false;
+    const cf_rect fetched = box_keyed("fetched", &found);
+    const cf_rect quota = box_keyed("quota", &found);
+    const cf_rect stalled = box_keyed("stalled", &found);
+    CF_CHECK(found && fetched.width > 40.0f && quota.width > 40.0f && stalled.width > 40.0f,
+             "all three bars are laid wide enough to be read as lines");
+    CF_CHECK(*work_done(&session) == 0.0f, "the number starts where a zeroed block starts");
+
+    /* The paint rule the chapter's begin-again button is for, met without pressing anything: a bar
+     * that has done nothing has no filled part, and a part with no width covers no pixel, so the
+     * frame spends no command on it. */
+    CF_CHECK(!painted_part(fetched, theme->ink, &filled),
+             "a bar with nothing fetched paints no filled part at all");
+    CF_CHECK(painted_part(fetched, theme->variants[CF_ROLE_PROGRESS].base.background.value, &other),
+             "while its well is painted, so the bar is there and empty rather than absent");
+
+    CF_CHECK(tap("do another chunk"), "the box that moves the page's number is a button in reach");
+
+    CF_CHECK(*work_done(&session) == 20.0f, "and the page's own float moved by the chunk");
+    CF_CHECK(page_reads("the page holds 20"), "the line under the bars reads the same float back");
+    CF_CHECK(painted_part(fetched, theme->ink, &filled), "and the frame painted a filled part");
+    CF_CHECK(rect_inside(filled, fetched), "which stays inside the bar it measures");
+    CF_CHECK(fabsf(filled.width - (fetched.width - 2.0f) * 0.2f) < 0.5f,
+             "a fifth of the way along, since the number is 20 of a hundred");
+    CF_CHECK(painted_part(quota, theme->ink, &other), "the other bar reads the same number");
+    CF_CHECK(fabsf(other.width - (quota.width - 2.0f) / 3.0f) < 0.5f,
+             "and a third of it, because that one states sixty as its end");
+
+    /* Two more chunks and the number stands on the smaller bar's end: the bar is whole and the page
+     * has nothing to complain about. One more and it runs past the end, which is the case the
+     * clamping claim is about - the page keeps its own arithmetic and the bar states its own. */
+    CF_CHECK(tap("do another chunk"), "the same box again");
+    CF_CHECK(tap("do another chunk"), "and once more, to stand on the smaller end");
+
+    CF_CHECK(*work_done(&session) == 60.0f, "the page's number is sixty now");
+    CF_CHECK(painted_part(quota, theme->ink, &other), "and the shorter bar is painted");
+    CF_CHECK(fabsf(other.width - (quota.width - 2.0f)) < 0.5f,
+             "whole to its own edge, with nothing left ahead of the fill");
+
+    CF_CHECK(tap("do another chunk"), "once more, past that end");
+
+    CF_CHECK(*work_done(&session) == 80.0f,
+             "and the page holds more than the bar was shown to hold");
+    CF_CHECK(page_reads("the page holds 80"),
+             "the line under them quotes the float rather than either bar's end");
+
+    ask_the_page();
+
+    const announced *bar = heard_as(CF_ACCESS_PROGRESS, "Bytes fetched of a hundred");
+    const announced *cap = heard_as(CF_ACCESS_PROGRESS, "The same work against an end it passed");
+    CF_CHECK(
+        bar != NULL && cap != NULL,
+        "a bridge hears both bars by the words their build wrote, not the captions beside them");
+    CF_CHECK(bar != NULL && strcmp(bar->value, "80") == 0, "the first is handed the number itself");
+    CF_CHECK(cap != NULL && strcmp(cap->value, "60") == 0,
+             "and the second its own end, which is the figure a person reading the bar is shown");
+    CF_CHECK(cap != NULL && cap->actions == 0u,
+             "and no bar is offered an ask, since nobody can set how far work has got");
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_PROGRESS) == 3u,
+             "three bars are all the page declares, and none of them anywhere else");
+
+    /* A box that answers no hand holds no ring, and the keyboard walking past it is what keeps a
+     * bridge from being offered a control the page cannot serve. */
+    const uint32_t slot = cf_slot_named(&session, cf_ctx_key(&session, "fetched"));
+    const cf_id id = cf_node_id(&session, slot);
+    CF_CHECK(slot != CF_NO_LINK && !cf_id_is_none(id), "the bar the page keyed is the bar it kept");
+
+    cf_focus(&session, id);
+
+    CF_CHECK(!cf_focused(&session, id), "an ask to focus a bar by name is refused");
+
+    step(key_down(CF_KEY_TAB));
+
+    CF_CHECK(!cf_focused(&session, id), "and Tab walked past it rather than onto it");
+
+    step(press_at(fetched.x + fetched.width / 2.0f, fetched.y + fetched.height / 2.0f));
+    step(release_at(fetched.x + fetched.width / 2.0f, fetched.y + fetched.height / 2.0f));
+
+    CF_CHECK(*work_done(&session) == 80.0f,
+             "and a hand on the track moved nothing, since a bar writes its number nowhere");
+
+    /* Stopped rather than emptied: the switch takes the bar out of the running without touching the
+     * number it reports, so the tone steps back, the dump adds the word and the walk says off. The
+     * box is pressed by its own key rather than by the caption beside it, since the words are drawn
+     * outside the square and a press aimed there belongs to the card. */
+    const cf_rect switch_box = box_keyed("work shut", &found);
+    CF_CHECK(found && reaches_pointer(switch_box),
+             "the box that stops the reporting is laid where a hand can reach it");
+
+    step(press_at(switch_box.x + switch_box.width / 2.0f, switch_box.y + switch_box.height / 2.0f));
+    step(release_at(switch_box.x + switch_box.width / 2.0f,
+                    switch_box.y + switch_box.height / 2.0f));
+
+    CF_CHECK(*work_shut(&session), "and a hand flipped it");
+    CF_CHECK(page_reads("the page holds 80, and the work is paused"),
+             "the line reads the same number and the new state of the work together");
+
+    ask_the_page();
+
+    const announced *held = heard_as(CF_ACCESS_PROGRESS, "A bar the page stopped reporting");
+    CF_CHECK(held != NULL, "the stopped bar is still a bar a bridge hears");
+    CF_CHECK(held != NULL && (held->states & (uint32_t)CF_SEMANTIC_DISABLED) != 0u,
+             "and it says it is off rather than vanishing from the walk");
+    CF_CHECK(held != NULL && strcmp(held->value, "80") == 0,
+             "with the number it held when the page stopped reporting it");
+
+    const cf_rect stopped = box_keyed("stalled", &found);
+    CF_CHECK(found && reaches_pointer(stopped),
+             "and the stopped bar is still laid where a hand could aim");
+    CF_CHECK(
+        painted_part(stopped, theme->variants[CF_ROLE_PROGRESS].disabled.background.value, &other),
+        "its well stepped back to the tone every stopped family in the table wears");
+    CF_CHECK(
+        !painted_part(stopped, theme->variants[CF_ROLE_PROGRESS].base.background.value, &other),
+        "which is not the tone the two running bars wear");
+
+    CF_CHECK(tap("begin again"), "the box that starts the work over is in reach");
+
+    CF_CHECK(*work_done(&session) == 0.0f, "and the page's number is back at nothing");
+    CF_CHECK(page_reads("the page holds 0"), "the line follows it there");
+    CF_CHECK(!painted_part(fetched, theme->ink, &filled),
+             "so the running bar paints no filled part again");
+    CF_CHECK(!painted_part(stopped, theme->ink, &filled),
+             "and the stopped one costs no command for work it is no longer reporting");
+
+    end_session();
+}
+
 /* The page is declared from the block its driver handed the run: the faces it
  * measures with, the buffers its fields write into and the line a handler says
  * back all live there. A frame handed nothing instead states no page at all - a
@@ -3489,6 +3677,7 @@ int main(void) {
     CF_RUN(the_page_that_changes_its_mind_turns_whole_in_one_frame);
     CF_RUN(the_range_the_page_holds_moves_under_both_hands);
     CF_RUN(the_group_the_page_holds_is_one_answer_with_three_faces);
+    CF_RUN(the_bar_the_page_holds_reports_the_work_and_answers_nobody);
     CF_RUN(a_page_handed_no_host_states_nothing);
 
     end_sessions();

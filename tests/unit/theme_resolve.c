@@ -135,7 +135,7 @@ static void a_themed_box_gives_ground_when_the_row_runs_out(void) {
     CF_CHECK(theme->body.flex_shrink > 0.0f, "the card shrinks with its container");
 
     const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD,    CF_ROLE_SCROLL, CF_ROLE_IMAGE,
-                                CF_ROLE_SLIDER, CF_ROLE_CHECKBOX, CF_ROLE_RADIO};
+                                CF_ROLE_SLIDER, CF_ROLE_CHECKBOX, CF_ROLE_RADIO,  CF_ROLE_PROGRESS};
 
     for (uint32_t i = 0u; i < sizeof families / sizeof families[0]; ++i) {
         CF_CHECK(theme->variants[families[i]].base.flex_shrink > 0.0f,
@@ -577,8 +577,9 @@ static void every_fill_the_table_states_carries_one_of_its_tones(void) {
                  "and text reads on each of them");
     }
 
-    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD,    CF_ROLE_LIST,   CF_ROLE_SCROLL,
-                                CF_ROLE_IMAGE,  CF_ROLE_CHECKBOX, CF_ROLE_SLIDER, CF_ROLE_RADIO};
+    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD, CF_ROLE_LIST,
+                                CF_ROLE_SCROLL, CF_ROLE_IMAGE, CF_ROLE_CHECKBOX,
+                                CF_ROLE_SLIDER, CF_ROLE_RADIO, CF_ROLE_PROGRESS};
 
     for (uint32_t f = 0u; f < sizeof families / sizeof *families; ++f) {
         const cf_variants *const variants = &theme->variants[families[f]];
@@ -639,6 +640,7 @@ static void the_marks_a_page_leaves_are_noticeable(void) {
     const cf_variants *const field = &theme->variants[CF_ROLE_FIELD];
     const cf_variants *const slider = &theme->variants[CF_ROLE_SLIDER];
     const cf_variants *const radio = &theme->variants[CF_ROLE_RADIO];
+    const cf_variants *const progress = &theme->variants[CF_ROLE_PROGRESS];
     const cf_color ink = theme->ink;
 
     CF_CHECK(button->focused.border_color.present, "the button states a focus ring");
@@ -685,6 +687,31 @@ static void the_marks_a_page_leaves_are_noticeable(void) {
              "and it reads on the ring it edges");
     CF_CHECK(cf_contrast(ink, radio->base.background.value) >= 3.0f,
              "and the mark the widget draws inside the ring reads on it too");
+
+    /* A bar's only mark is the work inside it: it states no edge the keyboard could thicken and no
+     * choice a hand could make, so the one thing this family has to get right is that the filled
+     * part is seen on the well - on the stopped bar's well too, since a paused job still has to say
+     * how far it got. The border is not asked to reach 3:1, because it is the inset that keeps the
+     * work inside the well rather than a line drawn for a person to read. */
+    CF_CHECK(cf_contrast(ink, progress->base.background.value) >= 3.0f,
+             "a bar's filled part reads on its own well");
+    CF_CHECK(cf_contrast(ink, progress->disabled.background.value) >= 3.0f,
+             "and on the well a stopped bar steps back to");
+
+    /* The table's own claim, computed: a bar is not a new palette. Its well is the track a range
+     * already paints, its stopped well the tone every other family wears when it stops answering,
+     * and its edge its own well - which is what makes the bar, the slider and the switch read as
+     * one system rather than as three opinions about what a grey should be. */
+    CF_CHECK(color_is(progress->base.background,
+                      theme->variants[CF_ROLE_SLIDER].base.background.value.red),
+             "the bar's well is the tone a range's track wears");
+    CF_CHECK(color_is(progress->disabled.background,
+                      theme->variants[CF_ROLE_CHECKBOX].disabled.background.value.red),
+             "and its stopped well is the tone a switched-off switch wears");
+    CF_CHECK(color_is(progress->base.border_color, progress->base.background.value.red),
+             "a running bar's edge is its own well, so no line is drawn around it");
+    CF_CHECK(color_is(progress->disabled.border_color, progress->disabled.background.value.red),
+             "and the same holds of the stopped one");
 }
 
 /* Whether a computed ratio is the number a comment claims, to the tenth the note states. */
