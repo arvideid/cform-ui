@@ -120,6 +120,11 @@ cf_add_layer_test(widget_button unit/widget_button.c cf_widget cf_theme)
 # answer in the stream.
 cf_add_layer_test(widget_checkbox unit/widget_checkbox.c cf_widget cf_theme)
 
+# A range is that bit widened to a line of numbers: these cases drag the
+# bar, walk its keys, read the widths the value lays and the number a
+# bridge is handed.
+cf_add_layer_test(widget_slider unit/widget_slider.c cf_widget cf_theme)
+
 # The scroller and the list own the wheel: these cases walk content taller
 # than the window and read the rows the window declares.
 cf_add_layer_test(widget_scroll unit/widget_scroll.c cf_widget cf_theme)
@@ -188,6 +193,7 @@ target_sources(site_headless PRIVATE
     "${CMAKE_SOURCE_DIR}/examples/site/page_button.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_label.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_checkbox.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_slider.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_field.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_image.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_list.c"

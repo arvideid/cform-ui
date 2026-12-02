@@ -52,6 +52,7 @@ cf_node site_page_installation(cf_ctx *ctx, const site_view *view);
 cf_node site_page_button(cf_ctx *ctx, const site_view *view);
 cf_node site_page_label(cf_ctx *ctx, const site_view *view);
 cf_node site_page_checkbox(cf_ctx *ctx, const site_view *view);
+cf_node site_page_slider(cf_ctx *ctx, const site_view *view);
 cf_node site_page_field(cf_ctx *ctx, const site_view *view);
 cf_node site_page_image(cf_ctx *ctx, const site_view *view);
 cf_node site_page_list(cf_ctx *ctx, const site_view *view);

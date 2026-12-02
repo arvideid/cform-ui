@@ -72,6 +72,7 @@ if(CFORM_WITH_SDL_BACKEND)
         site/page_button.c
         site/page_label.c
         site/page_checkbox.c
+        site/page_slider.c
         site/page_field.c
         site/page_image.c
         site/page_list.c

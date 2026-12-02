@@ -158,6 +158,32 @@ static const cf_theme
                          .disabled =
                              {.background = {.present = true, .value = RGBA(229, 229, 229)},
                               .border_color = {.present = true, .value = RGBA(212, 212, 212)}}},
+                    /* A range is a bar the widget fills from its own end, so the family states
+                     * the bar and nothing else: #d4d4d4 is the hairline every other family
+                     * already wears as an edge, and the filled part and the mark take the ink
+                     * the page reads by. The height is the hit area as much as the paint - a
+                     * person aims at a bar with a pointer and holds it, so it is wider than the
+                     * line they see on the way past. */
+                    [CF_ROLE_SLIDER] =
+                        {.base = {.height = PX(12.0f),
+                                  .background = {.present = true, .value = RGBA(212, 212, 212)},
+                                  .border = {PX(1.0f), PX(1.0f), PX(1.0f), PX(1.0f)},
+                                  .border_color = {.present = true, .value = RGBA(212, 212, 212)},
+                                  .margin = MARGINS,
+                                  .flex_shrink = SHRINK,
+                                  .radius = 6.0f},
+                         .hovered = {.border_color = {.present = true,
+                                                      .value = RGBA(163, 163, 163)}},
+                         .pressed = {.border_color = {.present = true, .value = RGBA(82, 82, 82)}},
+                         /* The edge is the keyboard's mark, and #0a0a0a against the bar's
+                          * #d4d4d4 is 13.4:1 - stated as an edge rather than a fill so the number
+                          * a person is setting stays visible while they set it, and checked
+                          * against the bar it borders by the same arithmetic the theme's other
+                          * ratios are. */
+                         .focused = {.border_color = {.present = true, .value = RGBA(10, 10, 10)}},
+                         .disabled = {.background = {.present = true, .value = RGBA(229, 229, 229)},
+                                      .border_color = {.present = true,
+                                                       .value = RGBA(229, 229, 229)}}},
                 },
 };
 

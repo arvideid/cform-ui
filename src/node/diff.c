@@ -90,6 +90,9 @@ static uint32_t signature_of(const cf_node *decl) {
      * frame would ride a steady pointer and stay clean, so the bytes are folded in whole. */
     signature = cf_hash_fold(signature, decl->name.chars, decl->name.length);
     signature = cf_hash_fold(signature, decl->description.chars, decl->description.length);
+    /* A number the page rewrote is content too: a slider that kept its buffer and moved the
+     * digits in place would otherwise ride a steady signature and stay unheard of. */
+    signature = cf_hash_fold(signature, decl->value.chars, decl->value.length);
 
     signature = cf_hash_fold(signature, decl->style.column_tracks,
                              (size_t)decl->style.column_count * sizeof *decl->style.column_tracks);
@@ -306,6 +309,7 @@ uint32_t cf_diff(cf_ctx *ctx, const cf_node *root) {
     root_record->controls = root->controls;
     root_record->focusable = root->focusable;
     root_record->checked = root->checked;
+    root_record->value = root->value;
 
     const uint32_t root_signature = signature_of(root);
 
@@ -362,6 +366,7 @@ uint32_t cf_diff(cf_ctx *ctx, const cf_node *root) {
         record->controls = decl->controls;
         record->focusable = decl->focusable;
         record->checked = decl->checked;
+        record->value = decl->value;
 
         const uint32_t signature = signature_of(decl);
 

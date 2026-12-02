@@ -71,6 +71,48 @@ cf_node cf_checkbox(cf_ctx *ctx, const char *name, bool *checked, cf_on_press on
                     void *user_data);
 
 /*
+ * The ends a number moves between, and the number. `value` is the build's, read when the box is
+ * declared and written back when a person moves it - the arrangement a switch keeps with its bit,
+ * so a page that decides to move the number itself has only to move it before the next build.
+ * `low` and `high` are the bounds the widget clamps to, and a `step` above zero snaps the value to
+ * it and makes one arrow one step; a step of zero means the number is continuous and the keyboard
+ * takes a twentieth of the range at a time.
+ */
+typedef struct cf_range {
+    float *value;
+    float low;
+    float high;
+    float step;
+} cf_range;
+
+/*
+ * A themed range: a bar with a mark on it that a person drags or moves with the keys. The control
+ * answers the number rather than a word about it, so a page that saves a setting on release, or
+ * reads it every frame, gets both from the same pointer.
+ *
+ * Where the mark stands and how far it travels are the control's shape and stay the same in every
+ * design system; the bar's tone, the filled part and the mark's own colour come from the theme's
+ * slider family and the design system's ink. A box that is switched off answers no press and no
+ * key, and the arrows a person presses with a shell key in their chord belong to the host.
+ *
+ * The keys are the ones the platform's range controls answer: the right and up arrows raise the
+ * number and the left and down lower it, by one step where a step was stated and by a twentieth of
+ * the range where it was not. Page Up and Page Down take ten steps, or a fifth of the range, and
+ * Home and End go to the ends. A press that starts on the box jumps to where it landed and follows
+ * the pointer until it is released, which is also the answer to a drag that leaves the box on the
+ * way out - the number stops where the hand went rather than undoing itself.
+ *
+ * `on_change` may be NULL for a page that reads its own number on the next frame. Every move rings
+ * the door a field's typing rings as well - the node's own `change` handler, which the build hangs
+ * on the box it was handed - so a page that validates as a number changes is asked once per move
+ * rather than once per keystroke, and a live region can say the new number out. A NULL context, a
+ * NULL value or a range whose top sits below its bottom answers a declaration that draws nothing
+ * and fires nothing.
+ */
+cf_node cf_slider(cf_ctx *ctx, const char *name, cf_range range, cf_on_press on_change,
+                  void *user_data);
+
+/*
  * A box that paints a texture the backend issued when the app uploaded it.
  * The content is borrowed: it must outlive the frame that declares the
  * image, which a static or a frame-arena block both do. The theme's resting

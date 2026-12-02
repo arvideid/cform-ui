@@ -69,6 +69,10 @@ typedef struct node_record {
     /* Booked from the declaration: a switch's own state, read by the resolver for the
      * theme's checked variant and by the bridge walk for the state it announces. */
     bool checked;
+    /* Booked from the declaration: what the box says it holds, in the build's words. The walk
+     * prefers these bytes to the text laid under the box, because a control that carries a
+     * number is not carrying the sentence beside it. */
+    cf_string value;
 } node_record;
 
 /* The record a store slot holds. Slots below the store's extent always

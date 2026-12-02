@@ -64,6 +64,8 @@ static const site_entry site_nav[] = {
      "A box that is on or off, with the answer kept in a bit "
      "the build owns.",
      site_page_checkbox, "Components"},
+    {"Slider", SITE_PREFIX "slider", "A number between two ends, kept in a float the build owns.",
+     site_page_slider, "Components"},
     {"Field", SITE_PREFIX "field", "A box whose bytes a person types, edits and copies.",
      site_page_field, "Components"},
     {"Image", SITE_PREFIX "image",

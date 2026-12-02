@@ -262,15 +262,30 @@ static uint32_t states_of(const cf_ctx *ctx, const node_record *record, const cf
  * the page cannot serve: activation runs the node's `activate`, focus is `cf_focus` on the box's
  * slot for this frame, and a value goes in the way a field takes it - the slot holding focus and
  * the text or key events the field's own handler answers.
+ *
+ * A switched-off box has none of those doors open: the dispatch climbs past it, `cf_focus`
+ * refuses it and `cf_report_change` stays quiet, so offering an ask the frame would drop would
+ * hand a bridge a control it has to discover is dead by trying it. The DISABLED state says why.
  */
 static uint32_t actions_of(const node_record *record, uint32_t states) {
     uint32_t actions = 0u;
+
+    if (record->disabled) {
+        return 0u;
+    }
 
     if (record->handlers.activate != NULL) {
         actions |= (uint32_t)CF_SEMANTIC_ACTIVATE;
     }
 
     if ((states & (uint32_t)CF_SEMANTIC_EDITABLE) != 0u) {
+        actions |= (uint32_t)CF_SEMANTIC_SET_VALUE;
+    }
+
+    /* A range is written the same door a field is: the keys the box answers itself. A bridge
+     * offered this bit moves the number by asking for the arrows a hand presses, which is the
+     * ask the widget really serves rather than a pattern it has no way to reach. */
+    if (record->access == CF_ACCESS_SLIDER && record->handlers.key != NULL) {
         actions |= (uint32_t)CF_SEMANTIC_SET_VALUE;
     }
 
@@ -385,7 +400,14 @@ static void announce_below(const cf_ctx *ctx, const cf_tree *tree, uint32_t slot
 
     if (record->access != CF_ACCESS_NONE) {
         const cf_id id = cf_store_id(&ctx->nodes, slot);
-        const cf_string value = laid_text(tree, slot);
+        /* A box that states what it holds is answered with its own words: the number a page
+         * formats is the number it wants said, and the text laid under a box is a label's or a
+         * field's buffer rather than a range's. */
+        cf_string value = record->value;
+
+        if (value.length == 0u) {
+            value = laid_text(tree, slot);
+        }
         cf_string name = record->name;
         cf_id labelled_by = CF_NO_ID;
 

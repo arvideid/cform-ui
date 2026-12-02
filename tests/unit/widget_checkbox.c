@@ -430,6 +430,17 @@ static void a_bridge_hears_the_switch_and_what_it_answers(void) {
     CF_CHECK((said.states & (uint32_t)CF_SEMANTIC_CHECKED) == 0u,
              "and a frame later the same box says it is off");
 
+    /* Switched off is the frame's refusal at every door, so a bridge is handed no ask to try and
+     * fail at - the same rule a range keeps, read here on the control that came first. */
+    seen.disabled = true;
+    step(&ctx, build_notified, &seen);
+    said = (spoken){0};
+    cf_semantic_visit(&ctx, hear, &said);
+
+    CF_CHECK(said.found && (said.states & (uint32_t)CF_SEMANTIC_DISABLED) != 0u,
+             "a switched-off switch is still a switch a bridge hears, and says it is off");
+    CF_CHECK(said.actions == 0u, "and offers no ask the frame would refuse");
+
     cf_ctx_free(&ctx);
 }
 

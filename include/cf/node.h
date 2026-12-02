@@ -61,7 +61,8 @@ typedef enum cf_access {
     CF_ACCESS_LIST,        /* a scrollable run of items */
     CF_ACCESS_ITEM,        /* one row of a list */
     CF_ACCESS_SCROLL_AREA, /* a box that scrolls its content */
-    CF_ACCESS_CHECKBOX     /* a box that is on or off, and answers a press either way */
+    CF_ACCESS_CHECKBOX,    /* a box that is on or off, and answers a press either way */
+    CF_ACCESS_SLIDER       /* a number between two ends, set by dragging or by the arrows */
 } cf_access;
 
 /*
@@ -154,6 +155,16 @@ typedef struct cf_node {
 
     const struct cf_node *children;
     uint32_t child_count;
+
+    /* What the box holds, said in the build's own words rather than in the words written
+     * inside it. A field's value is the bytes a person typed and the walk reads them off the
+     * buffer; a range's is a number the build chose how to write - "3 of 10", "64%" - because
+     * a bridge has to say something and only the page knows what its person expects to hear.
+     * Borrowed for the frame like the name before it, and empty means the box says nothing of
+     * its own, which is the answer for every box that is not a control. It sits last rather
+     * than beside the other borrowed words because a field added to the middle of this struct
+     * moves every offset a caller compiled against. */
+    cf_string value;
 } cf_node;
 
 /*
@@ -628,7 +639,9 @@ typedef enum cf_semantic_state {
 /*
  * What a bridge may ask the box to do. Each bit names a door the frame has behind it: an
  * activation runs the node's `activate`, a value goes in by the path the keyboard takes, and a
- * focus ask is `cf_focus`, which refuses a box that did not say it takes focus.
+ * focus ask is `cf_focus`, which refuses a box that did not say it takes focus. A box the build
+ * switched off answers none of them, so it offers no ask at all - CF_SEMANTIC_DISABLED is the
+ * bridge's whole answer for why the control has nothing to do.
  */
 typedef enum cf_semantic_action {
     CF_SEMANTIC_ACTIVATE = 1 << 0,

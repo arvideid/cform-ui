@@ -180,6 +180,9 @@ typedef struct gallery_host {
     /* The theme chapter's line: which table the frame was built from, read back out of that
      * table rather than from the bit that chose it. */
     char theme_bytes[64];
+    /* The range chapter's line: how often the page was told a number moved, and which numbers
+     * its own bars hold now. */
+    char range_bytes[128];
 } gallery_host;
 
 /* An optional colour is a stated flag and a value; a design system names the value and means
@@ -260,6 +263,18 @@ static cf_theme other_system(void) {
     dark.variants[CF_ROLE_CHECKBOX].focused.border_color = stated(250, 250, 250);
     dark.variants[CF_ROLE_CHECKBOX].disabled.background = stated(38, 38, 38);
     dark.variants[CF_ROLE_CHECKBOX].disabled.border_color = stated(64, 64, 64);
+
+    /* And the bar: the same mid tone the scroll track wears, so a range reads as the track it is
+     * drawn over. The filled part and the mark take the system's ink, which is the light this
+     * page turned its text into, and #fafafa on #404040 is 9.9:1 - the reading a person needs of
+     * a bar they are about to drag, and a tier's business to keep true. */
+    dark.variants[CF_ROLE_SLIDER].base.background = stated(64, 64, 64);
+    dark.variants[CF_ROLE_SLIDER].base.border_color = stated(64, 64, 64);
+    dark.variants[CF_ROLE_SLIDER].hovered.border_color = stated(115, 115, 115);
+    dark.variants[CF_ROLE_SLIDER].pressed.border_color = stated(163, 163, 163);
+    dark.variants[CF_ROLE_SLIDER].focused.border_color = stated(250, 250, 250);
+    dark.variants[CF_ROLE_SLIDER].disabled.background = stated(38, 38, 38);
+    dark.variants[CF_ROLE_SLIDER].disabled.border_color = stated(64, 64, 64);
 
     return dark;
 }
@@ -399,6 +414,46 @@ static uint32_t *switch_asks(cf_ctx *ctx) {
 static void a_switch_answers(cf_ctx *ctx, cf_id node, void *user_data) {
     (void)node, (void)user_data;
     uint32_t *asks = switch_asks(ctx);
+
+    if (asks != NULL) {
+        (*asks)++;
+    }
+}
+
+/* The numbers the range chapter's bars are declared from, in the keyed blocks the page holds. The
+ * widget writes the caller's float and nothing else, so a page that decides to move a number
+ * itself has only to move it before the next build - and a rebuild paints the bar where the block
+ * now stands. */
+static float *range_held(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "range"), sizeof(float));
+}
+
+/* The second bar's number, moved by a hand and never reported: the same separation a switch's
+ * silent square keeps, over a value instead of a bit. */
+static float *range_unasked(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "range unheard"), sizeof(float));
+}
+
+/* The third bar's number. Nothing moves it, because the bar answers neither hand. */
+static float *range_shut(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "range shut"), sizeof(float));
+}
+
+/* Whether the bars have been stood up yet. A control's number belongs to the page, so where the
+ * marks start is the page's choice too, and stating it once - in the first frame that laid them -
+ * keeps the answer out of the widget. */
+static bool *range_seeded(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "range seeded"), sizeof(bool));
+}
+
+/* How many moves reached the page from the one bar that answers for them. */
+static uint32_t *range_asks(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "range asks"), sizeof(uint32_t));
+}
+
+static void a_range_answers(cf_ctx *ctx, cf_id node, void *user_data) {
+    (void)node, (void)user_data;
+    uint32_t *asks = range_asks(ctx);
 
     if (asks != NULL) {
         (*asks)++;
@@ -1684,6 +1739,72 @@ static cf_node make_switch_demo(gallery_host *host, cf_ctx *ctx) {
                        4u);
 }
 
+/* One bar and the line naming it: a range has no words of its own to wear, so the caption the
+ * person reads is declared beside it while the name a bridge is handed stays on the box. */
+static cf_node make_range_pair(gallery_host *host, cf_ctx *ctx, cf_node bar, const char *caption) {
+    const cf_node label = cf_label(ctx, cf_string_of(caption), &host->body, host->theme->muted);
+
+    return demo_column(ctx, 4.0f, (cf_node[]){label, bar}, 2u);
+}
+
+/* Chapter eighteen: a number between two ends that the page holds. Three bars, each saying
+ * something about who a move is told to - the one that reports every step, the one that follows
+ * a hand in silence, and the one the build switched off. */
+static cf_node make_range_demo(gallery_host *host, cf_ctx *ctx) {
+    float *const held = range_held(ctx);
+    float *const unheard = range_unasked(ctx);
+    float *const shut = range_shut(ctx);
+    bool *const fresh = range_seeded(ctx);
+    const uint32_t *const asked = range_asks(ctx);
+
+    /* Where the marks stand when the page first lays them is the page's own answer, written once
+     * into the blocks it keeps - the same blocks a hand writes into afterwards. */
+    if (fresh != NULL && !*fresh) {
+        *fresh = true;
+
+        if (held != NULL) {
+            *held = 40.0f;
+        }
+
+        if (unheard != NULL) {
+            *unheard = 0.25f;
+        }
+
+        if (shut != NULL) {
+            *shut = 7.0f;
+        }
+    }
+
+    cf_node volume =
+        cf_slider(ctx, "volume", (cf_range){held, 0.0f, 100.0f, 5.0f}, a_range_answers, NULL);
+    volume.name = cf_string_of("Volume, five at a time");
+
+    cf_node blend = cf_slider(ctx, "blend", (cf_range){unheard, 0.0f, 1.0f, 0.0f}, NULL, NULL);
+    blend.name = cf_string_of("A continuous number with nobody told");
+
+    cf_node frozen =
+        cf_slider(ctx, "frozen", (cf_range){shut, 0.0f, 10.0f, 1.0f}, a_range_answers, NULL);
+    frozen.name = cf_string_of("A bar the build switched off");
+    frozen.disabled = true;
+
+    /* One line, read by a person and hunted for by a tier: the count the page keeps and the two
+     * numbers the page holds, said in the words the page chose rather than in the bar's. */
+    const uint32_t asks = asked != NULL ? *asked : 0u;
+    const int length =
+        snprintf(host->range_bytes, sizeof host->range_bytes,
+                 "the page heard %u move%s: %g, and %g unheard", asks, asks == 1u ? "" : "s",
+                 held != NULL ? (double)*held : 0.0, unheard != NULL ? (double)*unheard : 0.0);
+
+    const cf_node report = cf_label(ctx, (cf_string){host->range_bytes, (uint32_t)length},
+                                    &host->body, host->theme->muted);
+
+    return demo_column(ctx, 8.0f,
+                       (cf_node[]){make_range_pair(host, ctx, volume, "Volume"),
+                                   make_range_pair(host, ctx, blend, "Blend"),
+                                   make_range_pair(host, ctx, frozen, "Frozen"), report},
+                       4u);
+}
+
 /*
  * Chapter seventeen: the page reading another set of numbers.
  *
@@ -1722,7 +1843,7 @@ static cf_node make_theme_demo(gallery_host *host, cf_ctx *ctx) {
 static cf_node make_header(gallery_host *host, cf_ctx *ctx) {
     const cf_node name =
         cf_label(ctx, cf_string_of("cform gallery"), &host->title, host->theme->ink);
-    const cf_node note = cf_label(ctx, cf_string_of("seventeen rules, each with something to try"),
+    const cf_node note = cf_label(ctx, cf_string_of("eighteen rules, each with something to try"),
                                   &host->body, host->theme->muted);
 
     cf_style row = cf_style_default();
@@ -2046,6 +2167,34 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
             "bridge handed the same box before and after hears the same name, the same state and a "
             "different set of pixels.",
             make_theme_demo(host, ctx)),
+        make_chapter(
+            host, ctx, "18", "A number the page holds between two ends",
+            "A range is a bit widened to a whole line of them, and it keeps the arrangement a "
+            "switch already had: the number lives in the build's own memory, the box reads it "
+            "while it declares itself and writes it back when a hand moves it, so nothing has to "
+            "be asked of the bar to find out what it holds and a page may move the number itself "
+            "with no message sent at all. What the box draws is the number rather than a word "
+            "about it - the filled part, the mark and the space ahead are one row whose widths "
+            "are the value, which is why no percentage of the bar is stated anywhere and why the "
+            "mark stays inside the bar at both ends. Drag the first: a press jumps to where the "
+            "hand landed and keeps the number against the pointer until it is let go, even after "
+            "the pointer runs off the end, because a control let go of mid-drag should hold the "
+            "last answer rather than undo it. Tab to a bar and the keys take the same route a "
+            "platform's own control takes: the arrows move one step and the Page keys ten of them, "
+            "or - where the page named no step at all - a twentieth and a fifth of the range, "
+            "while "
+            "Home and End take the ends. A key that moved something stops there, so the page never "
+            "slides out from under the "
+            "hand that is setting it. Press an arrow with a shell key in the chord and the host "
+            "keeps it, which is the same rule the page's own arrow walking obeys. The second bar "
+            "moves just the same and leaves the count where it was, since it was declared with "
+            "nobody to tell; the third answers neither hand, and that refusal is the node layer's "
+            "rule rather than the widget's. A bridge hears all three as a slider, by the name the "
+            "build stated and the number in the words the build chose. The two that answer a hand "
+            "are offered a value to write back through the keys they answer for themselves, which "
+            "is the one ask a switch never had; the switched-off one offers no ask at all, because "
+            "an ask the frame would drop is worse to a bridge than no ask.",
+            make_range_demo(host, ctx)),
         make_note(host, ctx,
                   "F12 lays the frame's numbers over the page - the nodes it built, the slots that "
                   "were dirty, the commands it painted, the offer it laid out against, the "
