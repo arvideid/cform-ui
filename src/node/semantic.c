@@ -12,7 +12,8 @@
 static const char *const role_names[CF_ROLE_LIMIT] = {
     [CF_ROLE_NONE] = "box",          [CF_ROLE_BUTTON] = "button", [CF_ROLE_FIELD] = "field",
     [CF_ROLE_LIST] = "list",         [CF_ROLE_SCROLL] = "scroll", [CF_ROLE_IMAGE] = "image",
-    [CF_ROLE_CHECKBOX] = "checkbox", [CF_ROLE_SLIDER] = "slider", [CF_ROLE_RADIO] = "radio"};
+    [CF_ROLE_CHECKBOX] = "checkbox", [CF_ROLE_SLIDER] = "slider", [CF_ROLE_RADIO] = "radio",
+    [CF_ROLE_PROGRESS] = "progress"};
 
 /* A line quotes a bounded excerpt: a label is one word, a field's buffer is
  * one line, and a dump that runs away helps nobody. */
@@ -101,6 +102,17 @@ static void line_printf(line_writer *w, const char *fmt, ...) {
     w->used += (size_t)would < (size_t)room ? (size_t)would : (size_t)room - 1u;
 }
 
+/* The bytes a box lays as its own text: a label's line, a field's whole buffer. A box that
+ * measures an image or nothing at all lays no text, and answers NULL rather than guessing. */
+static const cf_text_content *laid_content(const cf_tree *tree, uint32_t slot) {
+    if (tree->measures == NULL || tree->measure_data == NULL ||
+        tree->measures[slot] != cf_text_measure || tree->measure_data[slot] == NULL) {
+        return NULL;
+    }
+
+    return tree->measure_data[slot];
+}
+
 static void walk(const cf_ctx *ctx, const cf_tree *tree, uint32_t slot, uint32_t depth,
                  semantic_writer *writer) {
     if (!writer->fits) {
@@ -120,10 +132,18 @@ static void walk(const cf_ctx *ctx, const cf_tree *tree, uint32_t slot, uint32_t
 
     line_printf(&out, "%*s%s", (int)(depth * 2u), "", role_name(record->role));
 
-    if (tree->measures != NULL && tree->measure_data != NULL &&
-        tree->measures[slot] == cf_text_measure && tree->measure_data[slot] != NULL) {
-        const cf_text_content *content = tree->measure_data[slot];
-        const int length = excerpt(content->text, text);
+    const cf_text_content *laid = laid_content(tree, slot);
+
+    if (laid != NULL) {
+        const int length = excerpt(laid->text, text);
+        line_printf(&out, " '%.*s'", length, text);
+    } else if (record->value.length != 0u) {
+        /* A box that carries a number the build wrote has something to say beyond its shape, and
+         * the dump is where a person reads it out: a bar printed as a size alone is a measurement
+         * nobody can see. Only a box that lays no words of its own is asked, because the walk
+         * prefers a stated number to laid text and a line carrying both would read as a
+         * disagreement. */
+        const int length = excerpt(record->value, text);
         line_printf(&out, " '%.*s'", length, text);
     }
 
@@ -178,17 +198,8 @@ static const node_record *visible_record(const cf_ctx *ctx, const cf_tree *tree,
     return tree->styles[slot].display == CF_DISPLAY_NONE ? NULL : record_of(ctx, slot);
 }
 
-/* The bytes a box lays as its own text: a label's line, a field's whole buffer. A box that
- * measures an image or nothing at all lays no text, and answers NULL rather than guessing. */
-static const cf_text_content *laid_content(const cf_tree *tree, uint32_t slot) {
-    if (tree->measures == NULL || tree->measure_data == NULL ||
-        tree->measures[slot] != cf_text_measure || tree->measure_data[slot] == NULL) {
-        return NULL;
-    }
-
-    return tree->measure_data[slot];
-}
-
+/* The bytes a box lays, as the string a bridge is handed: a box that measures an image or nothing
+ * at all lays nothing, and answers an empty string rather than guessing. */
 static cf_string laid_text(const cf_tree *tree, uint32_t slot) {
     const cf_text_content *content = laid_content(tree, slot);
 

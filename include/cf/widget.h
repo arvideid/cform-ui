@@ -170,6 +170,29 @@ typedef struct cf_group {
 cf_node cf_radio(cf_ctx *ctx, cf_group group, int value, cf_on_press on_pick, void *user_data);
 
 /*
+ * A bar that says how far a piece of work has got: the same two ends and number a range carries,
+ * read and never written. The page moves the number as its work runs and the bar follows on the
+ * frame that declares it, which is the whole of the agreement - there is no handler to hand the
+ * widget, because a bar answers no press, no key and no focus, and a person cannot set how far a
+ * download has got.
+ *
+ * `measured.step` is a keyboard rule and this control answers no keyboard, so it is ignored. The
+ * number a bridge hears is the clamped one: a page whose value sits past the end it stated is drawn
+ * and announced at that end rather than at the arithmetic it wrote.
+ *
+ * The bar's own depth, tone and corner come from the theme's progress family, and the filled part
+ * takes the ink the page reads by - the same tone a range's mark and a ring's dot wear, so the one
+ * colour a design system reserves for a person's decisions is also the colour of the work they
+ * asked for. A frame with no design system states the box itself, and an empty bar is then a line
+ * with no height in it: nothing drawn, which is the honest answer to a page that asked for no look
+ * at all.
+ *
+ * A NULL context, name or number, and a range whose top sits below its bottom, answer a declaration
+ * that draws nothing.
+ */
+cf_node cf_progress(cf_ctx *ctx, const char *name, cf_range measured);
+
+/*
  * A box that paints a texture the backend issued when the app uploaded it.
  * The content is borrowed: it must outlive the frame that declares the
  * image, which a static or a frame-arena block both do. The theme's resting

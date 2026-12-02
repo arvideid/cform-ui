@@ -215,6 +215,31 @@ static const cf_theme
                          .disabled = {.background = {.present = true, .value = RGBA(229, 229, 229)},
                                       .border_color = {.present = true,
                                                        .value = RGBA(212, 212, 212)}}},
+                    /* A bar is a range's track without the mark on it: #d4d4d4 is the tone the
+                     * slider's own bar wears, and the one-point border is the inset that keeps the
+                     * filled part inside the well rather than a line drawn around it - the same
+                     * trick the range uses. The work itself is the ink, which is what a range's
+                     * filled part and a ring's dot take, so the bar that carries the result of a
+                     * decision and the controls that asked for it read as one system. No state
+                     * edges it, because a person cannot reach a bar: the keyboard never stands on
+                     * it and a hand that points at it changes nothing about the work. */
+                    [CF_ROLE_PROGRESS] =
+                        {.base =
+                             {.height = PX(10.0f),
+                              .background = {.present = true, .value = RGBA(212, 212, 212)},
+                              .border_color = {.present = true, .value = RGBA(212, 212, 212)},
+                              .border = {PX(1.0f), PX(1.0f), PX(1.0f), PX(1.0f)},
+                              .margin = MARGINS,
+                              .flex_shrink = SHRINK,
+                              .radius = 5.0f},
+                         /* A page that paused its work says so on the bar, and the paused bar steps
+                          * back to #e5e5e5 - the tone every other family in this table wears when
+                          * it stops answering. It has to be a step back rather than a step forward:
+                          * a bar is measured by the ink inside it, so the well is the one part that
+                          * can carry the stopped look without competing with the mark. */
+                         .disabled =
+                             {.background = {.present = true, .value = RGBA(229, 229, 229)},
+                              .border_color = {.present = true, .value = RGBA(229, 229, 229)}}},
                 },
 };
 

@@ -363,6 +363,7 @@ typedef enum cf_role {
     CF_ROLE_CHECKBOX,
     CF_ROLE_SLIDER,
     CF_ROLE_RADIO,
+    CF_ROLE_PROGRESS,
     CF_ROLE_LIMIT /* one past the last family: the length of the theme's array */
 } cf_role;
 

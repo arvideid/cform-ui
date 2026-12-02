@@ -196,6 +196,9 @@ typedef struct gallery_host {
     /* The group chapter's line: which option its own number names, and how many picks the page was
      * told about. */
     char group_bytes[128];
+    /* The bar chapter's line: the number the page's own block holds and whether the page is still
+     * reporting it. */
+    char work_bytes[96];
 } gallery_host;
 
 /* An optional colour is a stated flag and a value; a design system names the value and means
@@ -524,6 +527,45 @@ static void move_the_answer(cf_ctx *ctx, cf_id node, void *user_data) {
 
     if (answer != NULL) {
         *answer = *answer + 1 < (int)SPEED_OPTIONS ? *answer + 1 : 0;
+    }
+}
+
+/*
+ * The number the bar chapter reads, in the block that outlives the frame.
+ *
+ * A bar is declared from a float the page owns, exactly as a range is, and the difference is all in
+ * who writes it: a range's mark follows a hand, while this number moves because the page's work
+ * did. The block starts zeroed, which is the honest start - nothing has been fetched yet - so the
+ * page needs no seed of its own to say where its work began.
+ */
+static float *work_done(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "work done"), sizeof(float));
+}
+
+/* Whether the page is still reporting the work. The number keeps its value when this is on: a
+ * measurement a page stops trusting is not a measurement that goes back to nothing. */
+static bool *work_shut(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "work shut"), sizeof(bool));
+}
+
+/* A chunk of work done, added with no clamp: the bound belongs to whichever bar reads the number
+ * and not to the bytes the page has, so a page may hold more than the end it drew. */
+static void do_another_chunk(cf_ctx *ctx, cf_id node, void *user_data) {
+    (void)node, (void)user_data;
+    float *const done = work_done(ctx);
+
+    if (done != NULL) {
+        *done += 20.0f;
+    }
+}
+
+/* The work begun again: the bar runs back to nothing, and the filled part with it. */
+static void begin_again(cf_ctx *ctx, cf_id node, void *user_data) {
+    (void)node, (void)user_data;
+    float *const done = work_done(ctx);
+
+    if (done != NULL) {
+        *done = 0.0f;
     }
 }
 
@@ -1820,9 +1862,10 @@ static cf_node make_switch_demo(gallery_host *host, cf_ctx *ctx) {
                        4u);
 }
 
-/* One bar and the line naming it: a range has no words of its own to wear, so the caption the
- * person reads is declared beside it while the name a bridge is handed stays on the box. */
-static cf_node make_range_pair(gallery_host *host, cf_ctx *ctx, cf_node bar, const char *caption) {
+/* One bar and the line naming it: a range and a progress bar paint their own faces and nothing
+ * else, so the caption a person reads is declared beside the box while the name a bridge is handed
+ * stays on it. */
+static cf_node make_bar_pair(gallery_host *host, cf_ctx *ctx, cf_node bar, const char *caption) {
     const cf_node label = cf_label(ctx, cf_string_of(caption), &host->body, host->theme->muted);
 
     return demo_column(ctx, 4.0f, (cf_node[]){label, bar}, 2u);
@@ -1880,9 +1923,9 @@ static cf_node make_range_demo(gallery_host *host, cf_ctx *ctx) {
                                     &host->body, host->theme->muted);
 
     return demo_column(ctx, 8.0f,
-                       (cf_node[]){make_range_pair(host, ctx, volume, "Volume"),
-                                   make_range_pair(host, ctx, blend, "Blend"),
-                                   make_range_pair(host, ctx, frozen, "Frozen"), report},
+                       (cf_node[]){make_bar_pair(host, ctx, volume, "Volume"),
+                                   make_bar_pair(host, ctx, blend, "Blend"),
+                                   make_bar_pair(host, ctx, frozen, "Frozen"), report},
                        4u);
 }
 
@@ -1978,10 +2021,69 @@ static cf_node make_group_demo(gallery_host *host, cf_ctx *ctx) {
         4u);
 }
 
+/*
+ * Chapter twenty: work the page is doing, said out loud.
+ *
+ * A bar is the one control on this page that a person cannot reach. It takes the page's number and
+ * answers nothing, so the width it lays, the figure a bridge is handed, the tone it wears and the
+ * line under it are all readings of one float the driver's block holds - which is what makes it a
+ * different claim from the range above it rather than a range with the drag taken out. The three
+ * bars below are the same number read three ways: against the end the work has, against an end it
+ * has already passed, and by a page that has stopped reporting it.
+ */
+static cf_node make_work_demo(gallery_host *host, cf_ctx *ctx) {
+    float *const done = work_done(ctx);
+    bool *const shut = work_shut(ctx);
+
+    cf_node fetched = cf_progress(ctx, "fetched", (cf_range){done, 0.0f, 100.0f, 0.0f});
+    fetched.name = cf_string_of("Bytes fetched of a hundred");
+
+    /* One float, two ends. The page does not clamp its number for the smaller bar's sake - work
+     * that ran past an estimate is still the work that ran past it - so the bar clamps what it
+     * draws and what it says, and the two agree because they are the same reading. */
+    cf_node quota = cf_progress(ctx, "quota", (cf_range){done, 0.0f, 60.0f, 0.0f});
+    quota.name = cf_string_of("The same work against an end it passed");
+
+    /* Stopped rather than emptied: a page that no longer trusts its measurement keeps the number it
+     * has and marks the bar as one nobody is updating. */
+    cf_node stalled = cf_progress(ctx, "stalled", (cf_range){done, 0.0f, 100.0f, 0.0f});
+    stalled.name = cf_string_of("A bar the page stopped reporting");
+    stalled.disabled = shut != NULL && *shut;
+
+    cf_node pause = cf_checkbox(ctx, "work shut", shut, NULL, NULL);
+    pause.name = cf_string_of("Stop reporting the work");
+
+    /* The two buttons are the page moving its own number with no control asked anything, which is
+     * the only way a bar's number ever moves. */
+    const cf_node buttons[] = {
+        make_button(host, ctx, "do another chunk", do_another_chunk, NULL),
+        make_button(host, ctx, "begin again", begin_again, NULL),
+    };
+
+    const int length =
+        snprintf(host->work_bytes, sizeof host->work_bytes, "the page holds %g, and the work is %s",
+                 done != NULL ? (double)*done : 0.0, shut != NULL && *shut ? "paused" : "running");
+
+    const cf_node report = cf_label(ctx, (cf_string){host->work_bytes, (uint32_t)length},
+                                    &host->body, host->theme->muted);
+
+    /* The caption a person reads and the name a bridge is handed differ here on purpose: a bar's
+     * face carries no words, so the sentence saying what it measures belongs to the page. */
+    return demo_column(ctx, 8.0f,
+                       (cf_node[]){make_bar_pair(host, ctx, fetched, "Fetched"),
+                                   make_bar_pair(host, ctx, quota, "Against the smaller end"),
+                                   make_bar_pair(host, ctx, stalled, "Stopped reporting"),
+                                   make_switch_pair(host, ctx, pause, "pause the work"),
+                                   cf_row(ctx, wrap_row(8.0f), buttons,
+                                          (uint32_t)(sizeof buttons / sizeof buttons[0])),
+                                   report},
+                       6u);
+}
+
 static cf_node make_header(gallery_host *host, cf_ctx *ctx) {
     const cf_node name =
         cf_label(ctx, cf_string_of("cform gallery"), &host->title, host->theme->ink);
-    const cf_node note = cf_label(ctx, cf_string_of("nineteen rules, each with something to try"),
+    const cf_node note = cf_label(ctx, cf_string_of("twenty rules, each with something to try"),
                                   &host->body, host->theme->muted);
 
     cf_style row = cf_style_default();
@@ -2368,6 +2470,31 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
             "checked "
             "only for the one that answers.",
             make_group_demo(host, ctx)),
+        make_chapter(
+            host, ctx, "20", "Work a bar reports, not a control a hand moves",
+            "A bar is a number with two ends stated, and the only hand it answers is the page's. "
+            "Press the button and the page adds a chunk to its own float: the filled part widens "
+            "by "
+            "the share that number is of its end, the figure a bridge is handed follows it, and "
+            "nothing was asked of the box to make either happen. The second bar reads the same "
+            "float against a smaller end, so it is drawn whole and announced whole by the third "
+            "press while the first is a fifth of the way along - a measurement that ran "
+            "past its estimate is still the measurement that ran past it, and the bound is the "
+            "bar's reading rather than the page's arithmetic. Press begin again and the number "
+            "runs "
+            "back to nothing, and the filled part costs no command at all "
+            "rather than a fill with no pixels in it. Neither bar takes the keyboard - Tab walks "
+            "past them both, an ask to focus one by name is refused, and a press on the track "
+            "moves nothing - because a control that could be set to any figure would be offering "
+            "an ask the page has no way to honour. A bridge hears all three as a progress carrying "
+            "the number as bytes and no ask at all. Switch the reporting off and the third bar "
+            "keeps the number where it stood while its well steps back to the tone every stopped "
+            "family in the table wears, the dump adds the word, and the walk says it is off: a "
+            "page that has stopped trusting a measurement is not a page that has lost it. Nothing "
+            "here asks for the next frame, since a bar moves nothing of its own - work that is "
+            "still going has to be the thing that asks, which is why the page's own float is the "
+            "one number a host has to read.",
+            make_work_demo(host, ctx)),
         make_note(host, ctx,
                   "F12 lays the frame's numbers over the page - the nodes it built, the slots that "
                   "were dirty, the commands it painted, the offer it laid out against, the "

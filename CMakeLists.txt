@@ -155,6 +155,7 @@ add_library(cf_widget STATIC
     src/widget/image.c
     src/widget/label.c
     src/widget/list.c
+    src/widget/progress.c
     src/widget/radio.c
     src/widget/scroll.c
     src/widget/slider.c

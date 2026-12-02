@@ -74,6 +74,7 @@ if(CFORM_WITH_SDL_BACKEND)
         site/page_checkbox.c
         site/page_radio.c
         site/page_slider.c
+        site/page_progress.c
         site/page_field.c
         site/page_image.c
         site/page_list.c

@@ -63,7 +63,8 @@ typedef enum cf_access {
     CF_ACCESS_SCROLL_AREA, /* a box that scrolls its content */
     CF_ACCESS_CHECKBOX,    /* a box that is on or off, and answers a press either way */
     CF_ACCESS_SLIDER,      /* a number between two ends, set by dragging or by the arrows */
-    CF_ACCESS_RADIO /* one option of a group where choosing one takes the choice off the rest */
+    CF_ACCESS_RADIO,   /* one option of a group where choosing one takes the choice off the rest */
+    CF_ACCESS_PROGRESS /* how far a piece of work has got, moved only by the page that owns it */
 } cf_access;
 
 /*

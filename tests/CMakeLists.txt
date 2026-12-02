@@ -130,6 +130,11 @@ cf_add_layer_test(widget_slider unit/widget_slider.c cf_widget cf_theme)
 # one mark a page with several options is allowed to paint.
 cf_add_layer_test(widget_radio unit/widget_radio.c cf_widget cf_theme)
 
+# A bar reports work and answers nobody: these cases read the width the
+# number lays, the figure a bridge is handed, the asks the frame refuses,
+# and the frame that moved nothing.
+cf_add_layer_test(widget_progress unit/widget_progress.c cf_widget cf_theme)
+
 # The scroller and the list own the wheel: these cases walk content taller
 # than the window and read the rows the window declares.
 cf_add_layer_test(widget_scroll unit/widget_scroll.c cf_widget cf_theme)
@@ -200,6 +205,7 @@ target_sources(site_headless PRIVATE
     "${CMAKE_SOURCE_DIR}/examples/site/page_checkbox.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_radio.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_slider.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_progress.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_field.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_image.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_list.c"
