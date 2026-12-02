@@ -95,6 +95,19 @@ def enum_of(name):
     return name.split(".")[0]
 
 
+# A member whose whole job is to say how many members there are. `CF_ROLE_LIMIT` is the length of
+# the theme's array, so its number moves every time a family is appended - and it moves *because*
+# of the append, which is the one case where an enum member's number is not an identity somebody
+# stored. A sentinel is recognised by the name the headers spell it with, so a family cannot grow
+# without the gate noticing what grew.
+SENTINELS = ("_LIMIT",)
+
+
+def is_count(name):
+    """Whether a value's name states a count rather than a member a caller can hold on to."""
+    return name.endswith(SENTINELS)
+
+
 def number(shape):
     return int(shape) if shape.lstrip("-").isdigit() else None
 
@@ -107,6 +120,7 @@ def classify(baseline, current):
     """
     notes = []
     level = "NONE"
+    counts = []
 
     def raise_to(wanted):
         nonlocal level
@@ -121,6 +135,11 @@ def classify(baseline, current):
             continue
 
         if kind == "value":
+            if is_count(name):
+                # Deferred: the step is only honest when the numbers it stepped over are exactly
+                # the members this diff appends below it, which is not known until they are read.
+                counts.append((name, number(baseline[key]), number(current[key])))
+                continue
             notes.append("%s changed number, %s to %s" %
                          (name, baseline[key], current[key]))
             raise_to("RENUMBER")
@@ -169,6 +188,21 @@ def classify(baseline, current):
             else:
                 notes.append("%s.%d appended" % (enum, value))
                 raise_to("MINOR")
+
+    for name, before, after in counts:
+        appended = added_by_enum.get(enum_of(name), [])
+        gap = [] if before is None or after is None else [
+            value for value in appended if before <= value < after]
+
+        if before is None or after is None or after <= before or len(gap) != after - before:
+            notes.append("%s moved %s to %s without that many members appended below it" %
+                         (name, before, after))
+            raise_to("RENUMBER")
+            continue
+
+        notes.append("%s grew to %d, past the %d member%s appended under it" %
+                     (name, after, after - before, "" if after - before == 1 else "s"))
+        raise_to("MINOR")
 
     return level, notes
 
@@ -393,6 +427,30 @@ def probe():
     inserted[("value", "cf_length_kind.CF_LENGTH_EARLY")] = "1"
     expect("a number taken from below the last is refused",
            base, inserted, "RENUMBER")
+
+    # The one enum member whose number is a quantity rather than an identity: a theme array's
+    # length. It has to move when a family is appended, and a gate that refused that would make
+    # every new control family impossible to ship; a gate that allowed it unconditionally would
+    # let any member be renumbered by calling it a count. These two cases are the difference.
+    sentinel = ("value", "cf_role.CF_ROLE_LIMIT")
+    if sentinel not in base:
+        print("probe: cf_role.CF_ROLE_LIMIT is not in the surface, so the count probes prove "
+              "nothing", file=sys.stderr)
+        return 1
+
+    grown = dict(base)
+    pushed = dict(base)
+    next_number = number(base[sentinel]) + 1
+    # Written from the number the tree states rather than a literal, so the probe keeps meaning
+    # the case it means as families are appended and the count walks past them.
+    grown[sentinel] = str(next_number)
+    grown[("value", "cf_role.CF_ROLE_A_PROBE_FAMILY")] = str(next_number - 1)
+    expect("a count that steps over a member appended under it is a MINOR",
+           base, grown, "MINOR")
+
+    pushed[sentinel] = str(next_number)
+    expect("a count that moves with nothing appended is refused",
+           base, pushed, "RENUMBER")
 
     # The case a release commit is made of: the tag's tree differs from the last release's
     # baseline in these macros and in nothing else, and a gate that called that a break would
