@@ -134,7 +134,8 @@ static void a_themed_box_gives_ground_when_the_row_runs_out(void) {
     CF_CHECK(theme->bar.flex_shrink > 0.0f, "the well shrinks with its container");
     CF_CHECK(theme->body.flex_shrink > 0.0f, "the card shrinks with its container");
 
-    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD, CF_ROLE_SCROLL, CF_ROLE_IMAGE};
+    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD, CF_ROLE_SCROLL, CF_ROLE_IMAGE,
+                                CF_ROLE_SLIDER};
 
     for (uint32_t i = 0u; i < sizeof families / sizeof families[0]; ++i) {
         CF_CHECK(theme->variants[families[i]].base.flex_shrink > 0.0f,
@@ -576,8 +577,8 @@ static void every_fill_the_table_states_carries_one_of_its_tones(void) {
                  "and text reads on each of them");
     }
 
-    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD, CF_ROLE_LIST,
-                                CF_ROLE_SCROLL, CF_ROLE_IMAGE, CF_ROLE_CHECKBOX};
+    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD,    CF_ROLE_LIST,  CF_ROLE_SCROLL,
+                                CF_ROLE_IMAGE,  CF_ROLE_CHECKBOX, CF_ROLE_SLIDER};
 
     for (uint32_t f = 0u; f < sizeof families / sizeof *families; ++f) {
         const cf_variants *const variants = &theme->variants[families[f]];
@@ -636,6 +637,7 @@ static void the_marks_a_page_leaves_are_noticeable(void) {
     const cf_theme *const theme = cf_theme_default();
     const cf_variants *const button = &theme->variants[CF_ROLE_BUTTON];
     const cf_variants *const field = &theme->variants[CF_ROLE_FIELD];
+    const cf_variants *const slider = &theme->variants[CF_ROLE_SLIDER];
     const cf_color ink = theme->ink;
 
     CF_CHECK(button->focused.border_color.present, "the button states a focus ring");
@@ -664,6 +666,14 @@ static void the_marks_a_page_leaves_are_noticeable(void) {
              "and a run an input method is deciding is marked rather than hidden");
     CF_CHECK(cf_contrast(ink, field->focused.marked.value) >= 3.0f,
              "the same run's letters stay legible against the line under them");
+
+    /* A bar has no edge of its own to thicken, so the keyboard's mark on a range is the ring around
+     * it - and the number a person is setting has to stay visible while they set it. */
+    CF_CHECK(slider->focused.border_color.present, "the range states a focus ring");
+    CF_CHECK(cf_contrast(slider->focused.border_color.value, slider->base.background.value) >= 3.0f,
+             "and it reads on the bar it borders");
+    CF_CHECK(cf_contrast(ink, slider->base.background.value) >= 3.0f,
+             "and so does the filled part of the same bar");
 }
 
 /* Whether a computed ratio is the number a comment claims, to the tenth the note states. */
@@ -674,10 +684,10 @@ static bool reads(float actual, float claimed) {
 /*
  * The ratios src/theme/default.c quotes in its own comments, computed. A note that states a number
  * is read as a checked number, so it either arrives from the arithmetic or it is not written: these
- * are the claims, and the case is what keeps them true when a tone moves. Four of the five were
- * wrong when the arithmetic arrived - the accents were understated and the secondary tone and the
- * page's own pair overstated - which is the whole reason the claim is pinned to a number rather
- * than left in prose.
+ * are the claims, and the case is what keeps them true when a tone moves. Four of the five that
+ * arrived first were wrong - the accents were understated and the secondary tone and the page's own
+ * pair overstated - which is the whole reason the claim is pinned to a number rather than left in
+ * prose.
  */
 static void the_ratios_the_table_quotes_are_the_ones_it_computes(void) {
     const cf_theme *const theme = cf_theme_default();
@@ -695,6 +705,10 @@ static void the_ratios_the_table_quotes_are_the_ones_it_computes(void) {
              "the scale's note: ink on the selection band is 13.9:1");
     CF_CHECK(reads(cf_contrast(theme->ink, theme->page.background.value), 18.2f),
              "the list's note: ink on the page's own tone is 18.2:1");
+    CF_CHECK(reads(cf_contrast(theme->variants[CF_ROLE_SLIDER].focused.border_color.value,
+                               theme->variants[CF_ROLE_SLIDER].base.background.value),
+                   13.4f),
+             "the range's note: the focus edge on the bar's own tone is 13.4:1");
 }
 
 int main(void) {

@@ -2905,6 +2905,15 @@ static void the_page_that_changes_its_mind_turns_whole_in_one_frame(void) {
                  cf_contrast(other->variants[CF_ROLE_FIELD].focused.caret.value,
                              other->variants[CF_ROLE_FIELD].base.background.value) >= 3.0f,
              "and the caret a focused field books stands out in its own well");
+    /* The range chapter's note about this table: the filled part takes the ink this page turned its
+     * text into, and #fafafa on #404040 is stated as 9.9:1. A note that quotes a ratio is a claim,
+     * so the ratio is computed here off the table the frame styles from - a number nobody can check
+     * is how a wrong one survives. */
+    CF_CHECK(
+        other != NULL &&
+            fabsf(cf_contrast(other->ink, other->variants[CF_ROLE_SLIDER].base.background.value) -
+                  9.9f) < 0.05f,
+        "and the bar's filled part reads the 9.9:1 its note states");
 
     /* The bit belongs to the page and not to the theme, so the box that changed its own paint is
      * still on when a bridge is asked in the frame it changed in. */
@@ -2923,6 +2932,197 @@ static void the_page_that_changes_its_mind_turns_whole_in_one_frame(void) {
     CF_CHECK(fabsf(back.width - 20.0f) < 0.5f, "and it wears the first size again");
     CF_CHECK(page_reads("built for a light page on 20-point squares"),
              "the line reads whichever table the frame is building from, both ways round");
+
+    end_session();
+}
+
+/*
+ * The box the last frame filled with that tone along the bar: the filled part in the ink the page
+ * reads by, or the mark in the card's own tone. Bounded across the bar and only asked to overlap it
+ * down the page, because the mark is the one part that rides proud of its track by design. A part
+ * that collapsed to nothing still arrives as a command, so a caller can tell "painted at zero
+ * width" from "never painted at all" - which is the difference this tier is for.
+ */
+static bool painted_part(cf_rect bar, cf_color tone, cf_rect *out) {
+    for (uint32_t i = recorded_count; i > 0u; --i) {
+        const cf_command command = recorded[i - 1u];
+
+        if (command.kind != CF_COMMAND_FILL || command.color.red != tone.red ||
+            command.color.green != tone.green || command.color.blue != tone.blue) {
+            continue;
+        }
+
+        if (command.rect.x >= bar.x - 0.01f &&
+            command.rect.x + command.rect.width <= bar.x + bar.width + 0.01f &&
+            rects_overlap(command.rect, bar)) {
+            *out = command.rect;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/* Whether the whole mark lies along the bar rather than hanging off an end of it. */
+static bool mark_on_bar(cf_rect mark, cf_rect bar) {
+    return mark.x >= bar.x - 0.01f && mark.x + mark.width <= bar.x + bar.width + 0.01f;
+}
+
+/*
+ * The chapter's whole strip inside the fold. A bar the viewport cuts is still laid and still has a
+ * rect, so a rect read there is not a bar a pointer can be put on, and the line the page writes
+ * under the three of them is what the tier hunts - all four have to be reachable at once for a
+ * press and a reading to belong to the same frame. The walk ends when the bars stop climbing, which
+ * is the page running out of document rather than this file running out of a number to count to.
+ */
+static bool reveal_bars(void) {
+    float above = -1.0f;
+
+    for (uint32_t n = 0u; n < 96u; ++n) {
+        bool found = false;
+        const cf_rect volume = box_keyed("volume", &found);
+        const cf_rect blend = box_keyed("blend", &found);
+        const cf_rect frozen = box_keyed("frozen", &found);
+
+        if (reaches_pointer(volume) && reaches_pointer(blend) && reaches_pointer(frozen) &&
+            page_reads("the page heard 0 moves")) {
+            return true;
+        }
+
+        if (above >= 0.0f && volume.y >= above) {
+            return false;
+        }
+
+        above = volume.y;
+
+        if (!page_scroll_to((float)(n + 1u) * REVEAL_STEP_PX)) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Chapter eighteen on the page a person would look at. One float, held by the driver's block, is
+ * read by the bar that paints itself, by the line the page writes about the moves it was told of,
+ * by the number a bridge is handed and by the tone the frame filled out of the table it styled from
+ * - five copies of one claim, checked where they meet.
+ */
+static void the_range_the_page_holds_moves_under_both_hands(void) {
+    cf_rect filled = {0};
+    cf_rect mark = {0};
+
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_bars()) {
+        CF_CHECK(false, "the chapter's bars and its line can both be reached on the page");
+        end_session();
+        return;
+    }
+
+    const cf_theme *const theme = cf_theme_of(&session);
+    CF_CHECK(theme != NULL, "the bars are drawn out of the table the frame styles from");
+
+    bool found = false;
+    const cf_rect volume = box_keyed("volume", &found);
+    const uint32_t slot = cf_slot_named(&session, cf_ctx_key(&session, "volume"));
+    CF_CHECK(found && volume.width > 40.0f, "the bar the build keyed is laid wide enough to drag");
+    CF_CHECK(slot != CF_NO_LINK, "and the bar is laid where a focus ask would find it");
+    CF_CHECK(*range_held(&session) == 40.0f, "the number starts where the page wrote it once");
+    CF_CHECK(*range_asks(&session) == 0u, "and nothing has been reported yet");
+
+    /* The bar's own middle is the range's middle. The layout divides the width by the ratio the
+     * number states and a press reads the ratio back off the same rect, so the geometric centre has
+     * to land on fifty without this case writing either side of that arithmetic down. */
+    step(press_at(volume.x + volume.width / 2.0f, volume.y + volume.height / 2.0f));
+
+    CF_CHECK(*range_held(&session) == 50.0f, "a hand at the middle moved the page's number");
+    CF_CHECK(*range_asks(&session) == 1u, "and the bar told the page once");
+    CF_CHECK(page_reads("the page heard 1 move: 50"), "and the line under it says so");
+
+    /* What the submitted stream drew is the number as a person sees it: the filled part has a depth
+     * at all, it runs up to the mark, and the mark stands with its centre on the bar's. Read out of
+     * the commands rather than off the tree, because the row's own alignment once gave the two
+     * flexible boxes nothing to be as tall as and the bar painted a track nobody could see. */
+    CF_CHECK(painted_part(volume, theme->ink, &filled), "and the frame painted the filled part");
+    CF_CHECK(painted_part(volume, theme->page.background.value, &mark), "and the mark after it");
+    CF_CHECK(filled.height > 0.0f, "the filled part is deep enough to be seen");
+    CF_CHECK(rect_inside(filled, volume), "and it stays inside the bar it fills");
+    CF_CHECK(fabsf(filled.x + filled.width - mark.x) < 1.0f, "and it runs up to the mark");
+    CF_CHECK(fabsf(mark.x + mark.width / 2.0f - (volume.x + volume.width / 2.0f)) < 1.0f,
+             "the middle of the range is drawn in the middle of the bar");
+
+    /* Still held: the number follows the hand past either end and stops there, which is what a hand
+     * that let go off the bar expects of a control it was still holding. The release comes last
+     * because the hold is what carries these moves - a release first would end the drag it is meant
+     * to describe. */
+    step(move_to(volume.x + volume.width * 4.0f, volume.y + volume.height / 2.0f));
+
+    CF_CHECK(*range_held(&session) == 100.0f, "a drag off the far end stops at the end");
+
+    step(move_to(volume.x - 300.0f, volume.y + volume.height / 2.0f));
+
+    CF_CHECK(*range_held(&session) == 0.0f, "and the same hand run back reads the other end");
+    CF_CHECK(*range_asks(&session) == 3u, "each move counted, and only the moves");
+
+    step(release_at(volume.x - 300.0f, volume.y + volume.height / 2.0f));
+
+    CF_CHECK(*range_asks(&session) == 3u, "a release outside the box is not a further move");
+    CF_CHECK(!cf_pressed(&session, cf_node_id(&session, slot)), "and the hold ends with it");
+    CF_CHECK(painted_part(volume, theme->ink, &filled), "the low end still draws its filled part");
+    CF_CHECK(filled.width < 1.0f, "and fills none of the bar with it");
+    CF_CHECK(painted_part(volume, theme->page.background.value, &mark), "while the mark is drawn");
+    CF_CHECK(mark_on_bar(mark, volume), "and the whole of it stays on the bar at the end");
+
+    /* The keyboard takes the same route a platform's own control takes, and the count the page
+     * keeps cannot tell the two hands apart. */
+    cf_focus(&session, cf_node_id(&session, slot));
+
+    step(key_down(CF_KEY_RIGHT));
+
+    CF_CHECK(*range_held(&session) == 5.0f, "one arrow is the step the page stated");
+
+    step(key_down(CF_KEY_PAGE_UP));
+
+    CF_CHECK(*range_held(&session) == 55.0f, "and a Page key ten of them");
+    CF_CHECK(*range_asks(&session) == 5u, "told from the keyboard exactly as from the hand");
+
+    /* A bar the build switched off answers neither hand, and the silent one moves its number
+     * without moving the count - the separation the switch chapter draws, held over a line of
+     * numbers. */
+    const cf_rect frozen = box_keyed("frozen", &found);
+    CF_CHECK(found && reaches_pointer(frozen), "the switched-off bar is laid with the others");
+
+    step(press_at(frozen.x + frozen.width / 2.0f, frozen.y + frozen.height / 2.0f));
+    step(release_at(frozen.x + frozen.width / 2.0f, frozen.y + frozen.height / 2.0f));
+
+    CF_CHECK(*range_shut(&session) == 7.0f, "and neither hand moved the number it refuses");
+
+    const cf_rect blend = box_keyed("blend", &found);
+    CF_CHECK(found && reaches_pointer(blend), "the bar declared with nobody to tell is laid too");
+
+    step(press_at(blend.x + blend.width / 2.0f, blend.y + blend.height / 2.0f));
+
+    CF_CHECK(*range_unasked(&session) == 0.5f, "and a hand still moves its continuous number");
+    CF_CHECK(*range_asks(&session) == 5u, "while the count the page keeps stays where it is");
+
+    /* What a reader who cannot see the bar is told about each of them. */
+    ask_the_page();
+
+    const announced *bar = heard_as(CF_ACCESS_SLIDER, "Volume, five at a time");
+    CF_CHECK(bar != NULL, "a bridge hears the bar by the words its build wrote");
+    CF_CHECK(bar != NULL && strcmp(bar->value, "55") == 0,
+             "and the number the page holds now, in the widget's own words");
+    CF_CHECK(bar != NULL && (bar->actions & (uint32_t)CF_SEMANTIC_SET_VALUE) != 0u,
+             "offered a value to write, the ask a switch never had");
+    CF_CHECK(bar != NULL && (bar->states & (uint32_t)CF_SEMANTIC_CHECKED) == 0u,
+             "and nothing on or off said about a line of numbers");
+
+    const announced *shut = heard_as(CF_ACCESS_SLIDER, "A bar the build switched off");
+    CF_CHECK(shut != NULL && (shut->states & (uint32_t)CF_SEMANTIC_DISABLED) != 0u,
+             "the switched-off bar is still a bar a bridge hears, and says it is off");
+    CF_CHECK(shut != NULL && shut->actions == 0u, "and offers no ask the frame would refuse");
 
     end_session();
 }
@@ -2996,6 +3196,7 @@ int main(void) {
     CF_RUN(a_relation_names_the_box_the_page_carries);
     CF_RUN(the_switch_the_page_holds_moves_under_both_hands);
     CF_RUN(the_page_that_changes_its_mind_turns_whole_in_one_frame);
+    CF_RUN(the_range_the_page_holds_moves_under_both_hands);
     CF_RUN(a_page_handed_no_host_states_nothing);
 
     end_sessions();
