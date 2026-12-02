@@ -117,7 +117,7 @@ def releases_page(releases, base):
         base,
         "<p><a href=\"./\"><strong>cform-ui</strong></a> <small>documentation</small></p>\n"
         "<h1>Releases</h1>\n<p><small>The numbers mean what "
-        "<a href=\"#/docs/releases\">the site's releases page</a> says they mean. "
+        "<a href=\"#/docs/installation\">the site's installation page</a> says they mean. "
         "This page is text; the site you land on is drawn.</small></p>\n" + body,
     )
 

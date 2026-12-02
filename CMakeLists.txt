@@ -346,7 +346,7 @@ configure_package_config_file(cmake/cform-ui-config.cmake.in
 # SameMinorVersion while the major is zero: 0.MINOR is where a break is allowed
 # to live, so an install of 0.2 must not answer a find_package that asked for
 # 0.9. At 1.0 this becomes SameMajorVersion and stays there - the promise that
-# makes it safe is the one the site's versioning page states for a MAJOR.
+# makes it safe is the one include/cf/version.h states for a MAJOR.
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/cform-ui-config-version.cmake"
     COMPATIBILITY SameMinorVersion
 )

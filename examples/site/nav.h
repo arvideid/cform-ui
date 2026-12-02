@@ -4,21 +4,19 @@
 /*
  * The site's whole structure, as data.
  *
- * One row per page: the words the row reads, the route that reaches it and the
- * function that declares it. The list down the left of every page, the address bar
- * and the headless tier all read this one table, so a page the site holds cannot be
- * missing from the tests and a page that is not in the table cannot be reached at
- * all.
+ * One row per page: the words the row reads, the route that reaches it, the line that
+ * says what is in it, the group it belongs under and the function that declares it. The
+ * list down the left of every page, the address bar and the headless tier all read this one
+ * table, so a page the site holds cannot be missing from the tests and a page that is not in
+ * the table cannot be reached at all.
  *
- * The order is the reading order: take it into a build, learn how a page is written,
- * look a symbol up, see what it is ready for, see how to take a version. The pager
- * walks the same line the reader does, so the table is the red thread rather than a
- * catalogue someone files pages into.
+ * The order is the reading order: what the library is, how to put it in a build, then one
+ * page per component, each reachable on its own. The pager walks the same line the reader
+ * does, so the table is the red thread rather than a catalogue someone files pages into.
  *
- * Included by the driver and by the headless tier only - never by a page, which
- * has no business knowing the pages beside it - so the table is compiled once per
- * program and there is nothing here for a second translation unit to disagree
- * with.
+ * Included by the driver and by the headless tier only - never by a page, which has no
+ * business knowing the pages beside it - so the table is compiled once per program and there
+ * is nothing here for a second translation unit to disagree with.
  */
 
 #include <string.h>
@@ -35,12 +33,15 @@
  * nothing the site holds. */
 #define SITE_SLUG_BYTES 64u
 
-/* One page: what the row says, where it lives, who declares it. */
+/* One page: what the row says, where it lives, what it holds, who declares it, and which
+ * heading of the list it sits under. The group comes last because it describes the list
+ * rather than the page: a row that states none is a row shown with no heading over it. */
 typedef struct site_entry {
     const char *label;
     const char *route;
     const char *description;
     cf_node (*page)(cf_ctx *ctx, const site_view *view);
+    const char *group;
 } site_entry;
 
 /*
@@ -49,21 +50,32 @@ typedef struct site_entry {
  * an address reaches, in the order the document walks it.
  */
 static const site_entry site_nav[] = {
-    {"Getting started", SITE_PREFIX "getting-started",
+    {"Introduction", SITE_PREFIX "introduction",
+     "What the library is for, how a frame comes about, and where each header fits.",
+     site_page_introduction, "Get started"},
+    {"Installation", SITE_PREFIX "installation",
      "Three ways to take cform into a build, and the whole program any one of them runs.",
-     site_page_getting_started},
-    {"Concepts", SITE_PREFIX "concepts",
-     "How a page is written: what you describe, what survives between frames, and the rules that "
-     "bite.",
-     site_page_concepts},
-    {"API reference", SITE_PREFIX "api",
-     "Every public function, by layer, with the contract one line long.", site_page_api},
-    {"Status", SITE_PREFIX "status",
-     "How the layout is scored, what runs on every push, and the limits you will meet.",
-     site_page_status},
-    {"Releases", SITE_PREFIX "releases",
-     "Where to get a version, what its number promises your code, and what the archive holds.",
-     site_page_releases},
+     site_page_installation, "Get started"},
+    {"Button", SITE_PREFIX "button", "A control that does one thing when it is pressed.",
+     site_page_button, "Components"},
+    {"Label", SITE_PREFIX "label", "One line of text, at one size in one tone.", site_page_label,
+     "Components"},
+    {"Checkbox", SITE_PREFIX "checkbox",
+     "A box that is on or off, with the answer kept in a bit "
+     "the build owns.",
+     site_page_checkbox, "Components"},
+    {"Field", SITE_PREFIX "field", "A box whose bytes a person types, edits and copies.",
+     site_page_field, "Components"},
+    {"Image", SITE_PREFIX "image",
+     "A texture the backend uploaded, drawn into a box the layout "
+     "placed.",
+     site_page_image, "Components"},
+    {"List", SITE_PREFIX "list",
+     "A run of rows of one height, with only the visible ones "
+     "declared.",
+     site_page_list, "Components"},
+    {"Scroller", SITE_PREFIX "scroller", "A viewport that walks the boxes it holds.",
+     site_page_scroller, "Components"},
 };
 
 #define SITE_NAV_COUNT (uint32_t)(sizeof site_nav / sizeof site_nav[0])

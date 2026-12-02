@@ -183,11 +183,15 @@ cf_add_layer_test(site_headless unit/site_headless.c
     cf_app cf_widget cf_theme cf_backend_headless cf_base)
 
 target_sources(site_headless PRIVATE
-    "${CMAKE_SOURCE_DIR}/examples/site/page_getting_started.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_concepts.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_api.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_status.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_releases.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_introduction.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_installation.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_button.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_label.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_checkbox.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_field.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_image.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_list.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_scroller.c"
     "${CMAKE_SOURCE_DIR}/src/backend/sdl/web_nav_none.c")
 
 target_include_directories(site_headless PRIVATE "${CMAKE_SOURCE_DIR}/examples/site")

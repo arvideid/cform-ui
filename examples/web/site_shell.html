@@ -114,25 +114,41 @@
          */
         (function () {
             var routes = {
-                '/docs/getting-started': {
-                    title: 'Getting started',
+                '/docs/introduction': {
+                    title: 'Introduction',
+                    text: 'What the library is for, how a frame comes about, and where each header fits.'
+                },
+                '/docs/installation': {
+                    title: 'Installation',
                     text: 'Three ways to take cform into a build, and the whole program any one of them runs.'
                 },
-                '/docs/concepts': {
-                    title: 'Concepts',
-                    text: 'How a page is written: what you describe, what survives between frames, and the rules that bite.'
+                '/docs/button': {
+                    title: 'Button',
+                    text: 'A control that does one thing when it is pressed.'
                 },
-                '/docs/api': {
-                    title: 'API reference',
-                    text: 'Every public function, by layer, with the contract one line long.'
+                '/docs/label': {
+                    title: 'Label',
+                    text: 'One line of text, at one size in one tone.'
                 },
-                '/docs/status': {
-                    title: 'Status',
-                    text: 'How the layout is scored, what runs on every push, and the limits you will meet.'
+                '/docs/checkbox': {
+                    title: 'Checkbox',
+                    text: 'A box that is on or off, with the answer kept in a bit the build owns.'
                 },
-                '/docs/releases': {
-                    title: 'Releases',
-                    text: 'Where to get a version, what its number promises your code, and what the archive holds.'
+                '/docs/field': {
+                    title: 'Field',
+                    text: 'A box whose bytes a person types, edits and copies.'
+                },
+                '/docs/image': {
+                    title: 'Image',
+                    text: 'A texture the backend uploaded, drawn into a box the layout placed.'
+                },
+                '/docs/list': {
+                    title: 'List',
+                    text: 'A run of rows of one height, with only the visible ones declared.'
+                },
+                '/docs/scroller': {
+                    title: 'Scroller',
+                    text: 'A viewport that walks the boxes it holds.'
                 }
             };
 

@@ -1,5 +1,5 @@
 /*
- * Getting started: the three ways this library arrives in a build, and the whole
+ * Installation: the three ways this library arrives in a build, and the whole
  * program any one of them runs.
  *
  * The commands are the ones README's quickstart states and the ones the release
@@ -92,7 +92,7 @@ static const char *const program[] = {
     "}",
 };
 
-cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view) {
+cf_node site_page_installation(cf_ctx *ctx, const site_view *view) {
     /* Each panel states the route it belongs to, so the tab labels and the code
      * cannot drift apart: a reader who opens "Installed" and sees a fetchContent
      * line has found the bug without being told about it. */
@@ -137,6 +137,7 @@ cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view) {
     const cf_node ways_out[] = {
         site_link(ctx, view, "to-readme", "The README quickstart", SITE_BLOB "README.md"),
         site_link(ctx, view, "to-gallery", "The gallery in a tab", SITE_GALLERY),
+        site_link(ctx, view, "to-releases", "Published versions", SITE_RELEASES),
     };
 
     const cf_node blocks[] = {
@@ -145,7 +146,7 @@ cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view) {
         site_strip(ctx, ways_out, SITE_COUNT(ways_out)),
     };
 
-    return site_page(ctx, view, "Getting started", "getting-started",
+    return site_page(ctx, view, "Installation", "installation",
                      "CMake 3.25 or newer, a C17 compiler, and one of three ways to put the "
                      "library in your build.",
                      blocks, SITE_COUNT(blocks));

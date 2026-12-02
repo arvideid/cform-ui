@@ -5,7 +5,7 @@ The tree keeps no CHANGELOG.md: the tags and the Conventional Commits between
 them are the source, and a committed rendering of them is build output that
 rots the day someone amends a message. This generates the two things a release
 needs at the moment it is published - the body of the GitHub Release, and the
-JSON a /releases page and any outside tool reads.
+JSON the published releases page and any outside tool reads.
 
 Run it
     python3 tools/release_notes.py --tag v0.2.0 \
@@ -33,14 +33,14 @@ import subprocess
 import sys
 
 # Where each number a release note cannot restate is kept, so a record that moved can be
-# traced to the file that now holds it. The conformance score and the versioning contract live
-# in the documentation site's pages, because that is the one copy of the prose; the slot
-# contract lives in the header a driver is written against.
+# traced to the file that now holds it. The conformance score lives with the cases it scores,
+# the versioning contract with the header that states the number, and the slot contract with
+# the header a driver is written against.
 RECORDS = {
-    "examples/site/page_status.c": "the conformance score",
+    "tests/conformance/yoga_cases.c": "the conformance cases",
     "docs/bench.md": "the bench numbers",
     "include/cf/backend.h": "the backend slot contract",
-    "examples/site/page_releases.c": "the versioning contract",
+    "include/cf/version.h": "the versioning contract",
 }
 
 # The type set the commit convention uses, in the order a reader wants them:

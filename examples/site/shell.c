@@ -39,16 +39,20 @@
 /*
  * The arena one frame's page is cut from.
  *
- * The shell's own number is a megabyte, which is what a window of buttons and labels
- * needs. This site's biggest page is the API reference: it declares a node for every
- * public symbol and a panel line for every declaration, so a frame of it is cut from the
- * styles, the measured runs and the commands of a thousand-odd boxes. A frame whose
- * scratch runs out is refused rather than half drawn, and a refused frame paints nothing -
- * the reader would get a page that stops moving under the wheel. Two megabytes is what that
- * page measures at, and the site's headless tier fails the day a page needs more than the
- * driver stated here.
+ * The shell's own number, because a documentation page is a column of boxes: the list down
+ * the left, the panels a component page quotes, the rows of one table. A frame whose scratch
+ * runs out is refused rather than half drawn, and a refused frame paints nothing - the reader
+ * would get a page that stops moving under the wheel. The site's headless tier states the same
+ * number and fails the day a page needs more of it, which is what keeps this from being a
+ * guess nobody checks.
  */
-#define SITE_FRAME_BYTES (2048u * 1024u)
+#define SITE_FRAME_BYTES (1024u * 1024u)
+
+/* The picture an Image page shows. Generated in the driver rather than fetched, because the
+ * repository keeps no binary it can regenerate, and a page cannot upload one: a texture is a
+ * device's number, and nothing above the backend is allowed to hold it. */
+#define CHECKER_SIDE 8u
+#define IMAGE_SIDE 48.0f
 
 /* The addresses the masthead points at are in pages.h, beside the pages that point at
  * the same places: leaving this document is the driver's business, but the address is
@@ -158,10 +162,9 @@ static void route_key(cf_event *event, void *user_data) {
  * the receipt. Typing an address and pasting a link arrive here because they bring a new
  * page with them. A route the tab changed under a page already running arrives on the next
  * frame this builds, and the idle rule can leave that frame a while away: pressing Back
- * without touching the canvas keeps the page that was there, which is the gap the
- * back-button row on the site's status page keeps. The test is against what this shell already
- * holds, which is what stops a write and a read of the same route from turning one
- * navigation into two rebuilds.
+ * without touching the canvas keeps the page that was there. The test is against what
+ * this shell already holds, which is what stops a write and a read of the same route
+ * from turning one navigation into two rebuilds.
  *
  * A build with no browser reads nothing and keeps what it has, so a native window stays
  * on the keyboard route and this line costs it a call that answers false. It is handed
@@ -235,6 +238,18 @@ static void bind_view(site_view *view) {
 static void close_view(site_view *view) {
     for (uint32_t i = 0u; i < SITE_FACE_COUNT; ++i) {
         cf_font_sdl_close(&view->fonts[i]);
+    }
+}
+
+/* The mark the Image page draws: a checker, because a flat square cannot show that a texture
+ * was mapped into the box rather than filled behind it. */
+static void fill_checker(uint8_t *pixels) {
+    for (uint32_t i = 0u; i < CHECKER_SIDE * CHECKER_SIDE; ++i) {
+        uint8_t *pixel = &pixels[i * 4u];
+
+        pixel[0] = pixel[1] = pixel[2] =
+            ((i / CHECKER_SIDE + i % CHECKER_SIDE) & 1u) != 0u ? 150u : 60u;
+        pixel[3] = 255u;
     }
 }
 
@@ -327,6 +342,21 @@ int main(int argc, char **argv) {
 
     const cf_clipboard clipboard = cf_clipboard_sdl();
 
+    /* One upload for the whole run, handed to every frame through the table of values: the
+     * Image page says where the picture goes and never that a device exists. A build whose
+     * backend cannot issue a texture leaves the field unset, and the page says so. */
+    uint8_t checker[CHECKER_SIDE * CHECKER_SIDE * 4u];
+    cf_image_content logo = {0};
+
+    if (backend.create_texture != NULL) {
+        fill_checker(checker);
+        logo = (cf_image_content){.texture = backend.create_texture(backend.user_data, CHECKER_SIDE,
+                                                                    CHECKER_SIDE, checker),
+                                  .width = IMAGE_SIDE,
+                                  .height = IMAGE_SIDE};
+        view.image = logo.texture != 0u ? &logo : NULL;
+    }
+
     cf_app_run(&(cf_app_config){.build = build,
                                 .build_user_data = &view,
                                 .backend = backend,
@@ -337,7 +367,12 @@ int main(int argc, char **argv) {
 
     /* The run is over, so the faces the driver opened are its own to hand back, and
      * they go before the window: a font belongs to the platform, and the teardown
-     * may be the thing that stops it. */
+     * may be the thing that stops it. The texture goes in the same order, because no
+     * frame can name it once the loop has ended. */
+    if (logo.texture != 0u && backend.release_texture != NULL) {
+        backend.release_texture(backend.user_data, logo.texture);
+    }
+
     close_view(&view);
 
     if (backend.destroy != NULL) {

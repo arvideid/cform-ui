@@ -20,9 +20,10 @@ Five rules, each printed as a sentence a stranger can act on:
                  repository path a page links to is still in the tree
   the coverage   every public header is named by at least one piece of prose
   the mirror     every page the text mirror links to is one the deploy publishes
-  the pages      the site's prose agrees with the headers it lists, its route table
-                 agrees with its navigation table, and no page states a colour,
-                 a length or a radius that tokens.h has not been asked to own
+  the pages      the site's prose agrees with the headers it lists, its route table agrees
+                 with its navigation table, one component page is written for every control
+                 the widget layer exports, and no page states a colour, a length or a radius
+                 that tokens.h has not been asked to own
 """
 
 # the one header parser; a second opinion on what a header exports is drift
@@ -39,7 +40,7 @@ INCLUDE = ROOT / "include" / "cf"
 DOCS = ROOT / "docs"
 SITE = ROOT / "examples" / "site"
 SHELL = ROOT / "examples" / "web" / "site_shell.html"
-API_PAGE = SITE / "page_api.c"
+WIDGETS = INCLUDE / "widget.h"
 NAV = SITE / "nav.h"
 RELEASE_JOB = ROOT / ".github" / "workflows" / "release.yml"
 PAGES_TOOL = ROOT / "tools" / "site_pages.py"
@@ -286,47 +287,58 @@ def check_pages():
 TABLE_ROW = re.compile(r'"((?:cf_[a-z0-9_]+)|(?:CF_[A-Z0-9_]+))"')
 
 
-def surface_names():
-    """(what a header exports as a callable, every name a header states at all).
+def stated_names():
+    """Every name a public header states at all.
 
-    Both halves come from the parser the version gate uses, so the page cannot pass a
-    drift check by disagreeing with the check that guards the version. A type's name is
-    not a function, and a regex broad enough to catch `cf_node (*fn)(void)` catches it
-    too - which would report half the API as missing from the page that is supposed to
-    be the API's mirror.
+    Read with the parser the version gate uses, so a page cannot pass a drift check by
+    disagreeing with the check that guards the version.
     """
-    callables = set()
     stated = set()
 
     for header in sorted(INCLUDE.glob("*.h")):
-        for kind, name, _ in api_surface.surface_of(header):
-            stated.add(name)
-            if kind in ("func", "macro-fn"):
-                callables.add(name)
+        stated |= {name for _, name, _ in api_surface.surface_of(header)}
 
-    return callables, stated
+    return stated
 
 
-def check_api_page():
-    """The API page is a rendering of the headers, so it has to agree both ways."""
-    if not API_PAGE.exists():
-        fail("examples/site/page_api.c",
-             "the page the drift check exists for is not here")
+def check_widget_pages():
+    """The component pages are the widget layer's reference, so they agree both ways.
+
+    The site used to carry one table of every exported symbol, and this check compared that
+    table with the headers. The table is gone and the two ways it could be wrong are not: a
+    page that names a function no header states is read as fact by the person it misleads, and
+    a control the layer exports with no page is one a reader is never told exists. The second
+    half is keyed on the file rather than on any prose, because a component page is named for
+    the function it documents. A type's name is not a control, and a scan broad enough to catch
+    `cf_node (*fn)(void)` takes it too - which would ask for a page for every struct in the API.
+    """
+    pages = sorted(SITE.glob("page_*.c"))
+
+    if not pages:
+        fail("examples/site", "no page to read the widget layer's reference from")
         return
 
-    listed = set(TABLE_ROW.findall(API_PAGE.read_text(encoding="utf-8")))
-    callables, stated = surface_names()
+    stated = stated_names()
+    widgets = {name for kind, name, _ in api_surface.surface_of(WIDGETS)
+               if kind in ("func", "macro-fn")}
 
-    missing = sorted(name for name in callables if name not in listed)
-    stale = sorted(name for name in listed if name not in stated)
+    for name in sorted(widgets):
+        page = SITE / f"page_{name[3:] if name.startswith('cf_') else name}.c"
 
-    for name in missing:
-        fail("examples/site/page_api.c", f"{name} is exported by a header and the page "
-             "does not name it")
+        if not page.exists():
+            fail("include/cf/widget.h", f"{name} is a control the layer exports and no page is "
+                 "written for it")
+            continue
 
-    for name in stale:
-        fail("examples/site/page_api.c", f"the page lists {name}, which no header states "
-             "any more")
+        if not re.search(rf"\b{re.escape(name)}\b", page.read_text(encoding="utf-8")):
+            fail(f"{page.relative_to(ROOT)}", f"{name} is exported by widget.h and the page "
+                 "named for it never states it")
+
+    for path in pages:
+        for name in TABLE_ROW.findall(path.read_text(encoding="utf-8")):
+            if name not in stated:
+                fail(f"{path.relative_to(ROOT)}", f"names {name}, which no header states any "
+                     "more")
 
 
 def check_routes():
@@ -424,7 +436,7 @@ def main():
     check_blob_links()
     check_headers(slots)
     check_pages()
-    check_api_page()
+    check_widget_pages()
     check_routes()
     check_mirror()
 
@@ -441,7 +453,7 @@ def main():
     print(f"docs drift: clear - a backend fills {NUMBER_WORD.get(len(slots), len(slots))} slots, "
           f"the contract is at "
           f"ABI {abi}, every document link lands, every mirrored page is published, every "
-          "header is named, and no page "
+          "header is named, every control has a page, and no page "
           "states a value tokens.h does not own")
     return 0
 

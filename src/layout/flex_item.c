@@ -245,7 +245,7 @@ uint32_t build_items(const flex_context *f, flex_item *items, uint32_t capacity)
  * nested boxes measured 17 ms at this commit and 583 ms with the wider rule. What the
  * limit leaves open is a nested container shrunk below the width its own pass measured
  * at, which reports the shorter height; a cache keyed on the second measure is what
- * would close it, and the site's status page keeps that row. */
+ * would close it. */
 void remeasure_item_cross(const flex_context *f, flex_item *items, uint32_t count) {
     const cf_measure_fn *callbacks = f->ctx->tree->measures;
 

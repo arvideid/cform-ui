@@ -20,10 +20,10 @@
  * covered.
  *
  * The list stands beside the prose and not in a row of chips above it because a list of
- * words a reader chooses between lines up, and the same words in a line make a crowd. One
- * flat list is the whole navigation: five chapters fit down the left of a document without
- * being filed anywhere, and a page the reader has to be told where to look for is a page
- * they will not find.
+ * words a reader chooses between lines up, and the same words in a line make a crowd. The
+ * list is the navigation table with a heading over each group: nine pages are two kinds of
+ * thing to read, and a reader looking for one control should not have to walk the prose
+ * about the library to find it.
  *
  * The list keeps its place while the prose walks past it. There is no `sticky` to ask the
  * engine for, and a frame being declared has no measurements of its own to read - only the
@@ -55,10 +55,11 @@
 #define SITE_PAGE_KEY "page"
 
 /*
- * The chapters to choose from, down the left of the document.
+ * The pages to choose from, down the left of the document.
  *
- * The whole table is the list: five rows, in the order a reader wants them, and which one
- * is showing is asked of the table rather than repeated here.
+ * The whole table is the list, in the order a reader wants it, with one heading printed
+ * before the first row of each group and which one is showing asked of the table rather
+ * than repeated here.
  *
  * The list keeps its measure and the prose gives up its own: a column that shrank beside a
  * paragraph would be a table of contents with words on two lines each. The measure is capped
@@ -74,12 +75,31 @@
  */
 static inline cf_node site_sidebar(cf_ctx *ctx, const site_view *view, const site_entry *current,
                                    cf_on_press go_to) {
-    cf_node items[SITE_NAV_COUNT];
+    /* A heading is printed only where the group changes, so the most the list can carry is
+     * one before every row. The slots come from the frame rather than the stack for the same
+     * reason a panel's rows do: the block is as long as the table is. */
+    cf_node *items = cf_frame_alloc(ctx, (size_t)(2u * SITE_NAV_COUNT) * sizeof *items);
+
+    if (items == NULL) {
+        return (cf_node){.style = cf_style_default()};
+    }
+
+    uint32_t count = 0u;
+    const char *group = NULL;
 
     for (uint32_t i = 0u; i < SITE_NAV_COUNT; ++i) {
         const site_entry *entry = site_entry_at(i);
-        items[i] = site_row_button(ctx, view, entry->route, entry->label, entry == current, true,
-                                   go_to, (void *)entry);
+
+        if (entry->group != NULL && (group == NULL || strcmp(group, entry->group) != 0)) {
+            group = entry->group;
+
+            cf_node heading = site_text(ctx, view, SITE_FACE_PROSE, view->aside, group);
+            heading.style.padding.top = CF_PT(SIDEBAR_ROW_GAP);
+            items[count++] = heading;
+        }
+
+        items[count++] = site_row_button(ctx, view, entry->route, entry->label, entry == current,
+                                         true, go_to, (void *)entry);
     }
 
     cf_style rail = cf_style_default();
@@ -90,7 +110,7 @@ static inline cf_node site_sidebar(cf_ctx *ctx, const site_view *view, const sit
     rail.flex_shrink = 0.0f;
     rail.align_items = CF_ALIGN_STRETCH;
 
-    cf_node nav = cf_col(ctx, rail, items, SITE_NAV_COUNT);
+    cf_node nav = cf_col(ctx, rail, items, count);
     /* Read after the row is built, and asked of the same keyed block the scroller keeps its
      * offset in: the wheel writes it between frames, and this is the only frame that can use
      * it. A resting page has nothing to undo. */
@@ -195,10 +215,12 @@ static inline void site_bar_wheel(cf_event *event, void *user_data) {
  * The top of the document: what the site is, what the build was made from, and where
  * the source lives.
  *
- * The version is a link rather than a label, because the number a reader cannot look
- * up is a number they cannot act on, and the number is the header's own - a masthead
- * that lies about it is a build nobody shipped. Every chapter is in the list beside this
- * column, so the one way out is all that stands next to the name.
+ * The version is a chip and not a link. The number is the header's own, so it says something
+ * true about the window the reader is looking at - which is the whole of what it is for. A
+ * press that changed the page to a list of versions was a press that left the page the reader
+ * was reading, and the versions they want are the deployed ones rather than the ones this
+ * binary knows about: the Installation chapter links to that list, where a reader goes on
+ * purpose rather than by losing their place. The way out of the document stays the source.
  *
  * Both ends wrap, because this is the one row on the page that cannot be given more
  * room by asking for a wider window: a phone gets the source under the name rather than
@@ -221,7 +243,7 @@ static inline cf_node site_masthead(cf_ctx *ctx, const site_view *view) {
 
     const cf_node leading[] = {
         site_text(ctx, view, SITE_FACE_HEAD, view->prose, "cform"),
-        site_link(ctx, view, "version", "v" CF_VERSION_STRING, SITE_RELEASES),
+        site_chip(ctx, view, "v" CF_VERSION_STRING),
     };
 
     return cf_row(ctx, line,
@@ -235,9 +257,13 @@ static inline cf_node site_masthead(cf_ctx *ctx, const site_view *view) {
  *
  * It wears the page's own tone so the hairline under it is the only line between the site's
  * name and its prose, and it refuses to shrink so a short window takes the pane down with it
- * rather than cutting the row. The words inside are capped and centred by the same measure
- * the document below is, which is what makes the name line up with the prose under it instead
- * of standing in a column of its own.
+ * rather than cutting the row.
+ *
+ * The page's padding belongs inside the cap rather than on the strip. The two boxes have to be
+ * built the same way for their words to start on the same edge: the document caps its sheet at
+ * `SHELL_WIDTH` and then pads inside that, so a bar that padded the strip and capped what was
+ * left reached the same centring with a measure `2 * DOC_PADDING` narrower - and stood its name
+ * a page-padding to the left of the list under it in every window wide enough to hit the cap.
  */
 static inline cf_node site_bar(cf_ctx *ctx, const site_view *view) {
     cf_style strip = cf_style_default();
@@ -246,14 +272,14 @@ static inline cf_node site_bar(cf_ctx *ctx, const site_view *view) {
     strip.background = view->surface.background;
     strip.border.bottom = CF_PT(CHIP_EDGE);
     strip.border_color = view->edge;
-    strip.padding.left = CF_PT(DOC_PADDING);
     strip.padding.top = CF_PT(BAR_PAD);
-    strip.padding.right = CF_PT(DOC_PADDING);
     strip.padding.bottom = CF_PT(BAR_PAD);
 
     cf_style cap = cf_style_default();
     cap.width = CF_PERCENT(100.0f);
     cap.max_width = CF_PT(SHELL_WIDTH);
+    cap.padding.left = CF_PT(DOC_PADDING);
+    cap.padding.right = CF_PT(DOC_PADDING);
     cap.margin.left = CF_AUTO;
     cap.margin.right = CF_AUTO;
 
@@ -268,7 +294,7 @@ static inline cf_node site_bar(cf_ctx *ctx, const site_view *view) {
 /*
  * One end of the pager, in words.
  *
- * "Previous: Concepts" is what the box says and what a reader who never sees the
+ * "previous: Installation" is what the box says and what a reader who never sees the
  * drawing hears. An arrow would be shorter, and it would be a glyph neither of the two
  * faces here is obliged to carry and a label no semantic tree can name.
  */

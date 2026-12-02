@@ -48,7 +48,7 @@
 /* The frame arena the driver states in shell.c. Measured here rather than left to a
  * default because a page whose declaration does not fit the arena is refused, and a tier
  * running on a smaller arena would be judging frames that were never laid out. */
-#define FRAME_BYTES (2048u * 1024u)
+#define FRAME_BYTES (1024u * 1024u)
 #define STORE_BYTES (256u * 1024u)
 #define SEMANTIC_BYTES (128u * 1024u)
 
@@ -315,7 +315,7 @@ static cf_scroll *document_scroll(void) {
 
 /*
  * Whether a command is a line of the list: the row's words exactly, painted on the left of
- * the document, where the list lives and prose does not. The page's own H1 reads "Concepts"
+ * the document, where the list lives and prose does not. The page's own H1 reads "Button"
  * as well as the row does, and only one of the two is something a reader presses.
  */
 static bool is_list_line(const cf_command *command, const char *label) {
@@ -566,7 +566,7 @@ static void a_build_with_no_browser_answers_no_route(void) {
 
     /* Neither call has anything to do. The assertion is that they return, and that a
      * route survives unwritten in the reader's memory rather than being half-filled. */
-    cf_web_write_hash("/docs/api");
+    cf_web_write_hash(SITE_PREFIX "introduction");
     cf_web_open_url("https://example.com/");
     CF_CHECK(true, "a write and an open with no browser are nothing to do");
 }
@@ -599,8 +599,8 @@ static void every_page_paints_at_every_surface(void) {
 /* A tab block keeps what the reader opened, in the state the context keys by the
  * block's name: the claim `blocks.h` makes about itself, proved by clicking. */
 static void a_tab_the_reader_opened_survives_the_next_frame(void) {
-    showing = site_entry_for_route(SITE_PREFIX "getting-started");
-    CF_CHECK(showing != NULL, "the getting-started row exists");
+    showing = site_entry_for_route(SITE_PREFIX "installation");
+    CF_CHECK(showing != NULL, "the installation row exists");
     if (showing == NULL) {
         return;
     }
@@ -652,7 +652,7 @@ static void a_tab_the_reader_opened_survives_the_next_frame(void) {
  */
 static bool press_row(const site_entry *entry) {
     /* Every candidate is read out of one stream before any of them is pressed: a page's own
-     * H1 reads "Getting started" as well as the row does, and a press rebuilds the stream
+     * H1 reads "Installation" as well as the row does, and a press rebuilds the stream
      * these indices came from. */
     cf_point spots[8];
     uint32_t found = 0u;
@@ -662,7 +662,7 @@ static bool press_row(const site_entry *entry) {
         const size_t length = strlen(entry->label);
 
         /* Exactly the row's words, not a line that starts with them: the pager ends the
-         * document with "previous: Concepts", which is a sentence about a page rather
+         * document with "previous: Introduction", which is a sentence about a page rather
          * than the row that is one. */
         if (command.kind != CF_COMMAND_TEXT || command.text.length != (uint32_t)length ||
             strncmp(command.text.chars, entry->label, length) != 0 ||
@@ -735,7 +735,7 @@ static void the_list_down_the_left_holds_the_table_and_nothing_else(void) {
 static void the_list_stays_while_the_document_walks(void) {
     /* The longest page in the table, so a walk of eight notches cannot run out of document
      * and answer "it never moved" because it had nowhere left to go. */
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     start(surfaces[0]);
 
     bool seen = false;
@@ -764,7 +764,7 @@ static void the_list_stays_while_the_document_walks(void) {
  * page moves under it.
  */
 static void the_bar_stands_while_the_document_walks(void) {
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     start(surfaces[0]);
 
     bool seen = false;
@@ -797,6 +797,121 @@ static void the_bar_stands_while_the_document_walks(void) {
 }
 
 /*
+ * What a box called `words` offers the tree: whether anything can be done to it, and whether
+ * the page named it at all. `name` is the field the walk hands a bridge - the words the build
+ * stated, or the words of the label a control carries - so one comparison covers a run of prose
+ * and a button alike, which is what lets one case ask about both.
+ */
+typedef struct site_asking {
+    const char *words;
+    uint32_t named;
+    bool actionable;
+} site_asking;
+
+static void watch_asking(const cf_semantic *node, void *user_data) {
+    site_asking *const asking = user_data;
+    const size_t length = strlen(asking->words);
+
+    if (node->name.length != (uint32_t)length ||
+        strncmp(node->name.chars, asking->words, length) != 0) {
+        return;
+    }
+
+    asking->named++;
+
+    if ((node->actions & ((uint32_t)CF_SEMANTIC_ACTIVATE | (uint32_t)CF_SEMANTIC_SET_VALUE)) !=
+        0u) {
+        asking->actionable = true;
+    }
+}
+
+static site_asking asking_about(const char *words) {
+    site_asking asking = {.words = words, .named = 0u, .actionable = false};
+
+    cf_semantic_visit(&session, watch_asking, &asking);
+
+    return asking;
+}
+
+/* The left edge of the tightest box stroked around a line, which is where a reader says the
+ * column starts - the row's words sit inside its own padding, so the text is not the edge. */
+static float box_edge_around(cf_rect line) {
+    float edge = line.x;
+    float narrowest = line.width;
+    bool first = true;
+
+    for (uint32_t i = 0u; i < recorded_count; ++i) {
+        const cf_command command = recorded[i];
+
+        if (command.kind != CF_COMMAND_BORDER || command.rect.x > line.x ||
+            command.rect.y > line.y || command.rect.x + command.rect.width < line.x + line.width ||
+            command.rect.y + command.rect.height < line.y + line.height) {
+            continue;
+        }
+
+        if (first || command.rect.width < narrowest) {
+            edge = command.rect.x;
+            narrowest = command.rect.width;
+            first = false;
+        }
+    }
+
+    return edge;
+}
+
+/*
+ * The edge the bar and the list share.
+ *
+ * The name across the top and the rows down the left are the start of one column, and the only
+ * thing keeping them so is that both boxes are capped at the same measure and padded inside it.
+ * A bar that padded its strip instead reached the same centring with a narrower measure and
+ * stood its words a page's padding to the left of the list - which showed up only in a window
+ * wide enough to hit the cap, since a phone gives both boxes the whole line and they agree for
+ * the other reason. That is why this is judged at the widest surface.
+ */
+static void the_bar_and_the_list_start_on_one_edge(void) {
+    showing = site_entry_at(0u);
+    start(surfaces[0]);
+
+    bool named = false;
+    const cf_rect word = text_rect("cform", &named);
+    CF_CHECK(named, "the bar states what site this is");
+
+    bool listed = false;
+    const cf_rect row = list_rect(site_entry_at(1u)->label, &listed);
+    CF_CHECK(listed, "and the list paints a row beside the prose");
+
+    if (named && listed) {
+        CF_NEAR(box_edge_around(row), word.x);
+    }
+
+    end();
+}
+
+/*
+ * The number in the bar, seen from the tree rather than from the pixel it moved by.
+ *
+ * The version says what the build was made from and nothing else: a reader who wants the other
+ * versions goes to the deployed list, which the Installation chapter links to, not to a page
+ * that swapped the one they were reading. The source link is asked about in the same breath,
+ * because a case proving the chip does nothing would also pass on a bar where nothing did.
+ */
+static void the_version_states_the_build_and_offers_no_press(void) {
+    showing = site_entry_at(0u);
+    start(surfaces[0]);
+
+    const site_asking version = asking_about("v" CF_VERSION_STRING);
+    const site_asking source = asking_about("GitHub");
+
+    CF_CHECK(version.named > 0u, "the bar names the version the build was made from");
+    CF_CHECK(!version.actionable, "and asks the reader to do nothing with it");
+    CF_CHECK(source.named > 0u && source.actionable,
+             "while the box beside it that leaves the page can be acted on");
+
+    end();
+}
+
+/*
  * A row of the list the reader is not on is a word on the page and nothing else until it is
  * given a shape. The chosen row is marked by the well under it; the rest have to say they can
  * be pressed without competing with the one that is. Judged as the stroke a box arrives with,
@@ -821,9 +936,9 @@ static void an_unchosen_row_shows_a_shape_to_press(void) {
  * what the driver then writes - a hash, a window's route - is the shell's own business.
  */
 static void a_row_in_the_list_names_the_page_it_holds(void) {
-    const site_entry *target = site_entry_for_route(SITE_PREFIX "concepts");
+    const site_entry *target = site_entry_for_route(SITE_PREFIX "field");
 
-    CF_CHECK(target != NULL, "the concepts row is in the table");
+    CF_CHECK(target != NULL, "the field row is in the table");
 
     if (target == NULL) {
         return;
@@ -859,7 +974,7 @@ static void a_row_in_the_list_names_the_page_it_holds(void) {
 static void a_wheel_walks_the_document_wherever_it_lands(void) {
     /* The longest page in the table, so a walk of two notches cannot run into its end and
      * answer zero for the wrong reason. */
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     start(surfaces[0]);
 
     CF_CHECK(document_scroll() != NULL, "the document is in a scroller the state can find");
@@ -878,7 +993,7 @@ static void a_wheel_walks_the_document_wherever_it_lands(void) {
 
     /* The same notch over prose, which is where a reader's hand actually rests. */
     bool found = false;
-    const cf_rect lede = text_rect("Every exported function", &found);
+    const cf_rect lede = text_rect("A C UI framework that declares", &found);
     CF_CHECK(found, "the page's opening line is painted");
 
     if (found) {
@@ -901,17 +1016,17 @@ static void a_wheel_walks_the_document_wherever_it_lands(void) {
  * one that fails the day somebody strips the scroller's role to settle a colour.
  */
 static void a_tab_past_the_fold_moves_the_page(void) {
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     start(surfaces[0]);
 
-    CF_CHECK(!text_in_view("The headers themselves"),
+    CF_CHECK(!text_in_view("The source of this site"),
              "the page's last control starts below what the window shows");
 
     bool reached = false;
 
     for (uint32_t n = 0u; n < TAB_WALK && !reached; ++n) {
         step((cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_TAB});
-        reached = text_in_view("The headers themselves");
+        reached = text_in_view("The source of this site");
     }
 
     const cf_scroll *held = document_scroll();
@@ -937,7 +1052,7 @@ static void an_address_naming_a_section_walks_the_page_to_it(void) {
     /* The address decides both halves of where the reader is, so it is asked of the table whole:
      * a fragment that were read as part of the page would name no row at all, and the reader
      * would be sent to the first page in the table instead of the one they linked to. */
-    showing = site_entry_for_route(SITE_PREFIX "api#backend");
+    showing = site_entry_for_route(SITE_PREFIX "introduction#headers");
     CF_CHECK(showing != NULL, "a section is a place in a page, not a page of its own");
 
     if (showing == NULL) {
@@ -946,10 +1061,10 @@ static void an_address_naming_a_section_walks_the_page_to_it(void) {
         return;
     }
 
-    address = SITE_PREFIX "api#backend";
+    address = SITE_PREFIX "introduction#headers";
     start(surfaces[0]);
 
-    CF_CHECK(!text_in_view("Backends"), "the heading the address names starts below the fold");
+    CF_CHECK(!text_in_view("The headers"), "the heading the address names starts below the fold");
 
     frame();
 
@@ -962,7 +1077,7 @@ static void an_address_naming_a_section_walks_the_page_to_it(void) {
 
     CF_CHECK(held != NULL && held->offset > 0.0f,
              "the document walked to the section it was named");
-    CF_CHECK(text_in_view("Backends"), "and the heading is where the window can read it");
+    CF_CHECK(text_in_view("The headers"), "and the heading is where the window can read it");
     CF_CHECK(!cf_frame_requested(&session),
              "and it stops there: an address already walked asks for no more frames");
 
@@ -989,8 +1104,8 @@ static void an_address_naming_a_section_walks_the_page_to_it(void) {
  * dead link is the one thing a reader can type into a bar.
  */
 static void an_address_naming_no_section_leaves_the_page_alone(void) {
-    showing = site_entry_for_route(SITE_PREFIX "api");
-    address = SITE_PREFIX "api#nowhere";
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
+    address = SITE_PREFIX "introduction#nowhere";
     start(surfaces[0]);
 
     CF_CHECK(cf_frame_requested(&session), "a heading not yet declared is worth one more frame");
@@ -1016,12 +1131,12 @@ static void an_address_names_a_section_only_past_its_hash(void) {
     char slug[SITE_SLUG_BYTES];
 
     CF_CHECK(!site_section_of(NULL, slug, sizeof slug), "no address names no section");
-    CF_CHECK(!site_section_of(SITE_PREFIX "api", slug, sizeof slug),
+    CF_CHECK(!site_section_of(SITE_PREFIX "introduction", slug, sizeof slug),
              "a bare route is a page rather than a place in one");
-    CF_CHECK(!site_section_of(SITE_PREFIX "api#", slug, sizeof slug),
+    CF_CHECK(!site_section_of(SITE_PREFIX "introduction#", slug, sizeof slug),
              "a hash with nothing after it names nothing");
-    CF_CHECK(site_section_of(SITE_PREFIX "api#base", slug, sizeof slug) &&
-                 strcmp(slug, "base") == 0,
+    CF_CHECK(site_section_of(SITE_PREFIX "introduction#headers", slug, sizeof slug) &&
+                 strcmp(slug, "headers") == 0,
              "the bytes after the hash are the section, in the words the page keyed it with");
     CF_CHECK(!site_section_of(
                  "#/too-long-to-be-any-slug-the-documentation-pages-spell-and-so-it-names-nothing",
@@ -1063,8 +1178,8 @@ static void the_semantic_tree_names_each_page(void) {
     /* That the tree says which boxes act is a claim about the site's own spelling: a
      * row of the list, a tab and a link all declare the list family - a hover well
      * rather than the button family's dark pill - so `list` is the word an actionable
-     * row arrives as, and getting-started has tabs to prove it with. */
-    showing = site_entry_for_route(SITE_PREFIX "getting-started");
+     * row arrives as, and installation has tabs to prove it with. */
+    showing = site_entry_for_route(SITE_PREFIX "installation");
     start(surfaces[0]);
     memset(out, 0, SEMANTIC_BYTES);
     CF_CHECK(cf_semantic_export(&session, out, SEMANTIC_BYTES) && strstr(out, "list") != NULL,
@@ -1082,7 +1197,7 @@ static void the_semantic_tree_names_each_page(void) {
  * has no more to show.
  */
 static void a_page_key_walks_the_document_it_stands_in(void) {
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     /* The phone, because it is the window this page is certainly longer than: a key that
      * pages by the height of its pane needs a pane with a document's worth of prose under
      * it before the distance means anything. */
@@ -1175,15 +1290,16 @@ static void a_press_offers_the_words_it_landed_in(void) {
     view.offer_text = record_offer;
     offered[0] = '\0';
 
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     start(surfaces[0]);
 
-    CF_CHECK(press_line("Every exported function"), "the page's opening line is painted");
-    CF_CHECK(strncmp(offered, "Every exported function", 23u) == 0,
+    CF_CHECK(press_line("A C UI framework that declares"), "the page's opening line is painted");
+    CF_CHECK(strncmp(offered, "A C UI framework that declares", 28u) == 0,
              "a press offers the paragraph it landed in rather than the line under it");
     /* The sentence runs past what one line holds, so meeting its last words is the offer
      * being the run a reader meant rather than the run under the pointer. */
-    CF_CHECK(strstr(offered, "state them") != NULL, "and it offers the whole run, not the line");
+    CF_CHECK(strstr(offered, "the drawing follow") != NULL,
+             "and it offers the whole run, not the line");
 
     /* Then the same press far down the page. The boxes a press is answered from are the ones
      * the frame painted, and walking the document moves every one of them, so an offer that
@@ -1193,9 +1309,9 @@ static void a_press_offers_the_words_it_landed_in(void) {
     step((cf_event){.type = CF_EVENT_KEY_DOWN, .key = (uint32_t)CF_KEY_END});
     CF_CHECK(document_scroll() != NULL && document_scroll()->offset > 0.0f,
              "the document has been walked down to its end");
-    CF_CHECK(press_line("The declarations are the headers'"),
-             "the note at the end of the page is painted once the page is there");
-    CF_CHECK(strncmp(offered, "The declarations are the headers'", 33u) == 0,
+    CF_CHECK(press_line("Every header at once"),
+             "the last row of the table is painted once the page is there");
+    CF_CHECK(strncmp(offered, "Every header at once", 20u) == 0,
              "and a press past the fold offers the paragraph it landed in");
 
     /* A press inside a control is the control's: the words a row carries are not a run
@@ -1218,11 +1334,11 @@ static void a_press_offers_the_words_it_landed_in(void) {
  * would copy perfectly and still show a reader nothing.
  */
 static void a_drag_bands_the_words_it_covers(void) {
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     start(surfaces[0]);
 
     bool found = false;
-    const cf_rect line = text_rect("Every exported function", &found);
+    const cf_rect line = text_rect("A C UI framework that declares", &found);
 
     CF_CHECK(found, "the page's opening line is painted");
 
@@ -1252,6 +1368,85 @@ static void a_drag_bands_the_words_it_covers(void) {
 }
 
 /*
+ * A drag that leaves the run it started in.
+ *
+ * Copying is only worth doing when the words are more than one box, so a reader who pulls from
+ * the lede down into the paragraph under it has to get both: the span crosses the block boundary
+ * and the copy says the two lines they were. Both directions are asked, because the bytes each
+ * end of a span covers are not the same bytes when the hand has travelled upward.
+ */
+static void a_drag_crosses_from_one_block_into_the_next(void) {
+    view.offer_text = record_offer;
+    offered[0] = '\0';
+
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
+    start(surfaces[0]);
+
+    bool found = false;
+    const cf_rect lede = text_rect("A C UI framework that declares", &found);
+
+    CF_CHECK(found, "the page's opening line is painted");
+
+    const cf_rect below = text_rect("cform is a UI framework in C17", &found);
+
+    CF_CHECK(found, "and the paragraph under it is painted");
+
+    if (!found) {
+        end();
+        view.offer_text = NULL;
+        return;
+    }
+
+    /* The fake face advances eight points a character, so the two ends of the span are asked
+     * for on a character edge: the hand comes down two characters into the lede and stops at the
+     * word "program" in the paragraph, and every cut below is one those two numbers explain. */
+    const cf_point from = {lede.x + 16.0f, lede.y + lede.height / 2.0f};
+    const cf_point to = {below.x + 272.0f, below.y + below.height / 2.0f};
+
+    step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = from});
+    step((cf_event){.type = CF_EVENT_POINTER_DOWN,
+                    .button = (uint32_t)CF_POINTER_BUTTON_LEFT,
+                    .position = from});
+    step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = to});
+
+    CF_CHECK(bands_painted() >= 2u, "a drag across a block boundary bands both blocks");
+
+    step((cf_event){
+        .type = CF_EVENT_POINTER_UP, .button = (uint32_t)CF_POINTER_BUTTON_LEFT, .position = to});
+
+    CF_CHECK(strstr(offered, "the drawing follow") != NULL,
+             "the copy keeps the first block as far as the hand ran out of it");
+    CF_CHECK(strncmp(offered, "C UI", 4u) == 0,
+             "and starts it where the hand came down, not at the block's first word");
+    CF_CHECK(strstr(offered, "\ncform is a UI framework in C17.") != NULL,
+             "and the block it reached, starting on a line of its own");
+
+    /* Back upward: the press closes inside the paragraph's first line and the hand stops sixteen
+     * characters into the lede, so each end of the span has to be cut somewhere other than where
+     * it was going down. */
+    const cf_point back = {lede.x + 128.0f, from.y};
+
+    offered[0] = '\0';
+    step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = to});
+    step((cf_event){
+        .type = CF_EVENT_POINTER_DOWN, .button = (uint32_t)CF_POINTER_BUTTON_LEFT, .position = to});
+    step((cf_event){.type = CF_EVENT_POINTER_MOVE, .position = back});
+
+    CF_CHECK(bands_painted() >= 2u, "and a drag the other way bands them both as well");
+
+    step((cf_event){
+        .type = CF_EVENT_POINTER_UP, .button = (uint32_t)CF_POINTER_BUTTON_LEFT, .position = back});
+
+    CF_CHECK(strncmp(offered, "A C UI framework", 16u) == 0,
+             "read upward, the block the hand walked into is copied from its first word");
+    CF_CHECK(strstr(offered, "\nprogram keeps") != NULL,
+             "and the block it left is copied from where the hand came down");
+
+    end();
+    view.offer_text = NULL;
+}
+
+/*
  * The wheel, spent on the bar.
  *
  * The bar stands outside the document that walks, so no scroller is above it and a reader
@@ -1261,7 +1456,7 @@ static void a_drag_bands_the_words_it_covers(void) {
  * layout's would find a document of no height and scroll a page that stayed put.
  */
 static void a_wheel_over_the_bar_walks_the_document(void) {
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     start(surfaces[0]);
 
     bool found = false;
@@ -1290,11 +1485,11 @@ static void a_wheel_over_the_bar_walks_the_document(void) {
  * dead page than a gesture that is answered by nobody.
  */
 static void a_middle_press_glides_the_page(void) {
-    showing = site_entry_for_route(SITE_PREFIX "api");
+    showing = site_entry_for_route(SITE_PREFIX "introduction");
     start(surfaces[0]);
 
     bool found = false;
-    const cf_rect line = text_rect("Every exported function", &found);
+    const cf_rect line = text_rect("A C UI framework that declares", &found);
 
     CF_CHECK(found, "there is prose to put the pointer on");
 
@@ -1327,6 +1522,8 @@ int main(void) {
     CF_RUN(the_list_down_the_left_holds_the_table_and_nothing_else);
     CF_RUN(the_list_stays_while_the_document_walks);
     CF_RUN(the_bar_stands_while_the_document_walks);
+    CF_RUN(the_bar_and_the_list_start_on_one_edge);
+    CF_RUN(the_version_states_the_build_and_offers_no_press);
     CF_RUN(an_unchosen_row_shows_a_shape_to_press);
     CF_RUN(a_row_in_the_list_names_the_page_it_holds);
     CF_RUN(a_wheel_walks_the_document_wherever_it_lands);
@@ -1338,6 +1535,7 @@ int main(void) {
     CF_RUN(a_page_key_walks_the_document_it_stands_in);
     CF_RUN(a_press_offers_the_words_it_landed_in);
     CF_RUN(a_drag_bands_the_words_it_covers);
+    CF_RUN(a_drag_crosses_from_one_block_into_the_next);
     CF_RUN(a_wheel_over_the_bar_walks_the_document);
     CF_RUN(a_middle_press_glides_the_page);
 

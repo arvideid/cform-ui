@@ -3,8 +3,9 @@
 
 Compares the surface tools/api_surface.py prints for the tree against a
 committed baseline under tests/api/, then against the version the header states,
-and reports the smallest bump the diff would be legal under. The documentation
-site's versioning page owns the words; this owns the check that they are kept.
+and reports the smallest bump the diff would be legal under. The versioning
+contract in include/cf/version.h owns the words; this owns the check that they
+are kept.
 
 The classes are not a judgement about how the code looks. They are about what a
 program written against the baseline does when it is rebuilt against the tree:
@@ -201,10 +202,10 @@ def bump_between(before, after):
 def ceiling(before, after):
     """The most severe diff the bump from `before` to `after` is allowed to carry.
 
-    The site's versioning page: while the major number is `0`, the MINOR is where a break still
-    lives, so below 1.0 a MINOR bump carries what would need a MAJOR above it. A PATCH
-    carries fixes at either side of that line, and a version that did not move carries
-    nothing at all.
+    The contract in include/cf/version.h: while the major number is `0`, the MINOR
+    is where a break still lives, so below 1.0 a MINOR bump carries what would need a
+    MAJOR above it. A PATCH carries fixes at either side of that line, and a version
+    that did not move carries nothing at all.
     """
     allowed = bump_between(before, after)
 
@@ -327,7 +328,7 @@ def gate(baseline_path=None):
         for note in notes:
             print("    " + note, file=sys.stderr)
         print(
-            "check api: the site's versioning page says what each bump promises.",
+            "check api: include/cf/version.h says what each bump promises.",
             file=sys.stderr)
         return 1
 
@@ -416,7 +417,7 @@ def probe():
         else:
             print("probe %s: %s, as the rule says" % (name, got))
 
-    # The rule the site's versioning page states and the gate has to enforce: below 1.0 the
+    # The rule the version header states and the gate has to enforce: below 1.0 the
     # MINOR is where a break lives, a PATCH never carries one, and a number that did not move
     # carries nothing.
     expect_ceiling("a 0.MINOR bump carries a break",

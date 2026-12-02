@@ -67,11 +67,15 @@ if(CFORM_WITH_SDL_BACKEND)
     # OS the CI runs, and to WebAssembly so the deployment can serve the same C.
     add_executable(site
         site/shell.c
-        site/page_getting_started.c
-        site/page_concepts.c
-        site/page_api.c
-        site/page_status.c
-        site/page_releases.c)
+        site/page_introduction.c
+        site/page_installation.c
+        site/page_button.c
+        site/page_label.c
+        site/page_checkbox.c
+        site/page_field.c
+        site/page_image.c
+        site/page_list.c
+        site/page_scroller.c)
 
     target_link_libraries(site PRIVATE cf_backend_sdl cf_app cf_theme)
     target_include_directories(site PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/site)

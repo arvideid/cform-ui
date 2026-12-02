@@ -107,17 +107,6 @@ static inline cf_node site_aside(cf_ctx *ctx, const site_view *view, const char 
     return site_text(ctx, view, SITE_FACE_PROSE, view->aside, chars);
 }
 
-/* The column one block of the page sits under the next in. */
-static inline cf_node site_stack(cf_ctx *ctx, const cf_node *children, uint32_t count) {
-    cf_style column = cf_style_default();
-    column.direction = CF_DIRECTION_COLUMN;
-    column.row_gap = CF_PT(BLOCK_GAP);
-    column.width = CF_PERCENT(100.0f);
-    column.align_items = CF_ALIGN_START;
-
-    return cf_col(ctx, column, children, count);
-}
-
 /*
  * A panel of code: the box dark, the lines monospaced, one declaration per line so
  * the command stream carries each as its own text command. A line wider than the
@@ -168,6 +157,34 @@ static inline cf_node site_note(cf_ctx *ctx, const site_view *view, const char *
     well.width = CF_PERCENT(100.0f);
 
     return cf_col(ctx, well, (cf_node[]){site_aside(ctx, view, chars)}, 1u);
+}
+
+/*
+ * The box a working component sits in.
+ *
+ * The same rule a code panel follows - a hairline, the page's own field, nothing that
+ * colours the component for it - and the thing inside it is the real widget rather than a
+ * picture of one, so a reader can press it and see what the prose said they would. The air
+ * is stated rather than taken from the control because two of the widgets documented here
+ * are boxes that size themselves by what they carry: given no floor, a preview would be as
+ * tall as a button and change height as the reader used it.
+ */
+static inline cf_node site_preview(cf_ctx *ctx, const site_view *view, const cf_node *items,
+                                   uint32_t count) {
+    cf_style box = cf_style_default();
+    box.width = CF_PERCENT(100.0f);
+    box.min_height = CF_PT(PREVIEW_HEIGHT);
+    box.padding = site_pad(CARD_PADDING);
+    box.border = site_pad(CHIP_EDGE);
+    box.border_color = view->edge;
+    box.radius = view->chrome.radius;
+    box.column_gap = CF_PT(CHIP_GAP);
+    box.row_gap = CF_PT(BLOCK_GAP);
+    box.align_items = CF_ALIGN_CENTER;
+    box.justify_content = CF_JUSTIFY_CENTER;
+    box.wrap = CF_WRAP;
+
+    return cf_row(ctx, box, items, count);
 }
 
 /*
@@ -226,6 +243,29 @@ static inline cf_node site_row_button(cf_ctx *ctx, const site_view *view, const 
         site_text(ctx, view, SITE_FACE_PROSE, active ? view->prose : view->aside, label);
 
     return site_row_of(ctx, view, name, &text, 1u, active, stretch, on_press, user_data);
+}
+
+/*
+ * A word in the box a chip wears, with no press behind it.
+ *
+ * The shape of `site_row_of` without the button: same edge, same radius, same air. It exists
+ * for the words a reader reads rather than clicks - the version the build was made from is a
+ * fact about the page, and giving it a press would promise a place to go that the site has
+ * decided not to have. Nothing here asks the theme for a family, so the box takes no part in
+ * the keyboard's ring and announces no action to a screen reader.
+ */
+static inline cf_node site_chip(cf_ctx *ctx, const site_view *view, const char *label) {
+    const cf_node text = site_text(ctx, view, SITE_FACE_PROSE, view->aside, label);
+
+    cf_style box = cf_style_default();
+    box.column_gap = CF_PT(CHIP_GAP);
+    box.align_items = CF_ALIGN_CENTER;
+    box.padding = site_pad(CHIP_PADDING);
+    box.border = site_pad(CHIP_EDGE);
+    box.border_color = view->edge;
+    box.radius = view->chrome.radius;
+
+    return cf_row(ctx, box, &text, 1u);
 }
 
 /*

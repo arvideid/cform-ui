@@ -39,18 +39,22 @@
 #define SITE_RELEASES "releases/"
 
 /*
- * The five chapters, in the order nav.h lists them and a reader wants them: take it
- * into a build, learn how a page is written, look a symbol up, see what it is ready
- * for, see how to take a version.
+ * The pages, in the order nav.h lists them and a reader wants them: what the library is,
+ * how to put it in a build, then one page per component.
  *
- * The single list is the whole navigation. A page that needed filing under a group
- * was a page the reader had to be told where to look for, and five chapters fit down
- * the left of a document without one.
+ * Two groups rather than one flat list, because the halves answer different questions: the
+ * first is read once by someone deciding, the second is opened by someone looking for one
+ * control. A row's `group` is what the list down the left prints above it, and the pager
+ * still walks the table as one line.
  */
-cf_node site_page_getting_started(cf_ctx *ctx, const site_view *view);
-cf_node site_page_concepts(cf_ctx *ctx, const site_view *view);
-cf_node site_page_api(cf_ctx *ctx, const site_view *view);
-cf_node site_page_status(cf_ctx *ctx, const site_view *view);
-cf_node site_page_releases(cf_ctx *ctx, const site_view *view);
+cf_node site_page_introduction(cf_ctx *ctx, const site_view *view);
+cf_node site_page_installation(cf_ctx *ctx, const site_view *view);
+cf_node site_page_button(cf_ctx *ctx, const site_view *view);
+cf_node site_page_label(cf_ctx *ctx, const site_view *view);
+cf_node site_page_checkbox(cf_ctx *ctx, const site_view *view);
+cf_node site_page_field(cf_ctx *ctx, const site_view *view);
+cf_node site_page_image(cf_ctx *ctx, const site_view *view);
+cf_node site_page_list(cf_ctx *ctx, const site_view *view);
+cf_node site_page_scroller(cf_ctx *ctx, const site_view *view);
 
 #endif

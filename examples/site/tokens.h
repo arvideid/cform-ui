@@ -17,6 +17,7 @@
  * it down, so a page reads the same table the masthead above it read.
  */
 
+#include "cf/paint.h"
 #include "cf/style.h"
 #include "cf/text.h"
 
@@ -105,6 +106,21 @@ typedef enum site_face {
  * sits as far from the words above it as from the words below. */
 #define PAIR_ROW_PAD 10.0f
 /*
+ * The box a live component is shown in on a component page, and the size a box that has
+ * no height of its own is given inside it. A scroller and a list refuse to be measured by
+ * what they carry - that is what makes them walk rather than grow - so the page has to
+ * state an extent, and the extent belongs here with every other number a page may not
+ * invent. The width is what a phone's prose column leaves over; the height is four of the
+ * list rows below, because a pane that cuts a row in half paints words the block under it
+ * then has to share.
+ */
+#define PREVIEW_HEIGHT 200.0f
+#define PREVIEW_BOX_WIDTH 160.0f
+#define PREVIEW_BOX_HEIGHT 136.0f
+/* One row of the list a component page runs: tall enough for a line of words and the
+ * rule under it, which is what makes a column of them read as rows. */
+#define PREVIEW_ROW_HEIGHT 34.0f
+/*
  * How far one turn of the wheel walks the document. The scroller widget keeps its own
  * copy of this number; the bar above the pane has to repeat it because a notch that
  * lands on the bar is forwarded to the pane by hand rather than reaching it on the
@@ -165,9 +181,10 @@ typedef struct site_view {
     cf_style panel;   /* a code panel: the one box the theme has no slot for */
 
     /* Tones. */
-    cf_color prose;    /* the ink a body of text reads in */
-    cf_color aside;    /* secondary text: a caption, a row at rest */
-    cf_color on_panel; /* the tone code carries over the panel */
+    cf_color prose;     /* the ink a body of text reads in */
+    cf_color aside;     /* secondary text: a caption, a row at rest */
+    cf_color on_panel;  /* the tone code carries over the panel */
+    cf_color on_accent; /* the tone a filled control's own words carry */
 
     /* The hairline a box that is not chosen still wears, and the tone a run the
      * reader has taken hold of is banded with. Both are stated as optional colours
@@ -190,6 +207,12 @@ typedef struct site_view {
      * Stated as a question the driver answers, because a build with nowhere to put
      * the run is not the page's problem - it is one more box with no way out. */
     bool (*offer_text)(const char *utf8);
+
+    /* A picture a page can show, or nothing. cf_image paints a texture the backend issued,
+     * and issuing one is the driver's act rather than a page's: a build with no device, or
+     * one that uploaded nothing, leaves this NULL and the page says so instead of painting a
+     * box over whatever the last run left in the slot. */
+    const cf_image_content *image;
 
     /* The faces the driver opened, and the stacks that walk them. Filled by
      * site_view_bind; nobody else decides whether a stack has fonts. */
@@ -233,6 +256,10 @@ static inline void site_view_bind(site_view *view, const cf_font *fonts) {
     view->panel.padding = site_pad(PANEL_PADDING);
     view->panel.row_gap = CF_PT(PANEL_LINE_GAP);
     view->on_panel = theme->on_ink;
+    view->on_accent = theme->on_ink;
+
+    /* Nothing here has a device to ask for a texture; whoever has one says so after binding. */
+    view->image = NULL;
 
     /* The stacks, one font each: a docs page has one family for prose and one for
      * code, so a run neither can draw is a font the fetch skipped rather than a
