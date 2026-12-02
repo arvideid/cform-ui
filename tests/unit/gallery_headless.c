@@ -3005,8 +3005,9 @@ static void the_page_that_changes_its_mind_turns_whole_in_one_frame(void) {
  * The box the last frame filled with that tone along the bar: the filled part in the ink the page
  * reads by, or the mark in the card's own tone. Bounded across the bar and only asked to overlap it
  * down the page, because the mark is the one part that rides proud of its track by design. A part
- * that collapsed to nothing still arrives as a command, so a caller can tell "painted at zero
- * width" from "never painted at all" - which is the difference this tier is for.
+ * that collapsed to nothing paints no command at all - a mark with no area covers no pixel - so a
+ * false answer here means either the part was never drawn or it was drawn empty, and the number the
+ * page holds is what tells those apart.
  */
 static bool painted_part(cf_rect bar, cf_color tone, cf_rect *out) {
     for (uint32_t i = recorded_count; i > 0u; --i) {
@@ -3135,8 +3136,8 @@ static void the_range_the_page_holds_moves_under_both_hands(void) {
 
     CF_CHECK(*range_asks(&session) == 3u, "a release outside the box is not a further move");
     CF_CHECK(!cf_pressed(&session, cf_node_id(&session, slot)), "and the hold ends with it");
-    CF_CHECK(painted_part(volume, theme->ink, &filled), "the low end still draws its filled part");
-    CF_CHECK(filled.width < 1.0f, "and fills none of the bar with it");
+    CF_CHECK(!painted_part(volume, theme->ink, &filled),
+             "the low end fills none of the bar, so it draws no ink for it at all");
     CF_CHECK(painted_part(volume, theme->page.background.value, &mark), "while the mark is drawn");
     CF_CHECK(mark_on_bar(mark, volume), "and the whole of it stays on the bar at the end");
 

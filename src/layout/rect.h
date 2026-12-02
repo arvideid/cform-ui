@@ -12,9 +12,17 @@
  * picture came to take a click it should never have seen.
  */
 
-/* Whether the two boxes reach each other at all. A zero-extent box does not. */
+/*
+ * Whether the two boxes reach each other at all. A zero-extent box does not:
+ * an edge has no area, so it can neither be drawn on nor clicked. The strict
+ * comparisons below refuse a box that ends at or past the other's near edge,
+ * which is not the same thing - a child the layout squeezed to no width sits
+ * well inside its parent and passes every one of them, and the walks would then
+ * spend a fill, or a hit, on pixels that were never laid out.
+ */
 static inline bool rect_intersects(cf_rect box, cf_rect other) {
-    return box.x < other.x + other.width && other.x < box.x + box.width &&
+    return box.width > 0.0f && box.height > 0.0f && other.width > 0.0f && other.height > 0.0f &&
+           box.x < other.x + other.width && other.x < box.x + box.width &&
            box.y < other.y + other.height && other.y < box.y + box.height;
 }
 

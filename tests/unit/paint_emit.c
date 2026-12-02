@@ -254,6 +254,50 @@ static void a_box_outside_the_viewport_paints_nothing(void) {
     CF_NEAR(list.commands[0].rect.height, 40.0f);
 }
 
+/*
+ * A mark that covers no pixels costs no command. The rule is the one a border already
+ * follows - half a border is not a border - applied to the box itself: an edge has no
+ * area, so neither the walk's fill nor its stroke can land on a pixel. Controls that
+ * report a share depend on this, because a bar at zero still lays a child of no width
+ * and a stream that fills it spends a draw nobody will ever see.
+ */
+static void a_mark_that_covers_no_pixels_costs_no_command(void) {
+    fixture f;
+    begin(&f);
+    f.styles[0] = painted((cf_color){10u, 10u, 10u, 255u});
+    f.styles[0].border = (cf_box){
+        .left = CF_PX(1.0f), .top = CF_PX(1.0f), .right = CF_PX(1.0f), .bottom = CF_PX(1.0f)};
+    f.styles[0].border_color =
+        (cf_opt_color){.present = true, .value = (cf_color){212u, 212u, 212u, 255u}};
+    f.node_count = 1u;
+    f.rects[0] = box_at(1.0f, 1.0f, 0.0f, 8.0f);
+
+    cf_command_list list = {0};
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 10.0f), &list);
+    CF_CHECK(list.count == 0u, "a box of no width inside the view draws neither fill nor stroke");
+
+    f.rects[0] = box_at(1.0f, 1.0f, 8.0f, 0.0f);
+    list = (cf_command_list){0};
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 10.0f), &list);
+    CF_CHECK(list.count == 0u, "and the same box turned on its side");
+
+    /* The refusal reads the clip's extent too, which only shows for a box that crosses
+     * the empty view's origin: the strict comparisons alone let that pair reach. */
+    f.rects[0] = box_at(-10.0f, -10.0f, 40.0f, 40.0f);
+    list = (cf_command_list){0};
+    paint(&f, box_at(0.0f, 0.0f, 0.0f, 0.0f), &list);
+    CF_CHECK(list.count == 0u, "and a viewport with no pixels in it paints no box at all");
+
+    /* Area is the test, not size: a one-point caret is a mark that covers pixels and
+     * costs its command like any other fill. */
+    f.styles[0].border = (cf_box){0};
+    f.styles[0].border_color = (cf_opt_color){0};
+    f.rects[0] = box_at(10.0f, 10.0f, 1.0f, 20.0f);
+    list = (cf_command_list){0};
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+    CF_CHECK(list.count == 1u, "a mark one point wide still costs the command it draws");
+}
+
 static void children_paint_after_their_parent(void) {
     fixture f;
     begin(&f);
@@ -1017,6 +1061,7 @@ int main(void) {
     CF_RUN(a_border_needs_both_a_width_and_a_color);
     CF_RUN(a_radius_is_clamped_to_half_the_shorter_side);
     CF_RUN(a_box_outside_the_viewport_paints_nothing);
+    CF_RUN(a_mark_that_covers_no_pixels_costs_no_command);
     CF_RUN(children_paint_after_their_parent);
     CF_RUN(a_text_node_paints_one_command_per_line);
     CF_RUN(a_line_the_fallback_splits_paints_one_command_per_font_it_needed);
