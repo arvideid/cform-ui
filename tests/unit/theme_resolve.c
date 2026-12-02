@@ -134,8 +134,8 @@ static void a_themed_box_gives_ground_when_the_row_runs_out(void) {
     CF_CHECK(theme->bar.flex_shrink > 0.0f, "the well shrinks with its container");
     CF_CHECK(theme->body.flex_shrink > 0.0f, "the card shrinks with its container");
 
-    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD, CF_ROLE_SCROLL, CF_ROLE_IMAGE,
-                                CF_ROLE_SLIDER};
+    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD,    CF_ROLE_SCROLL, CF_ROLE_IMAGE,
+                                CF_ROLE_SLIDER, CF_ROLE_CHECKBOX, CF_ROLE_RADIO};
 
     for (uint32_t i = 0u; i < sizeof families / sizeof families[0]; ++i) {
         CF_CHECK(theme->variants[families[i]].base.flex_shrink > 0.0f,
@@ -577,8 +577,8 @@ static void every_fill_the_table_states_carries_one_of_its_tones(void) {
                  "and text reads on each of them");
     }
 
-    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD,    CF_ROLE_LIST,  CF_ROLE_SCROLL,
-                                CF_ROLE_IMAGE,  CF_ROLE_CHECKBOX, CF_ROLE_SLIDER};
+    const cf_role families[] = {CF_ROLE_BUTTON, CF_ROLE_FIELD,    CF_ROLE_LIST,   CF_ROLE_SCROLL,
+                                CF_ROLE_IMAGE,  CF_ROLE_CHECKBOX, CF_ROLE_SLIDER, CF_ROLE_RADIO};
 
     for (uint32_t f = 0u; f < sizeof families / sizeof *families; ++f) {
         const cf_variants *const variants = &theme->variants[families[f]];
@@ -638,6 +638,7 @@ static void the_marks_a_page_leaves_are_noticeable(void) {
     const cf_variants *const button = &theme->variants[CF_ROLE_BUTTON];
     const cf_variants *const field = &theme->variants[CF_ROLE_FIELD];
     const cf_variants *const slider = &theme->variants[CF_ROLE_SLIDER];
+    const cf_variants *const radio = &theme->variants[CF_ROLE_RADIO];
     const cf_color ink = theme->ink;
 
     CF_CHECK(button->focused.border_color.present, "the button states a focus ring");
@@ -674,6 +675,16 @@ static void the_marks_a_page_leaves_are_noticeable(void) {
              "and it reads on the bar it borders");
     CF_CHECK(cf_contrast(ink, slider->base.background.value) >= 3.0f,
              "and so does the filled part of the same bar");
+
+    /* A ring carries two marks at once - the choice in its middle, the keyboard on its edge - and
+     * the pair is only worth having if both can be seen on the ring's own fill. The dot is the
+     * widget's ink and the edge is the family's, so both are checked against the surface between
+     * them. */
+    CF_CHECK(radio->focused.border_color.present, "the ring states a focus edge");
+    CF_CHECK(cf_contrast(radio->focused.border_color.value, radio->base.background.value) >= 3.0f,
+             "and it reads on the ring it edges");
+    CF_CHECK(cf_contrast(ink, radio->base.background.value) >= 3.0f,
+             "and the mark the widget draws inside the ring reads on it too");
 }
 
 /* Whether a computed ratio is the number a comment claims, to the tenth the note states. */
@@ -709,6 +720,14 @@ static void the_ratios_the_table_quotes_are_the_ones_it_computes(void) {
                                theme->variants[CF_ROLE_SLIDER].base.background.value),
                    13.4f),
              "the range's note: the focus edge on the bar's own tone is 13.4:1");
+    CF_CHECK(reads(cf_contrast(theme->variants[CF_ROLE_RADIO].checked.border_color.value,
+                               theme->variants[CF_ROLE_RADIO].base.background.value),
+                   7.5f),
+             "the ring's note: the chosen edge on its own fill is 7.5:1");
+    CF_CHECK(reads(cf_contrast(theme->variants[CF_ROLE_RADIO].focused.border_color.value,
+                               theme->variants[CF_ROLE_RADIO].base.background.value),
+                   19.0f),
+             "and the keyboard's edge on the same fill is 19.0:1");
 }
 
 int main(void) {

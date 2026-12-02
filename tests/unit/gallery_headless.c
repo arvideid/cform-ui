@@ -3192,6 +3192,230 @@ static void the_range_the_page_holds_moves_under_both_hands(void) {
     end_session();
 }
 
+/*
+ * The marks of the group chapter, found by the name their widget cuts: the group's name, a slash
+ * and the option's number. Spelled out here rather than asked of the widget, so a scheme that
+ * changed quietly fails a case instead of quietly moving the ring somewhere else.
+ */
+static cf_name speed_key(int value) {
+    char key[16];
+
+    if (snprintf(key, sizeof key, SPEED_GROUP "/%d", value) <= 0) {
+        return CF_NO_NAME;
+    }
+
+    return cf_ctx_key(&session, key);
+}
+
+static cf_id speed_id(int value) {
+    const cf_name key = speed_key(value);
+
+    return key == CF_NO_NAME ? cf_node_id(&session, CF_NO_LINK)
+                             : cf_node_id(&session, cf_slot_named(&session, key));
+}
+
+static cf_rect speed_mark(int value, bool *found) {
+    const cf_name key = speed_key(value);
+    const uint32_t slot = key == CF_NO_NAME ? CF_NO_LINK : cf_slot_named(&session, key);
+    const cf_rect *rect = slot == CF_NO_LINK ? NULL : cf_frame_rect(&session, slot);
+
+    *found = rect != NULL;
+    return rect != NULL ? *rect : (cf_rect){0};
+}
+
+/* Whether the keyboard stands on one of the group's marks: the ring the widget asks for, read back
+ * the way a person's focus would be read. */
+static bool mark_holds_the_ring(int value) {
+    const cf_name key = speed_key(value);
+    const uint32_t slot = key == CF_NO_NAME ? CF_NO_LINK : cf_slot_named(&session, key);
+
+    return slot != CF_NO_LINK && cf_focused(&session, cf_node_id(&session, slot));
+}
+
+/*
+ * The chapter's marks and its line in the fold together, for the same reason the bars are: a rect
+ * the viewport cuts is still laid and still answers a name, so a press aimed there belongs to no
+ * frame a person is looking at. The walk ends when the marks stop climbing, which is the page
+ * running out of document rather than this file running out of a number to count to.
+ */
+static bool reveal_group(void) {
+    float above = -1.0f;
+
+    for (uint32_t n = 0u; n < 96u; ++n) {
+        bool found = false;
+        const cf_rect first = speed_mark(0, &found);
+        const cf_rect last = speed_mark(2, &found);
+
+        if (reaches_pointer(first) && reaches_pointer(last) &&
+            page_reads("Fastest is the answer")) {
+            return true;
+        }
+
+        if (above >= 0.0f && last.y >= above) {
+            return false;
+        }
+
+        above = last.y;
+
+        if (!page_scroll_to((float)(n + 1u) * REVEAL_STEP_PX)) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Chapter nineteen on the page a person would look at. One int, held by the driver's block, is read
+ * by the three marks that paint themselves off it, by the ring the widget asks for, by the line the
+ * page writes about the picks it was told of and by the state a bridge is handed - five copies of
+ * one claim, checked where they meet. A hand picks, a key walks, the page switches an answer off,
+ * and the page moves the number itself with no control answering anything.
+ */
+static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
+    cf_rect dot = {0};
+
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_group()) {
+        CF_CHECK(false, "the chapter's marks and its line can both be reached on the page");
+        end_session();
+        return;
+    }
+
+    const cf_theme *const theme = cf_theme_of(&session);
+    CF_CHECK(theme != NULL, "the marks are drawn out of the table the frame styles from");
+
+    bool found = false;
+    const cf_rect first = speed_mark(0, &found);
+    const cf_rect middle = speed_mark(1, &found);
+    const cf_rect last = speed_mark(2, &found);
+    CF_CHECK(first.width > 4.0f && middle.width > 4.0f && last.width > 4.0f,
+             "all three marks are laid out, whichever of them the page's number names");
+    CF_CHECK(*group_answer(&session) == 0, "and the number starts at the group's first option");
+    CF_CHECK(*group_picks(&session) == 0u, "with nothing reported to the page yet");
+
+    /* One stop for three boxes, read out of what the frame announces rather than by counting Tabs:
+     * the answer is the box the keyboard can stand on, and the marks beside it are not. */
+    ask_the_page();
+
+    const announced *held = heard_as(CF_ACCESS_RADIO, "Fastest");
+    const announced *second = heard_as(CF_ACCESS_RADIO, "Standard");
+    const announced *third = heard_as(CF_ACCESS_RADIO, "Economy");
+
+    CF_CHECK(held != NULL && second != NULL && third != NULL,
+             "a bridge hears every mark by the name its build wrote, not by the caption beside it");
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_RADIO) == SPEED_OPTIONS,
+             "and three marks are all the group declares");
+    CF_CHECK(held != NULL && (held->states & (uint32_t)CF_SEMANTIC_CHECKED) != 0u,
+             "the answer carries the state and the mark beside it does not");
+    CF_CHECK(second != NULL && (second->states & (uint32_t)CF_SEMANTIC_CHECKED) == 0u,
+             "and so does the one the page has not picked");
+    CF_CHECK(held != NULL && (held->states & (uint32_t)CF_SEMANTIC_FOCUSABLE) != 0u,
+             "the answer is the one box the keyboard can stand on");
+    CF_CHECK(second != NULL && (second->states & (uint32_t)CF_SEMANTIC_FOCUSABLE) == 0u,
+             "while the rest are reached by walking the group, not by walking the page");
+    CF_CHECK(heard_as(CF_ACCESS_GROUP, "Delivery speed") != NULL,
+             "the box the options belong to is announced as the group it says it is");
+
+    CF_CHECK(!painted_part(last, theme->ink, &dot),
+             "a mark nobody has picked draws nothing inside itself");
+
+    /* A hand picks the last mark: the number moves in the dispatch and the ring the widget asks for
+     * lands in the frame after it, which is the frame this harness reads. */
+    step(press_at(last.x + last.width / 2.0f, last.y + last.height / 2.0f));
+    step(release_at(last.x + last.width / 2.0f, last.y + last.height / 2.0f));
+
+    CF_CHECK(*group_answer(&session) == 2, "a release that started and ended inside picked it");
+    CF_CHECK(*group_picks(&session) == 1u, "and the group told the page once");
+    CF_CHECK(mark_holds_the_ring(2), "and the ring walked onto the mark the hand left");
+    CF_CHECK(!mark_holds_the_ring(0), "leaving the mark it stood on behind");
+    CF_CHECK(page_reads("Economy is the answer"), "the line under them reads the number back");
+
+    CF_CHECK(painted_part(speed_mark(2, &found), theme->ink, &dot),
+             "and the frame painted a mark inside the answer's ring");
+    CF_CHECK(rect_inside(dot, last), "which stands inside the box it belongs to");
+    CF_CHECK(fabsf(dot.x + dot.width / 2.0f - (last.x + last.width / 2.0f)) < 1.0f,
+             "and sits centred on it, however the design system sizes the ring");
+
+    /* An arrow off the last mark wraps to the first, taking the answer and the ring with it - which
+     * is the whole of what makes a group one control: the next arrow continues from where this one
+     * landed rather than from where the page started. */
+    step(key_down(CF_KEY_DOWN));
+
+    CF_CHECK(*group_answer(&session) == 0, "an arrow off the end of the group wraps to its start");
+    CF_CHECK(mark_holds_the_ring(0), "and the ring wraps with it");
+    CF_CHECK(*group_picks(&session) == 2u, "the move counted exactly as a click's would be");
+    CF_CHECK(page_reads("Fastest is the answer"), "and the line is written from the same number");
+
+    /* The page switching an answer off. The box is tapped rather than focused, because the point of
+     * the chapter is that the build decides which options exist at all. */
+    const cf_rect lock = box_keyed("speed shut", &found);
+    CF_CHECK(found && reaches_pointer(lock), "the box that takes an answer away is laid too");
+
+    step(press_at(lock.x + lock.width / 2.0f, lock.y + lock.height / 2.0f));
+    step(release_at(lock.x + lock.width / 2.0f, lock.y + lock.height / 2.0f));
+
+    CF_CHECK(*group_shut(&session), "and a hand flipped it");
+    CF_CHECK(*group_answer(&session) == 0, "while the answer it switched off was nobody's");
+
+    const cf_rect dead = speed_mark(1, &found);
+    CF_CHECK(found && reaches_pointer(dead), "a switched-off mark is still laid where a hand aims");
+
+    step(press_at(dead.x + dead.width / 2.0f, dead.y + dead.height / 2.0f));
+    step(release_at(dead.x + dead.width / 2.0f, dead.y + dead.height / 2.0f));
+
+    CF_CHECK(*group_answer(&session) == 0, "and it picks nothing, since the press climbs past it");
+    CF_CHECK(*group_picks(&session) == 2u,
+             "and nothing is reported for a control that answered none");
+
+    /* The keyboard back on the answer, as a Tab or a press would leave it - the press above booked
+     * the ring on the box it tapped - and then the arrow that lands on the switched-off mark. */
+    cf_focus(&session, speed_id(0));
+    CF_CHECK(mark_holds_the_ring(0), "the ring stands on the answer the page holds");
+
+    step(key_down(CF_KEY_DOWN));
+
+    CF_CHECK(*group_answer(&session) == 1,
+             "an arrow still walks onto the number that is switched off");
+    CF_CHECK(*group_picks(&session) == 3u,
+             "and the move is reported as a pick, since the answer did change even though the ring "
+             "could not follow it");
+    CF_CHECK(page_reads("Standard is the answer"), "and the line reads the answer the page holds");
+    CF_CHECK(!mark_holds_the_ring(1),
+             "while the ring it asked for is refused by a mark that answers no hand");
+    CF_CHECK(!mark_holds_the_ring(0), "and the mark it came from is no longer the answer either");
+
+    /* The button is the page deciding for itself. The mark and the line follow the number, and the
+     * count the page keeps does not move, because no control was asked anything. */
+    const cf_rect along = box_keyed("move it along", &found);
+    CF_CHECK(found && reaches_pointer(along), "the button that moves the number is laid in reach");
+
+    step(press_at(along.x + along.width / 2.0f, along.y + along.height / 2.0f));
+    step(release_at(along.x + along.width / 2.0f, along.y + along.height / 2.0f));
+
+    CF_CHECK(*group_answer(&session) == 2, "and the page's own number moved");
+    CF_CHECK(*group_picks(&session) == 3u, "with no pick reported for a move no control answered");
+    CF_CHECK(page_reads("Economy is the answer"), "the mark and the line following it together");
+    CF_CHECK(painted_part(speed_mark(2, &found), theme->ink, &dot),
+             "and the ring shows the answer");
+
+    /* What a reader who cannot see the marks is handed once one of them has been taken away: the
+     * box is still a radio, it says it is off, and it offers no ask the frame would drop. */
+    ask_the_page();
+
+    const announced *shut = heard_as(CF_ACCESS_RADIO, "Standard");
+    CF_CHECK(shut != NULL && (shut->states & (uint32_t)CF_SEMANTIC_DISABLED) != 0u,
+             "the switched-off mark is still a mark a bridge hears, and says it is off");
+    CF_CHECK(shut != NULL && shut->actions == 0u, "and offers no ask the frame would refuse");
+
+    const announced *again = heard_as(CF_ACCESS_RADIO, "Economy");
+    CF_CHECK(again != NULL && (again->states & (uint32_t)CF_SEMANTIC_CHECKED) != 0u,
+             "while the answer the page moved to is heard as the one that carries the state");
+
+    end_session();
+}
+
 /* The page is declared from the block its driver handed the run: the faces it
  * measures with, the buffers its fields write into and the line a handler says
  * back all live there. A frame handed nothing instead states no page at all - a
@@ -3263,6 +3487,7 @@ int main(void) {
     CF_RUN(the_switch_the_page_holds_moves_under_both_hands);
     CF_RUN(the_page_that_changes_its_mind_turns_whole_in_one_frame);
     CF_RUN(the_range_the_page_holds_moves_under_both_hands);
+    CF_RUN(the_group_the_page_holds_is_one_answer_with_three_faces);
     CF_RUN(a_page_handed_no_host_states_nothing);
 
     end_sessions();

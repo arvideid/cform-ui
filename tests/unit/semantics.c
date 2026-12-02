@@ -178,6 +178,61 @@ static void a_role_the_theme_does_not_know_reads_as_a_box(void) {
     cf_ctx_free(&ctx);
 }
 
+/* Every family the theme knows is a word a person reading the dump gets: the table is spelled one
+ * name per enum member, and a positional list let a slider - and any family appended after the
+ * words ran out - print as nothing at all. A role appended below without a word beside it fails
+ * here, which is the reason the table is written with designators rather than in order. */
+static void every_family_names_itself_in_the_export(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    const char *const words[] = {"box",   "button",   "field",  "list", "scroll",
+                                 "image", "checkbox", "slider", "radio"};
+    const cf_role families[] = {CF_ROLE_NONE,     CF_ROLE_BUTTON, CF_ROLE_FIELD,
+                                CF_ROLE_LIST,     CF_ROLE_SCROLL, CF_ROLE_IMAGE,
+                                CF_ROLE_CHECKBOX, CF_ROLE_SLIDER, CF_ROLE_RADIO};
+    const uint32_t count = sizeof families / sizeof *families;
+    cf_node boxes[32];
+
+    CF_CHECK(count <= sizeof boxes / sizeof *boxes, "the fixture has room for every family");
+    CF_CHECK(count == sizeof words / sizeof *words,
+             "a family appended to the enum needs its word here as well");
+
+    for (uint32_t i = 0u; i < count; ++i) {
+        boxes[i] = (cf_node){.key = CF_NO_NAME, .role = families[i]};
+        boxes[i].style = cf_style_default();
+        boxes[i].style.width = CF_PX(20.0f);
+        boxes[i].style.height = CF_PX(20.0f);
+    }
+
+    cf_node root = {.key = CF_NO_NAME};
+    root.style = cf_style_default();
+    root.style.width = CF_PX(20.0f);
+    root.style.height = CF_PX(20.0f * (float)count);
+    root.children = boxes;
+    root.child_count = count;
+
+    cf_frame_begin(&ctx);
+    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims every family");
+    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(20.0f), .height = CF_PX(20.0f)},
+                    (cf_point){0.0f, 0.0f});
+
+    char bytes[1024];
+    CF_CHECK(cf_semantic_export(&ctx, bytes, sizeof bytes), "the page of roles exports");
+
+    for (uint32_t i = 0u; i < count; ++i) {
+        char wanted[32];
+        CF_CHECK(snprintf(wanted, sizeof wanted, "\n  %s ", words[i]) > 0,
+                 "the word fits the line");
+        CF_CHECK(strstr(bytes, wanted) != NULL, "and the family's own line opens with it");
+    }
+
+    cf_ctx_free(&ctx);
+}
+
 /* A label carrying UTF-8 bytes: the export writes them through the excerpt
  * and the line writer, so a caller reading the dump sees the same sequence
  * the build handed the text content. Losing bytes here would be an
@@ -1282,6 +1337,7 @@ int main(void) {
     CF_RUN(an_export_without_a_view_or_room_answers_false);
     CF_RUN(a_page_deeper_than_a_line_still_exports);
     CF_RUN(a_role_the_theme_does_not_know_reads_as_a_box);
+    CF_RUN(every_family_names_itself_in_the_export);
     CF_RUN(a_text_excerpt_survives_the_utf_8_bytes_the_build_wrote);
     CF_RUN(a_wrapper_is_passed_through_and_a_box_that_means_something_is_announced);
     CF_RUN(a_field_announces_the_words_the_build_named_and_the_bytes_it_holds);
