@@ -441,6 +441,12 @@ static void record_frame(cf_command_list *list) {
     recorded_count = recorder->count;
 }
 
+/* How many frames the last flush built, and whether it stopped on its own or on the safety net.
+ * A case about motion claims that an animation ends, and only the count can tell a page that came
+ * to rest from a loop that was cut short. */
+static uint32_t frames_flushed;
+static bool flush_hit_guard;
+
 static void flush_frames(void) {
     const float step = 1.0f / 60.0f;
     cf_size size = {current_viewport.width, current_viewport.height};
@@ -456,6 +462,9 @@ static void flush_frames(void) {
         record_frame(&list);
         ++guard;
     }
+
+    frames_flushed = guard;
+    flush_hit_guard = guard >= 1000u;
 }
 
 /* One scripted event: cf_input, then any frames the event asked for.
@@ -513,6 +522,9 @@ static void start_session(cf_size size) {
     shell_backend.create_texture = fake_create_texture;
 
     host.theme = cf_theme_default();
+    /* The fixture, not the previous case, decides where a preference starts: the motion chapter
+     * lets a press set one, and a case that runs after it has to see the same page. */
+    host.less_motion = false;
     gallery_host_open(&host, mono_font, mono_font);
     host.logo = (cf_image_content){
         .texture = shell_backend.create_texture(shell_backend.user_data, 8u, 8u, host.checker),
@@ -1928,6 +1940,59 @@ static void a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands(void)
     CF_CHECK(tween != NULL && tween->to >= SLIDE_TRAVEL - 0.01f,
              "the press aimed the tween at the far end");
     CF_CHECK(page_shows("bring it back"), "the button now offers the way home");
+
+    /* The name of this case makes two claims the page has to answer to: the trip took the frames
+     * more than one to cross, and it ended because it arrived. A flush cut short by the safety net
+     * would leave the ask standing, and a page that still owed a frame would keep the shell
+     * building a scene that had already settled. */
+    CF_CHECK(tween != NULL && tween->elapsed >= tween->duration,
+             "the run spent the whole length it was aimed with");
+    CF_CHECK(frames_flushed > 1u, "and the puck crossed the lane over more frames than one");
+    CF_CHECK(!flush_hit_guard, "the frames stopped coming because the page stopped asking");
+    CF_CHECK(!cf_frame_requested(&session), "and no frame is owed after the one that landed");
+    CF_CHECK(page_shows("360 of 360 points, and the page is at rest"),
+             "and the line says which of the two the frame was");
+}
+
+/*
+ * A reader who asked for less motion gets the destination, not the same trip slowed down. The
+ * preference lives in the driver's block and the build is the only place that can honour it, since
+ * the build is what asks for the frame after this one - so the chapter's own switch has to change
+ * how many frames a press costs, which is what this case counts. The press that turns the
+ * preference back off aims the same tween at the near end, and the trip is long again.
+ */
+static void asking_for_less_motion_lands_the_number_without_another_frame(void) {
+    /* A fresh session rather than the open one: the case above left its puck at the far end, and
+     * this one is about where a press sends it from. */
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_to("send it", 40u)) {
+        return;
+    }
+
+    tap("less motion");
+    CF_CHECK(host.less_motion, "the press wrote the preference the page reads");
+
+    tap("send it");
+    end_session();
+
+    CF_CHECK(page_shows("settled at once: 360 of 360 points, and the page is at rest"),
+             "the line carries the ask, the number it landed, and the rest that followed");
+    CF_CHECK(frames_flushed == 0u, "the frame that aimed the tween was the frame that landed it");
+    CF_CHECK(!cf_frame_requested(&session), "and nothing was asked for after it");
+
+    /* The other half of a switch is that it switches back: the same page, the same press, and the
+     * trip is spread over frames again. Without this the case would pass for a page that never
+     * animated at all. */
+    tap("less motion");
+    CF_CHECK(!host.less_motion, "and turning it off writes the other answer");
+
+    tap("bring it back");
+    end_session();
+
+    CF_CHECK(page_shows("0 of 360 points, and the page is at rest"),
+             "the near end is where the trip went");
+    CF_CHECK(frames_flushed > 1u, "and it took the frames more than one to get there");
 }
 
 /* Chapter ten, and the ring the whole page is in: from a cold start the first
@@ -3184,6 +3249,7 @@ int main(void) {
     CF_RUN(the_chips_leave_their_number_in_the_state_the_build_reads);
     CF_RUN(the_badge_switch_moves_it_and_the_logo_still_paints);
     CF_RUN(a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands);
+    CF_RUN(asking_for_less_motion_lands_the_number_without_another_frame);
     CF_RUN(the_keyboard_walks_the_page_and_asks_where_it_stands);
     CF_RUN(the_box_that_closes_hands_the_keyboard_back);
     CF_RUN(the_page_can_ask_the_shell_to_leave);

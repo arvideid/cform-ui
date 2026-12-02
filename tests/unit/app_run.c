@@ -219,6 +219,24 @@ static cf_node animating_box(cf_ctx *ctx, void *user_data) {
 }
 
 /*
+ * The same ask, with an end to it. A tween is stepped by the seconds the shell measured off a real
+ * clock, which no test may be judged by, so the motion here is counted in frames instead: the page
+ * has a number of frames left to ask for and stops asking when they are spent. What the shell can
+ * be held to is the shape of it - one ask buys one build, and the frame after the last ask costs a
+ * present and nothing else.
+ */
+static uint32_t frames_left;
+
+static cf_node settling_box(cf_ctx *ctx, void *user_data) {
+    if (frames_left != 0u) {
+        frames_left--;
+        cf_request_frame(ctx);
+    }
+
+    return counting_box(ctx, user_data);
+}
+
+/*
  * A clipboard that serves nothing, to see the wiring with: what these cases ask is
  * whether the pair the host named in its config reaches the context a build reads,
  * and a build is the only place that is visible from outside the shell.
@@ -561,6 +579,37 @@ static void the_shell_keeps_frames_a_moving_page_asks_for(void) {
     cf_app_run(&(cf_app_config){.build = animating_box, .backend = backend, .theme = NULL});
 
     CF_CHECK(frames_built == 3u, "an ask builds the frame it asks for, event or no event");
+}
+
+/*
+ * A page that finishes what it was moving has to say so by not asking, and the shell has to
+ * believe it: the frames past the last ask are the idle path, which is the whole of why an
+ * animation costs work while it runs and nothing once it has landed. The two counts below are the
+ * two halves of that - the ask bought exactly the frames it asked for, and the device going dry
+ * afterwards buys presents only.
+ */
+static void a_page_that_stops_asking_stops_being_built(void) {
+    cf_recorder recorder = {.arena = &store};
+    const cf_backend backend = driven_backend(&recorder);
+
+    /* One event the device hands, then four drains that hand nothing, then the quit: two of the
+     * dry drains land past the ask, which is where a build would show up if the ask had stayed
+     * standing. */
+    static const fake_hand hands[] = {
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {30.0f, 20.0f}}, true},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_QUIT}, true}};
+    reset(hands, 6u);
+    frames_left = 1u;
+
+    cf_app_run(&(cf_app_config){.build = settling_box, .backend = backend, .theme = NULL});
+
+    CF_CHECK(frames_built == 2u, "the one ask bought exactly the frame after it");
+    CF_CHECK(frames_left == 0u, "and the page spent what it had to ask with");
+    CF_CHECK(presents == 4u, "the frames past it cost a present and no build");
 }
 
 /*
@@ -1067,6 +1116,7 @@ int main(void) {
     CF_RUN(the_shell_hands_the_build_what_the_host_kept);
     CF_RUN(the_shell_skips_undamaged_frames);
     CF_RUN(the_shell_keeps_frames_a_moving_page_asks_for);
+    CF_RUN(a_page_that_stops_asking_stops_being_built);
     CF_RUN(the_inspector_toggles_on_f12);
     CF_RUN(the_inspector_reads_the_page_contrast);
     CF_RUN(the_stream_names_the_font_that_measured_each_run);
