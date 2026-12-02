@@ -62,7 +62,8 @@ typedef enum cf_access {
     CF_ACCESS_ITEM,        /* one row of a list */
     CF_ACCESS_SCROLL_AREA, /* a box that scrolls its content */
     CF_ACCESS_CHECKBOX,    /* a box that is on or off, and answers a press either way */
-    CF_ACCESS_SLIDER       /* a number between two ends, set by dragging or by the arrows */
+    CF_ACCESS_SLIDER,      /* a number between two ends, set by dragging or by the arrows */
+    CF_ACCESS_RADIO /* one option of a group where choosing one takes the choice off the rest */
 } cf_access;
 
 /*
@@ -255,6 +256,15 @@ typedef struct cf_ctx {
      * diff running between the two is free to hand the slot to another box.
      */
     cf_name reveal_key;
+    /*
+     * The key of a box a widget asked to be handed the keyboard, kept until the diff that follows
+     * has read the declaration that says whether it takes it. Held by key for the reason
+     * `reveal_key` is: the reconciliation between the ask and the honour may land the box on
+     * another slot, or not declare it at all. One ask is kept, and the next diff spends it -
+     * honoured, or dropped because the box refused it - so an ask is answered by the frame after it
+     * and never by one after that.
+     */
+    cf_name focus_key;
 } cf_ctx;
 
 bool cf_ctx_init(cf_ctx *ctx, size_t frame_bytes);
@@ -768,6 +778,22 @@ void cf_input(cf_ctx *ctx, cf_event event);
  * close without leaving the page holding a keyboard nobody can answer.
  */
 void cf_focus(cf_ctx *ctx, cf_id node);
+
+/*
+ * Asks that the keyboard move to the box this key names as soon as the tree has been reconciled.
+ *
+ * A control that hands the keyboard to a box beside it cannot do it with `cf_focus` in the dispatch
+ * that moved its value: the record standing in front of the event still carries the answer the
+ * previous build gave it, so the box worth the keyboard now is the one that refuses it then. The
+ * ask is kept by key rather than by slot - the same agreement `cf_reveal` makes with a build - and
+ * it is read at the end of the next diff, where the new declaration has had its say. A box the
+ * build did not declare, one it switched off or hid, or one that does not take the keyboard keeps
+ * the focus where it stands; the ask is spent either way, and the box that held it is handed back
+ * the way any dead holder is.
+ *
+ * An empty key, and a NULL context, ask nothing.
+ */
+void cf_focus_key(cf_ctx *ctx, cf_name key);
 
 /*
  * The ask a widget hands back when it has changed the value its node holds: the node's

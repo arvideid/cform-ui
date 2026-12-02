@@ -83,6 +83,14 @@ void cf_frame_begin(cf_ctx *ctx) {
      * for it is not owed a move two frames later. */
     ctx->reveal_key = CF_NO_NAME;
 
+    /* The keyboard's ask is deliberately not cleared here. A build's reveal is made mid-frame and
+     * is worthless if the frame never measured anything, so the next frame begins by dropping it;
+     * a widget's hand-off is made while the events are being pumped, which is before the run that
+     * can honour it, so clearing it on the way in would lose the only ask this field ever carries.
+     * It is spent by `cf_focus_repair` at the end of the next diff instead - honoured or dropped -
+     * so it still cannot move the keyboard a frame later than the page that asked.
+     */
+
     /* The dirty bits answer one frame's changes; the coming build's diff
      * sets them again where the declaration moved. */
     for (uint32_t slot = 0; slot < ctx->nodes.extent; ++slot) {

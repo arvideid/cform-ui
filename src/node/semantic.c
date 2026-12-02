@@ -6,9 +6,13 @@
 #include <stdio.h>
 #include <string.h>
 
-/* The names a semantic line speaks: the role families the theme styles. */
-static const char *const role_names[CF_ROLE_LIMIT] = {"box",    "button", "field",   "list",
-                                                      "scroll", "image",  "checkbox"};
+/* The names a semantic line speaks: the role families the theme styles. Each is spelled beside the
+ * family it names, so growing the enum leaves no hole in the table - the positional form this one
+ * carried printed a slider as nothing at all, because the words ran out with the older families. */
+static const char *const role_names[CF_ROLE_LIMIT] = {
+    [CF_ROLE_NONE] = "box",          [CF_ROLE_BUTTON] = "button", [CF_ROLE_FIELD] = "field",
+    [CF_ROLE_LIST] = "list",         [CF_ROLE_SCROLL] = "scroll", [CF_ROLE_IMAGE] = "image",
+    [CF_ROLE_CHECKBOX] = "checkbox", [CF_ROLE_SLIDER] = "slider", [CF_ROLE_RADIO] = "radio"};
 
 /* A line quotes a bounded excerpt: a label is one word, a field's buffer is
  * one line, and a dump that runs away helps nobody. */
@@ -57,10 +61,14 @@ static int excerpt(const cf_string text, char *out) {
     return (int)used;
 }
 
-/* A role the theme never styled still names a box; reading the table at an
- * index past its end is not an answer anyone can trust. */
+/* A role the theme never styled still names a box; reading the table at an index past its end is
+ * not an answer anyone can trust. A family appended without a word beside it reads as the box it
+ * is - a shape rather than a lie. */
 static const char *role_name(cf_role role) {
-    return (unsigned)role < (unsigned)CF_ROLE_LIMIT ? role_names[role] : role_names[CF_ROLE_NONE];
+    const char *const name =
+        (unsigned)role < (unsigned)CF_ROLE_LIMIT ? role_names[role] : role_names[CF_ROLE_NONE];
+
+    return name != NULL ? name : role_names[CF_ROLE_NONE];
 }
 
 /* The indent can run wide and the excerpt a whole line, so the pieces are

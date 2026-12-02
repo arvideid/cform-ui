@@ -113,6 +113,63 @@ cf_node cf_slider(cf_ctx *ctx, const char *name, cf_range range, cf_on_press on_
                   void *user_data);
 
 /*
+ * The group a set of mutually-exclusive options is held under: the name their keys share, the
+ * build's number for which of them is chosen, and how many the group has.
+ *
+ * `chosen` is arranged the way a switch's bit and a range's float are - read when an option is
+ * declared, written back when a hand moves the choice - so a page that decides for itself has only
+ * to move the number before the next build. The options of a group are numbered from zero to one
+ * less than `count`, and a group whose number sits outside them shows no choice at all until the
+ * page puts it back: nothing here is clamped behind a caller's back, because a page that lost its
+ * answer should see that it did.
+ */
+typedef struct cf_group {
+    const char *name;
+    int *chosen;
+    uint32_t count;
+} cf_group;
+
+/*
+ * One option of a group, drawn as a round mark that is filled when it is the chosen one. A page
+ * lays its options in a column and writes each caption beside it, exactly as it does for a switch:
+ * the mark carries the state, and the words a person reads belong to the page.
+ *
+ * The group, and not the option, is what the keyboard walks. Only the chosen option declares that
+ * it takes focus, so Tab lands on the group at the answer it holds and moves on, which is the shape
+ * a person meets on a platform's own radio group: several decisions, one stop. The arrows then walk
+ * the options themselves - up and left take the one before, down and right the one after, wrapping
+ * at either end, and Home and End go to the ends - and each arrow moves the choice and the keyboard
+ * together, so the ring is standing on the answer a person just took. The keys stop there rather
+ * than climbing: an arrow that also scrolled the pane would move the page out from under the hand
+ * setting it, and a chord with a shell key in it belongs to the host.
+ *
+ * A press picks the option under it, and Enter or the space bar picks the one the keyboard stands
+ * on. Either bring the ring with the choice, so the next arrow continues from what the hand pointed
+ * at. Picking the option already chosen writes the same number and rings no door, because a choice
+ * that did not change is not a thing to be told about; every pick that did change runs the caller's
+ * handler and the node's own `change` ask, which is where a page saves the answer and a live region
+ * says it out.
+ *
+ * The arrows walk the group's numbers rather than its reachability: an option the page switched off
+ * answers no press, no key and no focus, as anywhere else in the node layer. An arrow that lands
+ * the choice on it moves the answer and asks for a ring the frame refuses, and the option that held
+ * the keyboard has stopped taking it as well, so the keyboard goes where a dead holder goes: back
+ * to the box the person tabbed in from, or to nobody. A page that means an answer to be unreachable
+ * leaves it out of the group.
+ *
+ * What the options belong to is the box that holds them: a page states `CF_ACCESS_GROUP` and the
+ * group's words on that container, which is what a bridge then reads the options against.
+ *
+ * A NULL context or group name, a missing `chosen`, a group with no options and an option numbered
+ * outside them all answer a declaration that draws nothing. The last is the page's mistake rather
+ * than the widget's to hide: an option outside its group cannot be drawn as a choice at all. Two
+ * options that share a number are the same option declared twice - they key alike, so the keyboard
+ * and the arrow walk find the first of them - and a page that means two answers gives them two
+ * numbers.
+ */
+cf_node cf_radio(cf_ctx *ctx, cf_group group, int value, cf_on_press on_pick, void *user_data);
+
+/*
  * A box that paints a texture the backend issued when the app uploaded it.
  * The content is borrowed: it must outlive the frame that declares the
  * image, which a static or a frame-arena block both do. The theme's resting

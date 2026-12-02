@@ -551,6 +551,26 @@ static void move_focus(cf_ctx *ctx, cf_id next) {
  * Tab, which enters the ring from its start.
  */
 void cf_focus_repair(cf_ctx *ctx) {
+    /* A widget's ask is read before anything is handed back, because the declaration this diff just
+     * reconciled is what makes the box askable: an option a hand chose one event ago takes the
+     * keyboard only from the frame that states it takes focus. Whether the keyboard stood anywhere
+     * before is the ask's business and not the repair's - a page with no holder still lands it. */
+    if (ctx->focus_key != CF_NO_NAME) {
+        const cf_name asked = ctx->focus_key;
+        ctx->focus_key = CF_NO_NAME;
+
+        const uint32_t slot = cf_slot_named(ctx, asked);
+
+        if (slot != CF_NO_LINK && takes_focus(ctx, slot)) {
+            move_focus(ctx, cf_store_id(&ctx->nodes, slot));
+            /* The reason Tab reveals what it walks to: a keyboard the eye cannot find has moved
+             * nowhere a person can follow. */
+            cf_reveal_slot(ctx, slot);
+
+            return;
+        }
+    }
+
     if (cf_id_is_none(ctx->focus_id)) {
         /* Nobody holds the keyboard, so there is nothing to hand back: a box that
          * became reachable again did not ask for the keyboard and must not take it.
@@ -849,6 +869,21 @@ void cf_focus(cf_ctx *ctx, cf_id node) {
 
     move_focus(ctx, node);
     cf_reveal_slot(ctx, slot);
+}
+
+/*
+ * An ask kept the way a reveal is: by key, until the diff that follows can say whether the box
+ * takes the keyboard. Nothing is looked up here - the box a caller means may not exist yet, and a
+ * slot read now would be the previous frame's. The one ask overwrites the one before it, which is
+ * the right answer for two asks in a frame: the last word a page said about where the keyboard
+ * belongs is the one its build was written from.
+ */
+void cf_focus_key(cf_ctx *ctx, cf_name key) {
+    if (ctx == NULL || key == CF_NO_NAME) {
+        return;
+    }
+
+    ctx->focus_key = key;
 }
 
 bool cf_hovered(const cf_ctx *ctx, cf_id node) {

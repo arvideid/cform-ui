@@ -79,6 +79,11 @@
  * is still a box a reader can see the edge of. */
 #define GRID_CELL 44.0f
 
+/* The group chapter's options and the name every one of them is keyed under. Three is the smallest
+ * number that shows a walk: an arrow has somewhere to go that is neither end. */
+#define SPEED_GROUP "speed"
+#define SPEED_OPTIONS 3u
+
 /* How much the field's value may hold, named once because two places have to agree on
  * it: the buffer the host carries and the keyed block that remembers a submitted copy. */
 #define TYPED_BYTES 64u
@@ -188,6 +193,9 @@ typedef struct gallery_host {
     /* The range chapter's line: how often the page was told a number moved, and which numbers
      * its own bars hold now. */
     char range_bytes[128];
+    /* The group chapter's line: which option its own number names, and how many picks the page was
+     * told about. */
+    char group_bytes[128];
 } gallery_host;
 
 /* An optional colour is a stated flag and a value; a design system names the value and means
@@ -462,6 +470,60 @@ static void a_range_answers(cf_ctx *ctx, cf_id node, void *user_data) {
 
     if (asks != NULL) {
         (*asks)++;
+    }
+}
+
+/*
+ * The number the group chapter's marks are faces of, in the block that outlives the frame.
+ *
+ * A keyed block rather than a frame's own bytes for the reason a switch's bit is one: the press
+ * that picks an option is handled in a dispatch, and the frame that says which one got picked is a
+ * later one. A block starts zeroed and zero is the group's first option, so the page begins where
+ * the widget would begin and says so by declaring the options it has.
+ */
+static int *group_answer(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, SPEED_GROUP), sizeof(int));
+}
+
+/* Whether the middle option is switched off this frame: the page taking an answer away from a
+ * person who may still be standing on it with the keyboard. */
+static bool *group_shut(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "speed shut"), sizeof(bool));
+}
+
+/* How many picks the group reported. The button that moves the number from outside adds nothing to
+ * it, which is the difference between a control answering a hand and a page reading back what it
+ * decided for itself. */
+static uint32_t *group_picks(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "speed picks"), sizeof(uint32_t));
+}
+
+static void a_group_answers(cf_ctx *ctx, cf_id node, void *user_data) {
+    (void)node, (void)user_data;
+    uint32_t *picks = group_picks(ctx);
+
+    if (picks != NULL) {
+        (*picks)++;
+    }
+}
+
+/* The words the page gives each of its three answers, named once so the caption a person reads, the
+ * name a bridge is handed and the number the line quotes cannot drift apart. */
+static const char *const speed_words[SPEED_OPTIONS] = {"Fastest", "Standard", "Economy"};
+
+static const char *held_answer(int value) {
+    return value >= 0 && (uint32_t)value < SPEED_OPTIONS ? speed_words[value] : "Nothing";
+}
+
+/* The page moving its own number with no control answering a hand: the next build reads it back, so
+ * the mark and the ring follow it - the ring because only the option that matches the number takes
+ * the keyboard, and the keyboard because the box it stood on stopped taking it. */
+static void move_the_answer(cf_ctx *ctx, cf_id node, void *user_data) {
+    (void)node, (void)user_data;
+    int *const answer = group_answer(ctx);
+
+    if (answer != NULL) {
+        *answer = *answer + 1 < (int)SPEED_OPTIONS ? *answer + 1 : 0;
     }
 }
 
@@ -1859,10 +1921,67 @@ static cf_node make_theme_demo(gallery_host *host, cf_ctx *ctx) {
         3u);
 }
 
+/*
+ * Chapter nineteen: one answer with three faces.
+ *
+ * The marks below share the page's own number, so the group is one control rather than three with
+ * an argument between them - and only the option that matches the number is a box the keyboard can
+ * stand on. That is what makes one Tab reach the group and the next leave it while the arrows walk
+ * inside it, and it is what the two boxes underneath are for: the switch takes an answer away from
+ * a person who might be standing on it, and the button moves the number with no hand on any mark at
+ * all.
+ */
+static cf_node make_group_demo(gallery_host *host, cf_ctx *ctx) {
+    int *const answer = group_answer(ctx);
+    bool *const shut = group_shut(ctx);
+    const uint32_t *const picks = group_picks(ctx);
+    const cf_group speed = {SPEED_GROUP, answer, SPEED_OPTIONS};
+    cf_node options[SPEED_OPTIONS];
+
+    for (uint32_t i = 0u; i < SPEED_OPTIONS; ++i) {
+        cf_node mark = cf_radio(ctx, speed, (int)i, a_group_answers, NULL);
+        /* A ring and a dot carry no words a bridge could read, so the sentence a person hears about
+         * an option is stated by the build. The caption drawn beside it is the page's own and says
+         * nothing to anyone who cannot see the page. */
+        mark.name = cf_string_of(speed_words[i]);
+        mark.disabled = shut != NULL && *shut && i == 1u;
+        /* The switch chapter's row is the same shape a mark needs: a box that paints its own face
+         * and the words the page wrote beside it. */
+        options[i] = make_switch_pair(host, ctx, mark, speed_words[i]);
+    }
+
+    /* What the options belong to is the box that holds them: the group's words go on the container,
+     * which is what a bridge reads the options against. */
+    cf_node group = demo_column(ctx, 6.0f, options, SPEED_OPTIONS);
+    group.access = CF_ACCESS_GROUP;
+    group.name = cf_string_of("Delivery speed");
+
+    cf_node lock = cf_checkbox(ctx, "speed shut", shut, NULL, NULL);
+    lock.name = cf_string_of("Switch Standard off");
+
+    cf_node along = make_button(host, ctx, "move it along", move_the_answer, NULL);
+
+    /* One line, read by a person and hunted for by a tier: the option the page's own number names
+     * and how often a hand was answered, said in the words the page chose rather than the widget's.
+     */
+    const uint32_t told = picks != NULL ? *picks : 0u;
+    const int length = snprintf(
+        host->group_bytes, sizeof host->group_bytes, "%s is the answer: the page heard %u pick%s",
+        held_answer(answer != NULL ? *answer : -1), told, told == 1u ? "" : "s");
+
+    const cf_node report = cf_label(ctx, (cf_string){host->group_bytes, (uint32_t)length},
+                                    &host->body, host->theme->muted);
+
+    return demo_column(
+        ctx, 8.0f,
+        (cf_node[]){group, make_switch_pair(host, ctx, lock, "switch off Standard"), along, report},
+        4u);
+}
+
 static cf_node make_header(gallery_host *host, cf_ctx *ctx) {
     const cf_node name =
         cf_label(ctx, cf_string_of("cform gallery"), &host->title, host->theme->ink);
-    const cf_node note = cf_label(ctx, cf_string_of("eighteen rules, each with something to try"),
+    const cf_node note = cf_label(ctx, cf_string_of("nineteen rules, each with something to try"),
                                   &host->body, host->theme->muted);
 
     cf_style row = cf_style_default();
@@ -2217,6 +2336,38 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
             "is the one ask a switch never had; the switched-off one offers no ask at all, because "
             "an ask the frame would drop is worse to a bridge than no ask.",
             make_range_demo(host, ctx)),
+        make_chapter(
+            host, ctx, "19", "One answer with three faces",
+            "A group is a number and the options that number can be. The number is the page's own "
+            "- "
+            "each mark reads it when it declares itself and writes it back when a hand picks it - "
+            "so "
+            "nothing has to be asked of a box to find out which one is the answer, and a page may "
+            "move the number itself with no message sent at all. Only the chosen option takes the "
+            "keyboard, which is why one Tab reaches the group and the next leaves it rather than "
+            "walking the marks: the arrows do the walking inside, up and left the one before, down "
+            "and right the one after, wrapping at either end, Home and End the ends - and each "
+            "arrow "
+            "moves the answer and the ring together, so the next one continues from where the last "
+            "landed. A press picks the mark under the hand; Enter picks the one the ring already "
+            "stands on, so nobody is told they changed their mind for hitting it. Switch Standard "
+            "off: an option the page disabled answers no press, no key and no focus, so a hand "
+            "that "
+            "aimed at it books the page instead, while an arrow that lands the answer there moves "
+            "the "
+            "number and asks for a ring the frame refuses - and with the keyboard standing on a "
+            "box "
+            "that has stopped taking it too, it goes where a dead holder goes, which is out to "
+            "nobody. Press the button and the page moves its own number with no control answering "
+            "a "
+            "hand: the mark follows, the count does not, and a ring left on a mark that is no "
+            "longer "
+            "the answer is handed back the same frame. A bridge hears the container as a group "
+            "with "
+            "the words the build wrote on it and each mark as a radio carrying its own name, "
+            "checked "
+            "only for the one that answers.",
+            make_group_demo(host, ctx)),
         make_note(host, ctx,
                   "F12 lays the frame's numbers over the page - the nodes it built, the slots that "
                   "were dirty, the commands it painted, the offer it laid out against, the "

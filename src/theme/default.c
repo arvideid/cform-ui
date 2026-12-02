@@ -184,6 +184,37 @@ static const cf_theme
                          .disabled = {.background = {.present = true, .value = RGBA(229, 229, 229)},
                                       .border_color = {.present = true,
                                                        .value = RGBA(229, 229, 229)}}},
+                    /* A radio is the ring an answer sits in: the switch's surface, hairline and
+                     * size, with a corner round enough that the shape says "one of a group" before
+                     * any mark is drawn. The dot inside belongs to the widget - see
+                     * src/widget/radio.c - and the edge stays free for the keyboard, so the two
+                     * marks a person reads on a ring are in two places that cannot be mistaken for
+                     * one another. */
+                    [CF_ROLE_RADIO] =
+                        {.base = {.width = PX(20.0f),
+                                  .height = PX(20.0f),
+                                  .background = {.present = true, .value = RGBA(250, 250, 250)},
+                                  .border_color = {.present = true, .value = RGBA(212, 212, 212)},
+                                  .border = {PX(1.0f), PX(1.0f), PX(1.0f), PX(1.0f)},
+                                  .margin = MARGINS,
+                                  .flex_shrink = SHRINK,
+                                  .radius = 10.0f},
+                         /* The tone secondary text reads in, so a chosen ring is edged darker than
+                          * the hairline it wears when it is nobody's answer: #525252 on the ring's
+                          * own #fafafa is the 7.5:1 pair the scale above quotes. The dot is the
+                          * mark and this edge is the copy that stays when a frame cannot cut one.
+                          */
+                         .checked = {.border_color = {.present = true, .value = RGBA(82, 82, 82)}},
+                         .hovered = {.border_color = {.present = true,
+                                                      .value = RGBA(163, 163, 163)}},
+                         .pressed = {.border_color = {.present = true, .value = RGBA(10, 10, 10)}},
+                         /* Ink on the ring's #fafafa is the 19.0:1 pair the scale above quotes, and
+                          * it is the tone the dot wears - which is why the keyboard's mark is the
+                          * edge and the choice is the middle, and not the other way round. */
+                         .focused = {.border_color = {.present = true, .value = RGBA(10, 10, 10)}},
+                         .disabled = {.background = {.present = true, .value = RGBA(229, 229, 229)},
+                                      .border_color = {.present = true,
+                                                       .value = RGBA(212, 212, 212)}}},
                 },
 };
 

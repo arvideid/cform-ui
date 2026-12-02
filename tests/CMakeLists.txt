@@ -125,6 +125,11 @@ cf_add_layer_test(widget_checkbox unit/widget_checkbox.c cf_widget cf_theme)
 # bridge is handed.
 cf_add_layer_test(widget_slider unit/widget_slider.c cf_widget cf_theme)
 
+# A group of options is one answer held by several boxes: these cases walk the
+# arrows, follow the keyboard across the diff that hands it over, and read the
+# one mark a page with several options is allowed to paint.
+cf_add_layer_test(widget_radio unit/widget_radio.c cf_widget cf_theme)
+
 # The scroller and the list own the wheel: these cases walk content taller
 # than the window and read the rows the window declares.
 cf_add_layer_test(widget_scroll unit/widget_scroll.c cf_widget cf_theme)
@@ -193,6 +198,7 @@ target_sources(site_headless PRIVATE
     "${CMAKE_SOURCE_DIR}/examples/site/page_button.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_label.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_checkbox.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_radio.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_slider.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_field.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_image.c"
