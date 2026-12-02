@@ -193,9 +193,9 @@ that prints them and the machine they were printed on.
 - **Going where C goes**, browser tabs included.
 
 It is not a CSS engine, not a widget catalog, not an application framework. The widgets are
-the basic ones — label, button, checkbox, radio group, slider, text field, image, scroller,
-virtualized list — so a dropdown or a date picker is yours to compose, which is rather the
-point.
+the basic ones — label, button, checkbox, radio group, slider, progress bar, text field, image,
+scroller, virtualized list — so a dropdown or a date picker is yours to compose, which is rather
+the point.
 
 ## Using it in your own project
 
