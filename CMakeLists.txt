@@ -187,40 +187,67 @@ target_link_libraries(cf_backend_headless PUBLIC cf_paint)
 # fetches or builds SDL; the machine that wants to see a frame turns it on.
 option(CFORM_WITH_SDL_BACKEND "Build the SDL renderer backend" OFF)
 
+# Whether that backend also goes into the installed package. Asked for, the
+# build takes SDL from packages the machine already has rather than fetching
+# it, which is what makes the export legal - see the two routes below.
+option(CFORM_INSTALL_SDL_BACKEND "Put the SDL backend in the installed package" OFF)
+
+if(CFORM_INSTALL_SDL_BACKEND AND NOT CFORM_WITH_SDL_BACKEND)
+    message(FATAL_ERROR "CFORM_INSTALL_SDL_BACKEND asks to package cf_backend_sdl, which "
+                        "CFORM_WITH_SDL_BACKEND did not build. Configure with both on.")
+endif()
+
 if(CFORM_WITH_SDL_BACKEND)
-    include(FetchContent)
+    # A target leaving this tree in a package may only name targets the consumer
+    # can look up as well. Fetched, `SDL3::SDL3` is an alias of a target built
+    # here, and install(EXPORT) refuses it - "requires target \"SDL3-shared\"
+    # that is not in any export set" - because the link line would point at a
+    # directory nobody else holds. Provided by the machine as a package, the
+    # same name is an IMPORTED target, and an imported name is exactly what
+    # cmake/cform-ui-config.cmake.in re-finds with find_dependency. So asking
+    # to package the backend asks for SDL's own package files first; the
+    # dependency has to be provided either way, and this is the point where the
+    # promise is checked rather than discovered by a consumer.
+    if(CFORM_INSTALL_SDL_BACKEND)
+        find_package(SDL3 CONFIG REQUIRED)
+        find_package(SDL3_ttf CONFIG REQUIRED)
+    else()
+        include(FetchContent)
 
-    # The browser has no DLLs to load, so SDL links static there, and SDL's own
-    # EM_ASM uses need the GCC statement-expression extension that the strict
-    # ISO dialect project-wide refuses.
-    if(EMSCRIPTEN)
-        set(CMAKE_C_EXTENSIONS ON)
-        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        # The browser has no DLLs to load, so SDL links static there, and SDL's
+        # own EM_ASM uses need the GCC statement-expression extension that the
+        # strict ISO dialect project-wide refuses.
+        if(EMSCRIPTEN)
+            set(CMAKE_C_EXTENSIONS ON)
+            set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+            set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        endif()
+
+        FetchContent_Declare(sdl3
+            GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+            GIT_TAG release-3.2.20
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(sdl3)
+
+        # Metrics and rasterization come from the same family, over one font
+        # file: the numbers cf_text walks read and the glyphs the backend draws
+        # are the same hinting decisions. The shaping stack is vendored on every
+        # platform this builds - a system harfbuzz is a different version per
+        # machine, and the conformance, golden and bench tiers all compare
+        # against numbers that one version made. A packaged build takes the
+        # library as installed, so whoever staged it made that choice.
+        set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
+        set(SDLTTF_SAMPLES OFF CACHE BOOL "" FORCE)
+        set(SDLTTF_PLUTOSVG OFF CACHE BOOL "" FORCE)
+
+        FetchContent_Declare(sdl3_ttf
+            GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
+            GIT_TAG release-3.2.2
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(sdl3_ttf)
     endif()
-
-    FetchContent_Declare(sdl3
-        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-        GIT_TAG release-3.2.20
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(sdl3)
-
-    # Metrics and rasterization come from the same family, over one font file:
-    # the numbers cf_text walks read and the glyphs the backend draws are the
-    # same hinting decisions. The shaping stack is vendored on every platform -
-    # a system harfbuzz is a different version per machine, and the conformance,
-    # golden and bench tiers all compare against numbers that one version made.
-    set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
-    set(SDLTTF_SAMPLES OFF CACHE BOOL "" FORCE)
-    set(SDLTTF_PLUTOSVG OFF CACHE BOOL "" FORCE)
-
-    FetchContent_Declare(sdl3_ttf
-        GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-        GIT_TAG release-3.2.2
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(sdl3_ttf)
 
     # The stream's first real draw path: it owns the window until the app shell
     # exists, and every layer above it stays window-free.
@@ -318,11 +345,19 @@ endforeach()
 
 # A project outside this repository takes the headless floors as an installed
 # package: the archives, the headers they were built against, and the two
-# discovery files a consumer reads. The SDL backend is not in the package. Its
-# interface names SDL3::SDL3, a target FetchContent creates inside a build tree
-# and nowhere else, so an installed file that referenced it would fail to
-# configure - and a window is the platform's own link line in any port.
-set(CFORM_INSTALLED_TARGETS cf_base cf_style cf_theme cf_layout cf_text cf_paint cf_node cf_widget cf_app cf_backend_headless)
+# discovery files a consumer reads.
+#
+# The SDL backend travels only when it is asked for, and asking for it is the
+# build that took SDL from packages rather than FetchContent - the option's
+# guard is by the dependency block above, where the choice is made. A port that
+# links its own renderer never sees a dependency it did not choose, which is
+# why the default stays off.
+set(CFORM_INSTALLED_TARGETS cf_base cf_style cf_theme cf_layout cf_text cf_paint cf_node cf_widget cf_app
+                            cf_backend_headless)
+
+if(CFORM_INSTALL_SDL_BACKEND)
+    list(APPEND CFORM_INSTALLED_TARGETS cf_backend_sdl)
+endif()
 
 install(TARGETS ${CFORM_INSTALLED_TARGETS}
     EXPORT cformTargets

@@ -7,6 +7,25 @@
 set(CFORM_UI_VERSION "@CFORM_VERSION@")
 set(CFORM_UI_BACKEND_ABI_VERSION "@CFORM_BACKEND_ABI_VERSION@")
 
+# Whether this package was built with the SDL backend inside it. A consumer that
+# asks for cform::cf_backend_sdl on a package that says no gets CMake's own
+# "target not found" rather than a link line against an archive nobody installed.
+set(CFORM_UI_HAS_SDL_BACKEND "@CFORM_INSTALL_SDL_BACKEND@")
+
+include(CMakeFindDependencyMacro)
+
+# cform::cf_backend_sdl's interface ends in SDL3::SDL3-shared and
+# SDL3_ttf::SDL3_ttf-shared - names the exported file carries rather than defines,
+# so the two packages have to be read before it. Both ship their own discovery
+# files, and a machine that installed this one alongside them - or points
+# CMAKE_PREFIX_PATH at one that has them - needs to say nothing further. QUIET,
+# because the failure is worth reporting once rather than twice: the missing
+# target below is the message a consumer can act on.
+if(CFORM_UI_HAS_SDL_BACKEND)
+    find_dependency(SDL3 CONFIG QUIET)
+    find_dependency(SDL3_ttf CONFIG QUIET)
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/cform-ui-targets.cmake")
 
 check_required_components(cform-ui)
