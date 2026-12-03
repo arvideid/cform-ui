@@ -28,8 +28,14 @@
  * 13 added the wait: how long a shell at rest may sleep before it looks again, which an
  * output that cannot sleep - a recorder, a host that owns its own waiting - leaves
  * unanswered and goes on asking poll_event every turn.
+ *
+ * 14 added the direction a text run travels in: `cf_command.rtl`, set on a text command whose
+ * letters run to the left. A backend that shapes through a library hands the bytes over with that
+ * direction and needs nothing else; one that places glyph by glyph steps from the run's right edge.
+ * A backend that does neither still draws the run where the measure put it, so a driver written
+ * before this number keeps working and reads the flag as it reads the fields it never saw.
  */
-#define CF_BACKEND_ABI_VERSION 13u
+#define CF_BACKEND_ABI_VERSION 14u
 
 typedef struct cf_backend {
     uint32_t abi_version;

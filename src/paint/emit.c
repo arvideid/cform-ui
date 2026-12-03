@@ -155,7 +155,7 @@ static void line_range(const cf_text_content *content, const cf_text_line *line,
 }
 
 /*
- * Where a byte range crosses one laid line, as pen distance from that line's left edge.
+ * Where a byte range crosses one laid line, as pen distance from that line's left ink edge.
  * False when the range is wholly on another line. Both ends go through
  * cf_text_caret_x, which clamps an offset into the line, so a range spanning lines needs
  * no case for the lines it only passes through: each answers its own two ends.
@@ -171,8 +171,16 @@ static bool band_edges(const cf_text_content *content, const cf_text_line *line,
         return false;
     }
 
-    *left = cf_text_caret_x(content, line, from);
-    *right = cf_text_caret_x(content, line, to);
+    const float here = cf_text_caret_x(content, line, from);
+    const float there = cf_text_caret_x(content, line, to);
+
+    /* The pair are ends of a range in the bytes, not in the distance: letters that travel the other
+     * way stand between them backwards, so the band is whatever interval the two answers span. A
+     * range that crosses a direction change covers the whole of it, which is what a line's band has
+     * always done with the space between two words. */
+    *left = here < there ? here : there;
+    *right = here < there ? there : here;
+
     return true;
 }
 
@@ -213,13 +221,26 @@ static void emit_rule(paint_walk *walk, cf_color color, const cf_text_content *c
 }
 
 /* Where the runs of one line land: the row the line holds, the tone its box states, and the
- * view that carries the row's left edge, its rhythm and the clip that cuts it. */
+ * view that carries the row's ink edge, its rhythm and the clip that cuts it. */
 typedef struct line_sink {
     paint_walk *walk;
     const text_view *view;
     cf_color color;
     float y;
 } line_sink;
+
+/* One row's own view: the box's content edge moved by the slide the caret demanded and by whatever
+ * room the row keeps at the band's far edge, and the row's place in the rhythm. A walk that reads
+ * left-to-right moves every row the same way, which is why the answer was once a single view. */
+static text_view row_view(const text_view *band, const cf_text_content *content, cf_point slide,
+                          cf_size window, float width, uint32_t row) {
+    const cf_point at = cf_text_place(content, slide, window, width);
+
+    return (text_view){.x = band->x + at.x,
+                       .y = band->y + at.y + (float)row * band->line_height,
+                       .line_height = band->line_height,
+                       .clip = band->clip};
+}
 
 /*
  * One run of a laid line becomes one command: the bytes a single font drew, the font itself,
@@ -247,7 +268,8 @@ static void emit_run(void *user, const cf_text_run *run) {
                      .color = sink->color,
                      .text = run->text,
                      .font = run->font,
-                     .ellipsis = run->ellipsis};
+                     .ellipsis = run->ellipsis,
+                     .rtl = run->rtl};
 }
 
 /*
@@ -332,11 +354,13 @@ static void emit_text(paint_walk *walk, uint32_t slot, const cf_style *style, cf
         clip = walk->clipping ? rect_intersect(padding_box, clip) : padding_box;
     }
 
-    const cf_point slide = cf_text_scroll(content, lines, count, (cf_size){wrap, content_height});
-    const text_view view = {.x = box.x + left - slide.x,
-                            .y = box.y + top - slide.y,
-                            .line_height = line_height,
-                            .clip = clip};
+    const cf_size window = {wrap, content_height};
+    const cf_point slide = cf_text_scroll(content, lines, count, window);
+    /* The box's own content corner, the rhythm its lines step by and the clip their commands name.
+     * Where each row's ink begins is the row's own answer, so a page that reads the other way moves
+     * its rows to the band's right edge without moving the box the layout placed. */
+    const text_view origin =
+        (text_view){.x = box.x + left, .y = box.y + top, .line_height = line_height, .clip = clip};
 
     /* The pair in the order the band needs: a selection runs from whichever end
      * came first, whichever one the editor calls the mark. */
@@ -352,8 +376,10 @@ static void emit_text(paint_walk *walk, uint32_t slot, const cf_style *style, cf
              : 0u;
 
     for (uint32_t i = 0u; band && i < count; ++i) {
+        const text_view view = row_view(&origin, content, slide, window, lines[i].width, i);
+
         emit_band(walk, style->selection.value, content, &lines[i], sel_from, sel_to, &view,
-                  view.y + (float)i * line_height);
+                  view.y);
     }
 
     /* The run an input method is still deciding, ruled under on every row it reaches.
@@ -364,36 +390,41 @@ static void emit_text(paint_walk *walk, uint32_t slot, const cf_style *style, cf
                         content->marked_from.value != content->marked_to.value;
 
     for (uint32_t i = 0u; marked && i < count; ++i) {
+        const text_view view = row_view(&origin, content, slide, window, lines[i].width, i);
+
         emit_rule(walk, style->marked.value, content, &lines[i], content->marked_from.value,
-                  content->marked_to.value, &view, view.y + (float)i * line_height);
+                  content->marked_to.value, &view, view.y);
     }
 
     for (uint32_t i = 0u; i < count; ++i) {
-        const float y = view.y + (float)i * line_height;
+        const text_view view = row_view(&origin, content, slide, window, lines[i].width, i);
 
-        if (y + line_height <= walk->clip.y) {
+        if (view.y + line_height <= walk->clip.y) {
             continue; /* wholly above the clip */
         }
 
-        if (y >= walk->clip.y + walk->clip.height) {
+        if (view.y >= walk->clip.y + walk->clip.height) {
             break; /* the lines only descend */
         }
 
-        line_sink sink = {.walk = walk, .view = &view, .color = style->color.value, .y = y};
+        line_sink sink = {.walk = walk, .view = &view, .color = style->color.value, .y = view.y};
 
         cf_text_each_run(content, &lines[i], emit_run, &sink);
     }
 
     if (style->caret.present && content->caret.present) {
         const uint32_t row = cf_text_line_of(content, lines, count, content->caret.value);
+        const text_view view = row_view(&origin, content, slide, window, lines[row].width, row);
         cf_rect caret = {.x = view.x + cf_text_caret_x(content, &lines[row], content->caret.value),
-                         .y = view.y + (float)row * line_height,
+                         .y = view.y,
                          .width = CARET_WIDTH,
                          .height = line_height};
 
-        /* A caret at the trailing edge stands between the last glyph and the
-         * border, so the column it paints is pulled inside rather than cut to
-         * nothing - a caret nobody can see is not a caret. */
+        /* A caret at the band's trailing edge stands between a glyph and the border, so the column
+         * it paints is pulled inside rather than cut to nothing - a caret nobody can see is not a
+         * caret. Which edge that is belongs to the direction the walk travels and the row's own
+         * placement answers it: an RTL row's first letter sits at the band's right edge, and a
+         * caret that ran past the left has already been slid back to it. */
         if (clip.width > 0.0f && clip.height > 0.0f &&
             caret.x + CARET_WIDTH > clip.x + clip.width) {
             caret.x = clip.x + clip.width - CARET_WIDTH;

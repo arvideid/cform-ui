@@ -53,6 +53,21 @@ cf_font cf_font_sdl(const char *file_path, float point_size) {
         return (cf_font){0};
     }
 
+    /*
+     * The one place the backend asks what the library can do with an order, so the walk that
+     * draws a line never has to say anything: a build without shaping turns the ask down, and every
+     * right-to-left run it draws afterwards stands in the place the layout gave it with its letters
+     * in logical order. A page is no worse for the refusal than a page with no Arabic on it, which
+     * is why the answer is a line in a log rather than a font the caller cannot open.
+     */
+    const TTF_Direction found = TTF_GetFontDirection(font);
+
+    if (!TTF_SetFontDirection(font, TTF_DIRECTION_RTL)) {
+        cf_logf(CF_LOG_BACKEND, "backend: no right-to-left shaping: %s", SDL_GetError());
+    }
+
+    (void)TTF_SetFontDirection(font, found);
+
     return (cf_font){.handle = font, .ops = &font_ops};
 }
 

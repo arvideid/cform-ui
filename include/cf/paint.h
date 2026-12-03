@@ -16,8 +16,8 @@
 typedef enum cf_command_kind {
     CF_COMMAND_FILL,   /* rect filled with color, corners rounded by radius */
     CF_COMMAND_BORDER, /* rect stroked by widths, inside rect, rounded by radius */
-    /* One run of a laid line: the stretch one font draws, set from rect's left edge
-     * in that font's own rhythm. A line the stack fell back across arrives as one
+    /* One run of a laid line: the stretch one font draws in one direction, set from rect's left
+     * edge in that font's own rhythm. A line the stack fell back across arrives as one
      * command per face it needed, so the advances the measure paid for are the
      * advances the device sets. The ellipsis glyph follows the bytes when the flag
      * says so, and a run that carries the sign alone carries no bytes. */
@@ -53,6 +53,13 @@ typedef struct cf_command {
      * handed back when the app uploaded the pixels. An id the backend does
      * not know draws nothing. */
     uint32_t texture;
+    /* On a text command, whether the run's letters travel to the left, so its first byte stands at
+     * rect's right edge rather than its left. A backend that shapes hands the bytes over with that
+     * direction and gets the order for free; one that sets each glyph by its own advance steps from
+     * the right. rect and clip are already where the run lands, so a backend that reads neither the
+     * flag nor a shaper draws the run in the right place with its letters turned around - which is
+     * the whole cost of ignoring it. No other kind carries a direction. */
+    bool rtl;
 } cf_command;
 
 /*
