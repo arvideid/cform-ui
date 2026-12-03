@@ -289,18 +289,30 @@ static void emit_text(paint_walk *walk, uint32_t slot, const cf_style *style, cf
      * so the second pass fills every slot the count names. */
     const uint32_t count = cf_text_lines(content, wrap, NULL, 0u);
 
-    if (count == 0u) {
+    /* A content that names no face has no rhythm to lay a row or a mark in, and the count above
+     * already said so: this is the case the early answer used to cover by accident. */
+    if (count == 0u &&
+        (content == NULL || content->stack.fonts == NULL || content->stack.count == 0u)) {
         return;
     }
 
-    cf_text_line *lines = cf_alloc(walk->scratch, (size_t)count * sizeof *lines);
+    /* A content with no bytes lays no rows, and the rows are what the glyphs, the band and the
+     * rule ride on. The caret is not one of them: it stands at the start of the box the keyboard
+     * is in, which is where a field is before the first byte, and a mark that only appeared once
+     * there was something to write over it would say nothing about where typing would land. The
+     * line named here is the one no bytes occupy, so the offsets read it as an empty row. */
+    cf_text_line empty_run = {0};
+    cf_text_line *lines =
+        count == 0u ? &empty_run : cf_alloc(walk->scratch, (size_t)count * sizeof *lines);
 
     if (lines == NULL) {
         walk->truncated = true;
         return;
     }
 
-    (void)cf_text_lines(content, wrap, lines, count);
+    if (count != 0u) {
+        (void)cf_text_lines(content, wrap, lines, count);
+    }
 
     const cf_font font = content->stack.fonts[0];
     const float line_height = font.ops->metrics(font.handle).line_height;
