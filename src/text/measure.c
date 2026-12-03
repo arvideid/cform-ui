@@ -1,5 +1,6 @@
 #include <float.h>
 
+#include "bidi.h"
 #include "cf/text.h"
 #include "utf8.h"
 
@@ -365,45 +366,206 @@ static bool line_bounds(const cf_text_content *content, const cf_text_line *line
     return true;
 }
 
-/* The distance the pen travels across a line's first `at` bytes, with the same
- * font switching and kerning the walk that laid the line used. */
-static float run_to(const cf_text_content *content, cf_string line, uint32_t at) {
-    const cf_text_stack *stack = &content->stack;
-    text_pen pen = {0};
-    float x = 0.0f;
-    uint32_t offset = 0u;
+/* A line is cut into the stretches one font draws in one direction. The table is a fixed size
+ * because a line is walked once per painted row and a heap row per row would price the walk for
+ * the page's sake; thirty-two stretches is more than a line of mixed scripts fits inside a box
+ * that reads. */
+typedef struct laid_run {
+    const cf_font *font;
+    uint32_t start; /* byte offsets into the line's own bytes */
+    uint32_t end;
+    float x; /* where the stretch stands from the line's left ink edge, once ordered */
+    float width;
+    /* The advance of the run's first byte, with the kerning of the byte before it included: the
+     * number the walk measured the width with, kept so a partial walk inside the run needs no
+     * read backwards. */
+    float head;
+    uint8_t level;
+    bool ellipsis;
+} laid_run;
 
-    while (offset < at) {
-        uint32_t next = 0u;
-        const uint32_t codepoint = utf8_decode_at(line, offset, &next);
+#define CF_TEXT_MAX_RUNS 32u
 
-        x += step_pen(stack, &pen, codepoint);
-        offset = next;
-    }
-
-    return x;
-}
-
-/* The run a line is being cut into: the font it stands in, where its bytes began, how far the
- * runs before it moved the pen, and how wide it has come out. */
+/* The stretch the walk is inside of, before it joins the table. */
 typedef struct open_run {
     const cf_font *font;
     uint32_t start;
-    float x;
+    uint32_t end;
+    float head;
     float width;
+    uint8_t level;
 } open_run;
 
-static void flush_run(void (*visit)(void *, const cf_text_run *), void *user, cf_string bytes,
-                      const open_run *run, uint32_t end, bool ellipsis) {
-    visit(user, &(cf_text_run){.font = *run->font,
-                               .text = {bytes.chars + run->start, end - run->start},
-                               .x = run->x,
-                               .width = run->width,
-                               .ellipsis = ellipsis});
+static void close_run(laid_run *runs, uint32_t *count, uint32_t capacity, const open_run *run,
+                      bool ellipsis) {
+    if (*count < capacity) {
+        runs[*count] = (laid_run){.font = run->font,
+                                  .start = run->start,
+                                  .end = run->end,
+                                  .width = run->width,
+                                  .head = run->head,
+                                  .level = run->level,
+                                  .ellipsis = ellipsis};
+        (*count)++;
+        return;
+    }
+
+    /* Past the table's last slot a stretch joins the one before it. The widths are still the ones
+     * the fonts answered, so the line still tiles and still totals what the measure paid for; what
+     * the joined stretch loses is its own order and its own sign, which is the same price a stack
+     * that runs out of fonts pays. */
+    runs[*count - 1u].end = run->end;
+    runs[*count - 1u].width += run->width;
+
+    if (ellipsis) {
+        runs[*count - 1u].ellipsis = true;
+    }
+}
+
+/*
+ * UAX #9 L2: from the highest level in the line down to level 1, every stretch of runs at or
+ * above the level is turned around, which leaves the runs in the order a reader meets them. Down
+ * to 1 rather than to the paragraph's own level, because a number inside an Arabic sentence needs
+ * the second turn to come back readable: the first turn buries it in the RTL stretch, the second
+ * lifts it out in its own order.
+ */
+static void order_runs(laid_run *runs, uint32_t count) {
+    uint8_t highest = 0u;
+
+    for (uint32_t i = 0u; i < count; ++i) {
+        if (runs[i].level > highest) {
+            highest = runs[i].level;
+        }
+    }
+
+    for (uint8_t level = highest; level > 0u; --level) {
+        uint32_t at = 0u;
+
+        while (at < count) {
+            while (at < count && runs[at].level < level) {
+                ++at;
+            }
+            uint32_t from = at;
+            while (at < count && runs[at].level >= level) {
+                ++at;
+            }
+            for (uint32_t back = at; from + 1u < back; ++from, --back) {
+                const laid_run keep = runs[from];
+                runs[from] = runs[back - 1u];
+                runs[back - 1u] = keep;
+            }
+        }
+    }
+
+    /* The pen runs left to right whatever the bytes did: a line's runs are placed in the order
+     * they are read in, and they add up to the width the measure counted either way. */
+    float cursor = 0.0f;
+
+    for (uint32_t i = 0u; i < count; ++i) {
+        runs[i].x = cursor;
+        cursor += runs[i].width;
+    }
+}
+
+/*
+ * The line's stretches, cut where a font changes hands and where the direction it travels in
+ * changes, then ordered as the line is read. A level split does not reset the pen and does not
+ * change a width: that is what keeps the runs adding up to the line the measure counted, so a page
+ * that flips its direction needs no new width from the layout under it.
+ */
+static uint32_t lay_runs(const cf_text_content *content, cf_string bytes, bool capped,
+                         laid_run *runs, uint32_t capacity) {
+    const cf_text_stack *stack = &content->stack;
+    const uint8_t base = (uint8_t)(content->direction == CF_TEXT_RTL ? BIDI_RTL : BIDI_LTR);
+    bidi_span span = {0u, 0u, base};
+    open_run run = {0};
+    text_pen pen = {0};
+    uint32_t count = 0u;
+    uint32_t at = 0u;
+
+    while (at < bytes.length) {
+        uint32_t next = at;
+        const uint32_t codepoint = utf8_decode_at(bytes, at, &next);
+        const cf_font *took = font_of(stack, codepoint);
+        const uint32_t previous = took == pen.font ? pen.previous : 0u;
+        const float advance = took->ops->advance(took->handle, codepoint, previous);
+
+        if (at >= span.end) {
+            span = bidi_span_at(bytes, at, base);
+            /* A span always carries the byte that opened it; the guard keeps the walk moving
+             * rather than spinning if a table ever names a class that resolves to nothing. */
+            if (span.end <= at) {
+                span.end = next;
+            }
+        }
+
+        if (run.font == NULL || took != run.font || span.level != run.level) {
+            if (run.font != NULL) {
+                close_run(runs, &count, capacity, &run, false);
+            }
+            run = (open_run){.font = took,
+                             .start = at,
+                             .end = next,
+                             .head = advance,
+                             .width = advance,
+                             .level = span.level};
+        } else {
+            run.end = next;
+            run.width += advance;
+        }
+
+        pen = (text_pen){.font = took, .previous = codepoint};
+        at = next;
+    }
+
+    if (run.font == NULL) {
+        return 0u; /* the line held no codepoint for a font to draw */
+    }
+
+    if (!capped) {
+        close_run(runs, &count, capacity, &run, false);
+        order_runs(runs, count);
+        return count;
+    }
+
+    const cf_font *closing = font_of(stack, CF_ELLIPSIS);
+    const float closing_width = closing->ops->advance(closing->handle, CF_ELLIPSIS, 0u);
+
+    if (closing == run.font && run.level == base) {
+        /* One font drew the letters and draws the sign that closes them, and the stretch they stand
+         * in is the paragraph's own, so the cap belongs to that stretch: one command carries both,
+         * exactly as a stack that never falls back does. Drawn inside the run it travels with the
+         * run, which is the trailing edge of an RTL line and the right one of an LTR line. */
+        run.end = bytes.length;
+        run.width += closing_width;
+        close_run(runs, &count, capacity, &run, true);
+        order_runs(runs, count);
+        return count;
+    }
+
+    /* The closing sign's font is a third party to the line, and so is its direction: an RTL line
+     * that ends with an embedded left-to-right stretch would otherwise carry the cap in that
+     * stretch's order rather than at the edge the paragraph ends at. */
+    close_run(runs, &count, capacity, &run, false);
+
+    /* The cap is closed the same way a letter stretch is: it takes its own slot while the table
+     * has one, and joins the stretch before it when the line has already outgrown the stack. */
+    close_run(runs, &count, capacity,
+              &(open_run){.font = closing,
+                          .start = bytes.length,
+                          .end = bytes.length,
+                          .head = closing_width,
+                          .width = closing_width,
+                          .level = base},
+              true);
+
+    order_runs(runs, count);
+    return count;
 }
 
 void cf_text_each_run(const cf_text_content *content, const cf_text_line *line,
                       void (*visit)(void *user_data, const cf_text_run *run), void *user_data) {
+    laid_run runs[CF_TEXT_MAX_RUNS];
     uint32_t first = 0u;
     uint32_t last = 0u;
 
@@ -411,66 +573,128 @@ void cf_text_each_run(const cf_text_content *content, const cf_text_line *line,
         return;
     }
 
-    const cf_text_stack *stack = &content->stack;
     const cf_string bytes = {line->text.chars, last - first};
-    open_run run = {0};
-    text_pen pen = {0};
-    uint32_t offset = 0u;
+    const uint32_t count = lay_runs(content, bytes, line->ellipsis, runs, CF_TEXT_MAX_RUNS);
 
-    while (offset < bytes.length) {
-        uint32_t next = 0u;
+    for (uint32_t i = 0u; i < count; ++i) {
+        visit(user_data,
+              &(cf_text_run){.font = *runs[i].font,
+                             .text = {bytes.chars + runs[i].start, runs[i].end - runs[i].start},
+                             .x = runs[i].x,
+                             .width = runs[i].width,
+                             .ellipsis = runs[i].ellipsis,
+                             .rtl = (runs[i].level & 1u) != 0u});
+    }
+}
+
+/* How far a run's own direction carries its first `at` bytes, measured from the edge the run
+ * begins at. The first byte's advance is the one the layout walk measured - the kerning of the byte
+ * before the run included - and is kept on the run rather than read back out of the bytes, which is
+ * what lets a caret land inside a run without walking backwards to its neighbour. */
+static float run_advance(cf_string bytes, const laid_run *run, uint32_t at) {
+    if (at <= run->start) {
+        return 0.0f;
+    }
+    if (at >= run->end) {
+        return run->width;
+    }
+
+    uint32_t offset = run->start;
+    uint32_t before = utf8_decode_at(bytes, offset, &offset);
+    float across = run->head;
+
+    while (offset < at) {
+        const uint32_t codepoint = utf8_decode_at(bytes, offset, &offset);
+
+        across += run->font->ops->advance(run->font->handle, codepoint, before);
+        before = codepoint;
+    }
+
+    return across;
+}
+
+/* Where a run's bytes lie against a distance travelled along it - the advance walk's mirror, with
+ * the same half-glyph rule, so a pointer on a wide letter's near side lands inside it. */
+static uint32_t run_byte_at(cf_string bytes, const laid_run *run, float along) {
+    uint32_t offset = run->start;
+    uint32_t before = 0u;
+    float acc = 0.0f;
+
+    while (offset < run->end) {
+        uint32_t next = offset;
         const uint32_t codepoint = utf8_decode_at(bytes, offset, &next);
-        const cf_font *took = font_of(stack, codepoint);
+        const float advance = offset == run->start
+                                  ? run->head
+                                  : run->font->ops->advance(run->font->handle, codepoint, before);
 
-        if (run.font == NULL) {
-            run = (open_run){.font = took, .start = offset, .x = 0.0f, .width = 0.0f};
-        } else if (took != run.font) {
-            /* The stack changed hands, so the stretch the old font drew closes where the
-             * new one's first letter stands. */
-            flush_run(visit, user_data, bytes, &run, offset, false);
-            run = (open_run){.font = took, .start = offset, .x = run.x + run.width, .width = 0.0f};
+        if (acc + advance * 0.5f > along) {
+            return offset;
         }
 
-        /* The same pen the walk that laid the line carried: a run opens without the kerning
-         * of a letter its font never drew, which is what makes the widths add up. */
-        const uint32_t previous = took == pen.font ? pen.previous : 0u;
-        run.width += took->ops->advance(took->handle, codepoint, previous);
-        pen = (text_pen){.font = took, .previous = codepoint};
+        acc += advance;
+        before = codepoint;
         offset = next;
     }
 
-    if (run.font == NULL) {
-        return; /* the line held no codepoint for a font to draw */
+    return run->end;
+}
+
+/* The distance from a line's left ink edge to where its run's direction carries `at` bytes. */
+static float caret_within(cf_string bytes, const laid_run *run, uint32_t at) {
+    const float across = run_advance(bytes, run, at);
+
+    return (run->level & 1u) != 0u ? run->x + run->width - across : run->x + across;
+}
+
+/*
+ * The distance from the line's left ink edge to the caret an offset names.
+ *
+ * Inside a stretch the pen runs that stretch's own way. Between two stretches the caret stands on
+ * the edge they share - the one number both of them agree on. Before the first byte and past the
+ * last it stands on the edge the paragraph begins and ends at, which is the paragraph's direction
+ * rather than the last run's: a value that turns from Arabic into Latin and back has to keep its
+ * carets in the order a reader meets the letters, or an arrow step moves the bar back over the
+ * word it just left.
+ */
+static float caret_of(cf_string bytes, const laid_run *runs, uint32_t count, uint32_t at,
+                      uint8_t base) {
+    float across = 0.0f;           /* the line's own width, as the runs tile it */
+    const laid_run *before = NULL; /* the stretch whose last byte the caret sits after */
+    const laid_run *after = NULL;  /* the stretch whose first byte it sits before */
+
+    for (uint32_t i = 0u; i < count; ++i) {
+        const laid_run *run = &runs[i];
+
+        if (at > run->start && at < run->end) {
+            return caret_within(bytes, run, at);
+        }
+        if (run->end == at && run->end > run->start) {
+            before = run;
+        }
+        if (run->start == at) {
+            after = run;
+        }
+        if (run->x + run->width > across) {
+            across = run->x + run->width;
+        }
     }
 
-    if (!line->ellipsis) {
-        flush_run(visit, user_data, bytes, &run, offset, false);
-        return;
+    if (before != NULL && after != NULL) {
+        return before->x < after->x ? before->x + before->width : before->x;
     }
 
-    const cf_font *closing = font_of(stack, CF_ELLIPSIS);
-    const float closing_width = closing->ops->advance(closing->handle, CF_ELLIPSIS, 0u);
-
-    if (closing == run.font) {
-        /* One font drew the letters and draws the sign that closes them, so the cap belongs
-         * to the stretch it follows: one command carries both, exactly as a stack that never
-         * falls back does. */
-        run.width += closing_width;
-        flush_run(visit, user_data, bytes, &run, offset, true);
-        return;
+    /* Only one side of the offset holds a stretch, so the caret sits on the edge the paragraph
+     * itself begins or ends at - the direction the paragraph travels in, not the direction of the
+     * run that happens to lie there. A line that laid no stretch at all answers zero either way. */
+    if (at == 0u) {
+        return (base & 1u) != 0u ? across : 0.0f;
     }
 
-    /* The closing sign's own font is a third party to the line: it stands in a run of no
-     * bytes, because the glyph is not in the text and the room it measures is. */
-    flush_run(visit, user_data, bytes, &run, offset, false);
-    visit(user_data, &(cf_text_run){.font = *closing,
-                                    .text = {bytes.chars + offset, 0u},
-                                    .x = run.x + run.width,
-                                    .width = closing_width,
-                                    .ellipsis = true});
+    return (base & 1u) != 0u ? 0.0f : across;
 }
 
 float cf_text_caret_x(const cf_text_content *content, const cf_text_line *line, uint32_t offset) {
+    laid_run runs[CF_TEXT_MAX_RUNS];
     uint32_t first = 0u;
     uint32_t last = 0u;
 
@@ -479,11 +703,15 @@ float cf_text_caret_x(const cf_text_content *content, const cf_text_line *line, 
     }
 
     const uint32_t clamped = offset < first ? first : (offset > last ? last : offset);
+    const cf_string bytes = {line->text.chars, last - first};
+    const uint8_t base = (uint8_t)(content->direction == CF_TEXT_RTL ? BIDI_RTL : BIDI_LTR);
+    const uint32_t count = lay_runs(content, bytes, line->ellipsis, runs, CF_TEXT_MAX_RUNS);
 
-    return run_to(content, (cf_string){line->text.chars, last - first}, clamped - first);
+    return caret_of(bytes, runs, count, clamped - first, base);
 }
 
 uint32_t cf_text_offset_at(const cf_text_content *content, const cf_text_line *line, float x) {
+    laid_run runs[CF_TEXT_MAX_RUNS];
     uint32_t first = 0u;
     uint32_t last = 0u;
 
@@ -491,28 +719,22 @@ uint32_t cf_text_offset_at(const cf_text_content *content, const cf_text_line *l
         return 0u;
     }
 
-    const cf_string run = {line->text.chars, last - first};
-    const cf_text_stack *stack = &content->stack;
-    text_pen pen = {0};
-    float pen_x = 0.0f;
-    uint32_t offset = 0u;
+    const cf_string bytes = {line->text.chars, last - first};
+    const uint32_t count = lay_runs(content, bytes, line->ellipsis, runs, CF_TEXT_MAX_RUNS);
 
-    while (offset < run.length) {
-        uint32_t next = 0u;
-        const uint32_t codepoint = utf8_decode_at(run, offset, &next);
-        const float advance = step_pen(stack, &pen, codepoint);
+    for (uint32_t i = 0u; i < count; ++i) {
+        const bool odd = (runs[i].level & 1u) != 0u;
 
-        /* Half a glyph belongs to the side of it the pointer came from, which is
-         * what lets a click on a wide letter land inside it instead of after it. */
-        if (pen_x + advance * 0.5f > x) {
-            return first + offset;
+        /* The last run is walked whatever the pointer says, because past its outer edge the answer
+         * is the offset that edge holds and the walk returns it on the run's own terms. */
+        if (i + 1u == count || x < runs[i].x + runs[i].width) {
+            const float along = odd ? runs[i].x + runs[i].width - x : x - runs[i].x;
+
+            return first + run_byte_at(bytes, &runs[i], along);
         }
-
-        pen_x += advance;
-        offset = next;
     }
 
-    return first + run.length;
+    return first; /* the line draws no bytes: the caret goes before them */
 }
 
 uint32_t cf_text_line_of(const cf_text_content *content, const cf_text_line *lines, uint32_t count,
@@ -546,12 +768,16 @@ cf_point cf_text_scroll(const cf_text_content *content, const cf_text_line *line
     const uint32_t row = cf_text_line_of(content, lines, count, content->caret.value);
     const float caret_x = cf_text_caret_x(content, &lines[row], content->caret.value);
     const float caret_bottom = (float)row * line_height + line_height;
+    /* The distance from the edge the paragraph begins at, which is the direction the overflow
+     * happens in: an RTL walk runs its caret past the left the way an LTR one runs it past the
+     * right, and the slide answers for both the same way. */
+    const float along = content->direction == CF_TEXT_RTL ? lines[row].width - caret_x : caret_x;
     cf_point slide = {0.0f, 0.0f};
 
     /* Only the overflow is paid for: a caret the window already holds moves
      * nothing, so a field that fits its value reads as a label does. */
-    if (window.width > 0.0f && caret_x > window.width) {
-        slide.x = caret_x - window.width;
+    if (window.width > 0.0f && along > window.width) {
+        slide.x = along - window.width;
     }
 
     if (window.height > 0.0f && caret_bottom > window.height) {
@@ -559,4 +785,20 @@ cf_point cf_text_scroll(const cf_text_content *content, const cf_text_line *line
     }
 
     return slide;
+}
+
+cf_point cf_text_place(const cf_text_content *content, cf_point slide, cf_size window,
+                       float width) {
+    /* The slide moves the ink the way a pointer moves it: left, for a paragraph that begins at the
+     * band's left edge. */
+    cf_point at = {-slide.x, -slide.y};
+
+    if (content == NULL || content->direction != CF_TEXT_RTL) {
+        return at;
+    }
+
+    /* A right-to-left paragraph's ink begins at the band's right edge and the slide is paid along
+     * the way the text travels, so both terms turn around here rather than at every caller: the row
+     * keeps its room over at the left and the caret the slide moved is moved back. */
+    return (cf_point){slide.x + (window.width - width), at.y};
 }

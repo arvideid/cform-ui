@@ -47,6 +47,14 @@ typedef struct cf_text_stack {
 } cf_text_stack;
 
 /*
+ * Which way a walk's paragraph travels. A form that shows text written to the left leaves the
+ * field at its zero - the direction every walk laid before this enum existed - and a page that
+ * shows Arabic or Hebrew sets the other one so its lines begin at the right edge and the Latin
+ * or digits inside them stay readable in their own order.
+ */
+typedef enum cf_text_direction { CF_TEXT_LTR, CF_TEXT_RTL } cf_text_direction;
+
+/*
  * The text a node measures: measure_data points at one of these when the
  * node's measure slot is cf_text_measure. A line breaks at a space, after
  * a hyphen or an east-asian glyph, and where the text itself forces one;
@@ -83,6 +91,14 @@ typedef struct cf_text_content {
      * An editor needs the one behavior and a paragraph the other.
      */
     bool nowrap;
+    /*
+     * The direction the paragraph travels in. It moves the order a line's runs are
+     * drawn in and the edge a line's ink begins from, and nothing else: the bytes
+     * stay in the order they were written, the widths stay the widths the measure
+     * paid for, and an offset is still an offset into the same text. That is what
+     * lets a translated page flip its direction without the layout under it moving.
+     */
+    cf_text_direction direction;
 } cf_text_content;
 
 /*
@@ -120,9 +136,9 @@ uint32_t cf_text_lines(const cf_text_content *content, float max_width, cf_text_
                        uint32_t capacity);
 
 /*
- * A stretch of a laid line that one font draws: its bytes, the pen distance from the line's
- * left edge where they stand, the width they measure, and the font that measured them. The
- * bytes point inside the line, so they live as long as the line's do.
+ * A stretch of a laid line that one font draws in one direction: its bytes, the pen distance
+ * from the line's left edge where they stand, the width they measure, and the font that measured
+ * them. The bytes point inside the line, so they live as long as the line's do.
  */
 typedef struct cf_text_run {
     cf_font font;
@@ -132,13 +148,23 @@ typedef struct cf_text_run {
     /* True of the stretch that closes a capped walk. The sign is not in the text, so a run
      * that carries nothing else arrives with no bytes and a width all the same. */
     bool ellipsis;
+    /* True when the run's letters travel to the left, so its first byte stands at its right
+     * edge. A renderer that shapes hands the bytes to the shaper with that direction; one that
+     * blits glyph by glyph steps from the right. `x` and `width` already account for the order,
+     * so a renderer that ignores the flag still puts the run in the right place - it draws the
+     * letters inside it the wrong way round. */
+    bool rtl;
 } cf_text_run;
 
 /*
- * The runs a laid line is drawn from, handed to `visit` in the order the pen travels them.
- * Where the stack's first font cannot draw a codepoint the next one takes it, and the run ends
+ * The runs a laid line is drawn from, handed to `visit` in the order the pen travels them -
+ * which for a line of one direction is the order the bytes were written in, and for a line that
+ * mixes directions is the order a reader meets them in from the line's left edge. Where the
+ * stack's first font cannot draw a codepoint the next one takes it, and the run ends
  * there - so the widths add up to the line's own width, and a renderer draws every glyph with
- * the font whose advance placed it rather than with the primary's. Kerning holds inside a run
+ * the font whose advance placed it rather than with the primary's. A run also ends where the
+ * direction it travels in changes, which is what gives each stretch the flag above and the
+ * line its visual order. Kerning holds inside a run
  * and gives way across its edge, which is the rule the walk measured with: the distance a
  * letter stands from its line's edge is the same answer here and in cf_text_caret_x, because
  * both read the same fonts in the same order.
@@ -150,10 +176,18 @@ void cf_text_each_run(const cf_text_content *content, const cf_text_line *line,
                       void (*visit)(void *user_data, const cf_text_run *run), void *user_data);
 
 /*
- * The pen distance from a laid line's left edge to a byte offset of the
+ * The pen distance from a laid line's left ink edge to a byte offset of the
  * content's own text, clamped into the line: an offset the line does not hold
  * stands at one of its ends, because a caret that floats past the ink is a caret
  * in the wrong place. Zero for a line this content never laid.
+ *
+ * The distance is measured where the ink is, not along the bytes, so a line that
+ * mixes directions answers the position a reader sees rather than the one a
+ * `strlen` would count to. An offset between two stretches that travel different
+ * ways stands on the edge they share - the one number both agree on - and an
+ * offset before the first byte or past the last stands on the edge the paragraph
+ * begins and ends at, which comes from its own direction rather than from the
+ * stretch that happens to lie there.
  */
 float cf_text_caret_x(const cf_text_content *content, const cf_text_line *line, uint32_t offset);
 
@@ -163,14 +197,24 @@ float cf_text_caret_x(const cf_text_content *content, const cf_text_line *line, 
  * the line's first glyph answers the offset it starts at and a point past its
  * last glyph answers the offset one beyond, so a click at the end of a word
  * lands after the word rather than inside it.
+ *
+ * A line that mixes directions is answered stretch by stretch: the point falls in
+ * whichever stretch's interval holds it, and inside a stretch that travels left
+ * the bytes are counted back from that stretch's right edge. A point landing
+ * exactly on the edge two stretches share belongs to the stretch on its right, and
+ * the offset it answers is the one that edge carries inside that stretch - the two
+ * stretches agree on where the edge is and disagree on what stands there, which is
+ * the one choice this inverse cannot make for a person who clicked on nothing.
  */
 uint32_t cf_text_offset_at(const cf_text_content *content, const cf_text_line *line, float x);
 
 /*
  * How far a box of `window` must slide a laid walk so the caret the content
  * states stays inside it: never negative, and no further than the caret at
- * the trailing edge. A walk that states no caret, or one the window already
- * holds, needs no slide and answers zero - which is why a page of labels
+ * the trailing edge - where the trailing edge is the direction the paragraph
+ * travels, so an RTL walk answers for a caret that ran past the left. A walk
+ * that states no caret, or one the window already holds, needs no slide and
+ * answers zero - which is why a page of labels
  * paints exactly where it did before this function existed.
  *
  * The slide is derived from the caret rather than remembered, so an offset
@@ -181,6 +225,18 @@ uint32_t cf_text_offset_at(const cf_text_content *content, const cf_text_line *l
  */
 cf_point cf_text_scroll(const cf_text_content *content, const cf_text_line *lines, uint32_t count,
                         cf_size window);
+
+/*
+ * Where a laid row's ink begins, measured from the box's own content edge: the slide the walk's
+ * caret demanded, applied the way the paragraph travels, and the room a right-to-left row leaves
+ * over at the left so its ink ends at the band's right edge. `slide` is what cf_text_scroll
+ * answered for the walk and `width` the row's own, so the answer is arithmetic and a page may ask
+ * it once per row every frame. The paint lays a row's runs from this answer and a widget that turns
+ * a click into an offset reads the same one, which is the whole reason a caret a person aimed at
+ * and the glyph drawn there agree on a page that reads the other way. A left-to-right row answers
+ * the slide alone.
+ */
+cf_point cf_text_place(const cf_text_content *content, cf_point slide, cf_size window, float width);
 
 /* The line a byte offset falls on: the first whose ink reaches it, the last
  * when the offset sits past all of them, and zero lines for a walk of none. */
