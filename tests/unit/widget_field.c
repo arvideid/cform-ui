@@ -2956,6 +2956,82 @@ static void the_keyboards_caret_blinks_on_a_deadline(void) {
     cf_ctx_free(&ctx);
 }
 
+/*
+ * The word a host says for the person it runs for: the mark stops turning over and the shell is
+ * left no wake to honour. What is worth checking is not that a flag was stored - it is that both
+ * places the engine moves on its own stop, that a mark caught mid-blink is put back rather than
+ * left away, and that the page can be handed its motion again without anything else changing.
+ */
+static void a_page_asked_for_stillness_holds_its_mark_and_asks_nothing(void) {
+    char bytes[16] = {0};
+    cf_text_edit text = {.chars = bytes, .length = 0u, .capacity = 16u};
+    blink_page page = {.text = &text, .holds_field = true};
+    cf_ctx ctx;
+
+    if (!cf_ctx_init(&ctx, 64u * 1024u)) {
+        CF_CHECK(false, "the context starts");
+        return;
+    }
+
+    page.theme = *cf_theme_default();
+    page.theme.variants[CF_ROLE_FIELD].focused.caret =
+        (cf_opt_color){.present = true, .value = BLINK_TONE};
+    cf_use_theme(&ctx, &page.theme);
+
+    /* Silence is not an ask: a page nobody has spoken for moves exactly as its page writes. */
+    CF_CHECK(!cf_reduces_motion(&ctx), "a context that was only zeroed moves");
+    cf_set_reduce_motion(NULL, true);
+    CF_CHECK(!cf_reduces_motion(NULL), "and a context that is not there answers for nothing");
+
+    cf_command_list stream = {0};
+    cf_rect where = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, 0.02f, &stream);
+    press(&ctx, 10.0f, 10.0f);
+    lift(&ctx, 10.0f, 10.0f);
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+
+    CF_CHECK(caret_of(&stream, &where), "the mark stands while the page still moves");
+    const cf_rect lit = where;
+    const uint32_t lit_count = stream.count;
+
+    /* Two halves in: the blink has taken the mark away, which is the state the preference has to
+     * recover from rather than the one it happens to be asked in. */
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(!caret_of(&stream, &where), "and a half later it is away");
+
+    cf_set_reduce_motion(&ctx, true);
+    CF_CHECK(cf_reduces_motion(&ctx), "the word reaches the page it was said for");
+
+    /* The frame after the ask: the dark mark is put back and the clock is not running, so the
+     * stream is the lit one again with nothing else added or dropped. */
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(caret_of(&stream, &where), "a page asked to keep still shows its mark");
+    CF_CHECK(where.x == lit.x && where.y == lit.y && where.width == lit.width &&
+                 where.height == lit.height,
+             "standing where it stood before the half took it");
+    CF_CHECK(stream.count == lit_count, "and the stream holds nothing else that moved");
+    CF_CHECK(!cf_frame_deadline(&ctx).present, "so the shell is left no wake to honour");
+
+    /* Several frames on, the same: a clock that kept running behind the guard would have turned
+     * the mark over twice by here and asked for each turn. */
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_HALF, &stream);
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(caret_of(&stream, &where), "the mark is still there two seconds on");
+    CF_CHECK(stream.count == lit_count, "and still the only thing that differs from the lit frame");
+    CF_CHECK(!cf_frame_deadline(&ctx).present, "and still nothing was asked of the shell");
+
+    /* The word withdrawn: the page blinks again, from the start of a half rather than from the
+     * remainder of one nobody ran, and the ask comes back with it. */
+    cf_set_reduce_motion(&ctx, false);
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(caret_of(&stream, &where), "the half starts again from the word");
+    CF_NEAR(cf_frame_deadline(&ctx).value, BLINK_HALF - BLINK_STEP);
+
+    cf_ctx_free(&ctx);
+}
+
 int main(void) {
     printf("widget field\n");
 
@@ -3022,6 +3098,7 @@ int main(void) {
     CF_RUN(a_run_goes_back_when_the_box_that_held_it_leaves);
     CF_RUN(a_run_over_the_room_the_field_keeps_is_refused_whole);
     CF_RUN(the_keyboards_caret_blinks_on_a_deadline);
+    CF_RUN(a_page_asked_for_stillness_holds_its_mark_and_asks_nothing);
 
     return CF_REPORT();
 }

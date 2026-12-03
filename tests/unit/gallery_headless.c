@@ -488,6 +488,15 @@ static void step(cf_event event) {
     flush_frames();
 }
 
+/* One frame with no event in it, at a stated interval: what a shell does when the deadline a page
+ * left behind runs out. The caret's half arrives this way - nothing the hand did, only time. */
+static void run_frame(float seconds) {
+    cf_command_list list = {0};
+    cf_frame_run(&session, build, &host, current_size(), seconds, &list);
+    record_frame(&list);
+    flush_frames();
+}
+
 /* Open a session: a fresh ctx with the theme, fonts and assets a shell
  * installs before the first frame, then one paint that gives hit-testing
  * its rects. The caller then steers with step() and closes with end_session. */
@@ -522,9 +531,9 @@ static void start_session(cf_size size) {
     shell_backend.create_texture = fake_create_texture;
 
     host.theme = cf_theme_default();
-    /* The fixture, not the previous case, decides where a preference starts: the motion chapter
-     * lets a press set one, and a case that runs after it has to see the same page. */
-    host.less_motion = false;
+    /* The fixture, not the previous case, decides where a preference starts: a chapter lets a press
+     * set one in the context, and a case that runs after it has to see the same page. */
+    cf_set_reduce_motion(&session, false);
     gallery_host_open(&host, mono_font, mono_font);
     host.logo = (cf_image_content){
         .texture = shell_backend.create_texture(shell_backend.user_data, 8u, 8u, host.checker),
@@ -639,7 +648,10 @@ static bool tap(const char *name) {
  * would produce, just without the intermediate hit walk. The session stays open
  * at whichever step reached the needle, so the caller can tap it next. */
 #define REVEAL_STEP_PX 192.0f
-#define REVEAL_MAX_STEPS 40u
+/* Enough steps to reach the last chapter a page of twenty-one prose rules runs to. The walk stops
+ * at the needle, so a cap that is larger than the document costs nothing; one smaller than it turns
+ * a chapter at the end into a case that reports its precondition instead of its claim. */
+#define REVEAL_MAX_STEPS 60u
 
 /* Move the page to a stated offset and repaint. Offsets past the document's
  * height clamp back to its end: the helper does not know the content height, so
@@ -1956,10 +1968,11 @@ static void a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands(void)
 
 /*
  * A reader who asked for less motion gets the destination, not the same trip slowed down. The
- * preference lives in the driver's block and the build is the only place that can honour it, since
- * the build is what asks for the frame after this one - so the chapter's own switch has to change
- * how many frames a press costs, which is what this case counts. The press that turns the
- * preference back off aims the same tween at the near end, and the trip is long again.
+ * preference is the context's, since the engine has to read the same word for the mark it turns
+ * over, and the build is the only place that can honour it for a tween - the build is what asks for
+ * the frame after this one, so the chapter's own switch has to change how many frames a press
+ * costs, which is what this case counts. The press that turns the preference back off aims the same
+ * tween at the near end, and the trip is long again.
  */
 static void asking_for_less_motion_lands_the_number_without_another_frame(void) {
     /* A fresh session rather than the open one: the case above left its puck at the far end, and
@@ -1971,7 +1984,7 @@ static void asking_for_less_motion_lands_the_number_without_another_frame(void) 
     }
 
     tap("less motion");
-    CF_CHECK(host.less_motion, "the press wrote the preference the page reads");
+    CF_CHECK(cf_reduces_motion(&session), "the press wrote the preference the page reads");
 
     tap("send it");
     end_session();
@@ -1985,7 +1998,7 @@ static void asking_for_less_motion_lands_the_number_without_another_frame(void) 
      * trip is spread over frames again. Without this the case would pass for a page that never
      * animated at all. */
     tap("less motion");
-    CF_CHECK(!host.less_motion, "and turning it off writes the other answer");
+    CF_CHECK(!cf_reduces_motion(&session), "and turning it off writes the other answer");
 
     tap("bring it back");
     end_session();
@@ -1994,6 +2007,113 @@ static void asking_for_less_motion_lands_the_number_without_another_frame(void) 
              "the near end is where the trip went");
     CF_CHECK(frames_flushed > 1u, "and it took the frames more than one to get there");
 }
+
+/* The half the engine keeps its mark on, restated here so the case steps the time the rule has to
+ * answer to rather than trusting a number it cannot read from outside src/node. */
+#define CARET_HALF 0.53f
+
+/*
+ * Chapter twenty-one's claim is about the shell rather than the page: a field the keyboard stands
+ * in leaves a wake behind so its mark can turn over, and a person who asked for less motion leaves
+ * no wake while the mark itself stays. Neither half shows in one frame, so the case runs the time a
+ * resting shell would have slept out and reads the two answers that are public: the deadline
+ * standing after the frame, and the number of boxes the frame painted. The mark is the only box a
+ * page turns over by itself, so the two halves of a blink differ by exactly one - which is what
+ * makes the count a witness rather than a coincidence, and what tells the lit half from the dark
+ * one without the case having to know which one the walk's own frames left the clock in.
+ *
+ * The chapter's switch is a button, and a press hands the keyboard to the box it lands on, so the
+ * case gives it back to the field before it asks the field for anything. That is the point of the
+ * last pair of assertions: less motion is not less keyboard.
+ */
+static void the_mark_that_stands_still_leaves_the_shell_no_wake(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_to("keep it still", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    CF_CHECK(!cf_frame_deadline(&session).present,
+             "a page with a field on it and no keyboard in it asks for nothing");
+
+    /* The keyboard goes to the chapter's own box by its key: an empty field paints no word of its
+     * own to press on, and a press would be a pointer story rather than this one. */
+    cf_focus_key(&session, cf_ctx_key(&session, "caret-entry"));
+    run_frame(1.0f / 60.0f);
+
+    const cf_opt_seconds first = cf_frame_deadline(&session);
+    CF_CHECK(first.present, "the box holding the keyboard asks to be seen turn over");
+    CF_CHECK(first.value > 0.0f && first.value <= CARET_HALF,
+             "and asks for the remainder of the half it stands in, not for the next frame");
+    const uint32_t one_phase = recorded_count;
+
+    /* A whole half later the mark has turned over, and the frame is one box different. */
+    run_frame(CARET_HALF);
+    const uint32_t other_phase = recorded_count;
+    CF_CHECK(cf_frame_deadline(&session).present, "and the page still owes itself a look");
+    CF_CHECK(one_phase + 1u == other_phase || other_phase + 1u == one_phase,
+             "a half turns the mark over and costs exactly the box the mark is");
+    const uint32_t lit = one_phase > other_phase ? one_phase : other_phase;
+
+    /* The press has to land on the half where the mark is away: on the lit half there would be
+     * nothing for the ask to put back, and the case would pass for a page that never had a clock at
+     * all. A blink turns over every half, so one more frame is the most the parity the walk left
+     * behind can cost. */
+    uint32_t to_dark = 0u;
+
+    while (recorded_count != lit - 1u && to_dark < 2u) {
+        run_frame(CARET_HALF);
+        to_dark++;
+    }
+
+    CF_CHECK(recorded_count == lit - 1u, "the press lands on the half the mark is away in");
+
+    tap("keep it still");
+    CF_CHECK(cf_reduces_motion(&session), "the press put the ask where the engine reads it");
+    CF_CHECK(page_reads("less motion is asked for"), "the line says which way the ask stands");
+
+    /* The keyboard back, and the half runs: a clock still going would have taken the mark away on
+     * the odd frame below, and a setter that left a dark half standing would show the mark gone
+     * with the press that was meant to put it back. */
+    cf_focus_key(&session, cf_ctx_key(&session, "caret-entry"));
+    run_frame(1.0f / 60.0f);
+    CF_CHECK(recorded_count == lit, "a mark caught mid-blink is put back rather than left away");
+    CF_CHECK(!cf_frame_deadline(&session).present, "and the shell is left no wake to honour");
+
+    /* Asked on an odd and on an even number of halves: a clock still running would have turned the
+     * mark over twice and asked for each turn, and only the odd frame tells a stopped clock from
+     * one that happens to be lit again by the time the pair is over. */
+    run_frame(CARET_HALF);
+    CF_CHECK(recorded_count == lit, "the mark stands a whole half after the word");
+    run_frame(CARET_HALF);
+    CF_CHECK(recorded_count == lit, "and stands two halves after it, asked for nothing");
+    CF_CHECK(!cf_frame_deadline(&session).present, "and still nothing was asked of the shell");
+
+    /* The ask was for less motion, not for less keyboard: the still box takes what it took before,
+     * and taking it does not put the wake back. */
+    step(typed_text("hi"));
+    CF_CHECK(host.blink.length == 2u, "a field on a still page still takes the keys it took");
+    CF_CHECK(!cf_frame_deadline(&session).present, "and typing into it asks for nothing either");
+    /* The bytes are a box of their own on the stream now, so the closing comparison runs against
+     * this frame rather than against the empty one the mark was counted in. */
+    const uint32_t held = recorded_count;
+
+    /* The other way of the switch, which is the half that keeps the case from passing for a page
+     * that never had a clock: the word withdrawn, the wake comes back and the mark turns over. */
+    tap("keep it still");
+    CF_CHECK(!cf_reduces_motion(&session), "the same press turns the word back off");
+    cf_focus_key(&session, cf_ctx_key(&session, "caret-entry"));
+    run_frame(1.0f / 60.0f);
+    CF_CHECK(cf_frame_deadline(&session).present, "withdrawn, the ask leaves a wake again");
+    run_frame(CARET_HALF);
+    CF_CHECK(recorded_count == held - 1u, "and the half takes the box back off the stream");
+    end_session();
+}
+
+/* How far the Tab ring may run before the case calls the walk a loop. The page's focusable boxes
+ * grow with every chapter, so the number is a safety net with room rather than a census. */
+#define TAB_WALK_LIMIT 40u
 
 /* Chapter ten, and the ring the whole page is in: from a cold start the first
  * Tab stands the keyboard on the page's first control, the walk steps past the
@@ -2032,7 +2152,10 @@ static void the_keyboard_walks_the_page_and_asks_where_it_stands(void) {
      * its start. Stepping until the keyboard stands on the first control again is what keeps this
      * about the wrap rather than about how many controls were written below the chips: a chapter
      * added at either end lengthens the run without changing the rule, and asking every box on the
-     * way would only prove that something down there answers a key. */
+     * way would only prove that something down there answers a key. The limit is a safety net with
+     * room for the chapters the page has grown since it was written, not a claim about their
+     * number.
+     */
     const uint32_t opener = cf_slot_named(&session, cf_ctx_key(&session, "count"));
     CF_CHECK(opener != CF_NO_LINK, "the control the walk started on is a box this frame laid");
 
@@ -2041,9 +2164,9 @@ static void the_keyboard_walks_the_page_and_asks_where_it_stands(void) {
     do {
         step(tab_key(false));
         around++;
-    } while (around < 24u && !cf_focused(&session, cf_node_id(&session, opener)));
+    } while (around < TAB_WALK_LIMIT && !cf_focused(&session, cf_node_id(&session, opener)));
 
-    CF_CHECK(around < 24u, "a walk off the end of the page returns to its start");
+    CF_CHECK(around < TAB_WALK_LIMIT, "a walk off the end of the page returns to its start");
 
     step(key_down(CF_KEY_ENTER));
 
@@ -2504,11 +2627,11 @@ static void a_bridge_hears_the_page_the_way_a_person_reads_it(void) {
                  entry->selection_start.value == 1u && entry->selection_end.value == 1u,
              "and where the caret is, as offsets into the bytes");
 
-    /* The three single-line boxes the page builds - chapter two's entry, chapter fourteen's
-     * signature and chapter fifteen's box to compose in - beside the one field declared to break
-     * lines. Four is the whole page: a box that takes typed text and is not one of those is
-     * claiming something it does not do. */
-    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_TEXT_BOX) == 4u,
+    /* The four single-line boxes the page builds - chapter two's entry, chapter fourteen's
+     * signature, chapter fifteen's box to compose in and chapter twenty-one's blinking field -
+     * beside the one field declared to break lines. Five is the whole page: a box that takes typed
+     * text and is not one of those is claiming something it does not do. */
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_TEXT_BOX) == 5u,
              "every field the page builds answers, and no other box claims to take typed text");
     CF_CHECK(entry != NULL && entry->announce == CF_ANNOUNCE_NONE,
              "a field is not a news line: no region covers what a person is typing into");
@@ -2876,13 +2999,14 @@ static void the_switch_the_page_holds_moves_under_both_hands(void) {
 
     uint32_t around = 0u;
 
-    while (*click_count(&session) == 0u && around < 24u) {
+    while (*click_count(&session) == 0u && around < TAB_WALK_LIMIT) {
         step(key_down(CF_KEY_ENTER));
         step(tab_key(false));
         around++;
     }
 
-    CF_CHECK(around < 24u, "the walk comes round the page instead of stopping on the way");
+    CF_CHECK(around < TAB_WALK_LIMIT,
+             "the walk comes round the page instead of stopping on the way");
     CF_CHECK(*click_count(&session) == 1u, "and the key asked the box the wrapped walk reached");
     CF_CHECK(!*switch_shut(&session), "while the box that was switched off holds no bit for it");
 
@@ -3663,6 +3787,7 @@ int main(void) {
     CF_RUN(the_badge_switch_moves_it_and_the_logo_still_paints);
     CF_RUN(a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands);
     CF_RUN(asking_for_less_motion_lands_the_number_without_another_frame);
+    CF_RUN(the_mark_that_stands_still_leaves_the_shell_no_wake);
     CF_RUN(the_keyboard_walks_the_page_and_asks_where_it_stands);
     CF_RUN(the_box_that_closes_hands_the_keyboard_back);
     CF_RUN(the_page_can_ask_the_shell_to_leave);

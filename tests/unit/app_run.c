@@ -170,6 +170,35 @@ static cf_node composing_page(cf_ctx *ctx, void *user_data) {
     return root;
 }
 
+/* The page a caret stands on: one real field, focused by the hand the device hands it. The tone is
+ * the theme's own mark moved somewhere nothing else on the page wears it, so a count of it out of
+ * the stream is a count of the caret and not of the border it happens to share a colour with. */
+static char typed_bytes[16];
+static cf_text_edit typed;
+static cf_theme shell_theme;
+
+#define MARK_TONE ((cf_color){99u, 99u, 99u, 255u})
+
+static cf_node caret_page(cf_ctx *ctx, void *user_data) {
+    cf_node root = counting_box(ctx, user_data);
+    cf_node field = cf_field(ctx, "entry", &typed, &fake_fonts, CF_FIELD_SINGLE);
+
+    field.style.width = CF_PX(20.0f);
+    field.style.height = CF_PX(20.0f);
+
+    const cf_node children[] = {field};
+    root.children = cf_children(ctx, children, 1u);
+    root.child_count = 1u;
+
+    /* The frame's own answer, named here rather than in a fixture: a build is the only place this
+     * tier can see what the shell put into the context before it ran. */
+    if (user_data != NULL) {
+        *(bool *)user_data = cf_reduces_motion(ctx);
+    }
+
+    return root;
+}
+
 /* "a", the ideograph U+65E5, "b" - a word no single face of the stack could draw
  * on its own. The ideograph closes the literal it starts, or its last byte would
  * swallow the letter after it. The bytes outlive the frame because the label
@@ -490,6 +519,7 @@ static void reset(const fake_hand *hands, uint32_t count) {
 
     composed = (cf_text_edit){.chars = composed_bytes, .capacity = sizeof composed_bytes};
     other = (cf_text_edit){.chars = other_bytes, .capacity = sizeof other_bytes};
+    typed = (cf_text_edit){.chars = typed_bytes, .capacity = sizeof typed_bytes};
 
     for (uint32_t at = 0u; at < (uint32_t)(sizeof asked_shapes / sizeof asked_shapes[0]); ++at) {
         asked_shapes[at] = CF_CURSOR_DEFAULT;
@@ -705,6 +735,79 @@ static void a_device_with_no_wait_slot_still_runs(void) {
 
     CF_CHECK(frames_built == 1u, "a deadline with nowhere to be spent built no extra frame");
     CF_CHECK(presents == 3u, "and the window was still served on every turn it was left to");
+}
+
+/* How many fills of one tone the stream the device last held carries: the way to ask a shell what a
+ * page painted without reaching into the paint layer from a test of the loop. */
+static uint32_t marks(const cf_recorder *recorder, cf_color tone) {
+    uint32_t found = 0u;
+
+    for (uint32_t i = 0u; i < recorder->count; ++i) {
+        const cf_command command = recorder->commands[i];
+
+        if (command.kind == CF_COMMAND_FILL && command.color.red == tone.red &&
+            command.color.green == tone.green && command.color.blue == tone.blue) {
+            found++;
+        }
+    }
+
+    return found;
+}
+
+/*
+ * The keyboard's mark is the one thing in this engine that moves on a clock of its own, and the
+ * shell is where that shows: the wait it asks the device for is the rest of the half the caret is
+ * standing in. The preference the config opens is the same door read the other way - the page is
+ * built by the same events and still paints the same mark, and what goes is the length the device
+ * was told to sleep out, which is the difference between a page that keeps still and one that was
+ * never drawn at all.
+ */
+static void a_still_page_keeps_its_mark_and_asks_for_no_wake(void) {
+    cf_recorder recorder = {.arena = &store};
+    const cf_backend backend = driven_backend(&recorder);
+
+    shell_theme = *cf_theme_default();
+    shell_theme.variants[CF_ROLE_FIELD].focused.caret =
+        (cf_opt_color){.present = true, .value = MARK_TONE};
+
+    /* A hand down, a drain that ends, the same hand down again now the frame has a box to land on,
+     * the lift that leaves the keyboard in the field, and then two dry turns: the first ends the
+     * drain the lift was in, the second is the idle turn the caret's ask is spent on. The quit
+     * comes after it, so the last wait the recorder holds is the length the standing mark named. */
+    static const fake_hand hands[] = {
+        {{.type = CF_EVENT_POINTER_DOWN, .position = {10.0f, 10.0f}, .button = 1u}, true},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_DOWN, .position = {10.0f, 10.0f}, .button = 1u}, true},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_UP, .position = {10.0f, 10.0f}, .button = 1u}, true},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_QUIT}, true}};
+
+    bool told = true;
+    reset(hands, (uint32_t)(sizeof hands / sizeof hands[0]));
+    cf_app_run(&(cf_app_config){
+        .build = caret_page, .build_user_data = &told, .backend = backend, .theme = &shell_theme});
+
+    const uint32_t moving = frames_built;
+    CF_CHECK(!told, "a run that named no preference left the page to move as it was written");
+    CF_CHECK(marks(&recorder, MARK_TONE) == 1u, "the field the keyboard stands in paints its mark");
+    CF_CHECK(recorder.waited > 0.0f,
+             "and the shell is told how long to wait before turning it over");
+    CF_CHECK(recorder.waited <= 0.53f, "by no more than the half a caret turns over in");
+
+    reset(hands, (uint32_t)(sizeof hands / sizeof hands[0]));
+    told = false;
+    cf_app_run(&(cf_app_config){.build = caret_page,
+                                .build_user_data = &told,
+                                .backend = backend,
+                                .theme = &shell_theme,
+                                .reduce_motion = true});
+
+    CF_CHECK(told, "the word the config opened reaches the build that reads its context");
+    CF_CHECK(frames_built == moving, "the same events built the same frames");
+    CF_CHECK(marks(&recorder, MARK_TONE) == 1u, "and the mark is still there to be seen");
+    CF_CHECK(recorder.waited == 0.0f, "with no length named for the device to sleep out");
 }
 
 /*
@@ -1215,6 +1318,7 @@ int main(void) {
     CF_RUN(a_resting_page_asks_to_be_left_alone);
     CF_RUN(a_page_with_a_deadline_is_woken_for_that_deadline);
     CF_RUN(a_device_with_no_wait_slot_still_runs);
+    CF_RUN(a_still_page_keeps_its_mark_and_asks_for_no_wake);
     CF_RUN(the_inspector_toggles_on_f12);
     CF_RUN(the_inspector_reads_the_page_contrast);
     CF_RUN(the_stream_names_the_font_that_measured_each_run);
