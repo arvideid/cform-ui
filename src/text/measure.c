@@ -43,12 +43,73 @@ static const cf_font *font_of(const cf_text_stack *stack, uint32_t codepoint) {
     return &stack->fonts[0];
 }
 
-static float step_pen(const cf_text_stack *stack, text_pen *pen, uint32_t codepoint) {
-    const cf_font *font = font_of(stack, codepoint);
-    const uint32_t previous = font == pen->font ? pen->previous : 0u;
+/*
+ * What one character costs the pen, and the pen it leaves behind.
+ *
+ * `before` is read rather than moved into, so a walk can price a character before it decides which
+ * line the character stands on and commit the answer by assigning the pen back. `head` is the
+ * distance of the character's first codepoint alone, the incoming kerning included: what a caret
+ * walk that starts at the character's opening byte needs, since it adds the rest itself.
+ *
+ * One face draws a whole character. Where the stack's first face lacks one of its codepoints and a
+ * later face has them all, that later face takes the character, so a mark and the letter written on
+ * it travel in the same command - which is the only way a renderer that shapes can place the mark
+ * where it belongs. When no face has the whole character, the face its base needs draws it: a hole
+ * beside a letter is a worse failure than a letter drawn without one of its marks.
+ */
+typedef struct cluster_step {
+    const cf_font *face;
+    float width;
+    float head;
+} cluster_step;
 
-    *pen = (text_pen){.font = font, .previous = codepoint};
-    return font->ops->advance(font->handle, codepoint, previous);
+static cluster_step step_cluster(const cf_text_stack *stack, const text_pen *before, cf_string text,
+                                 uint32_t from, uint32_t to, text_pen *after) {
+    const cf_font *face = NULL;
+
+    for (uint32_t at = 0u; at < stack->count && face == NULL; ++at) {
+        uint32_t here = from;
+
+        while (here < to) {
+            uint32_t next = here;
+            if (!stack->fonts[at].ops->has_glyph(stack->fonts[at].handle,
+                                                 utf8_decode_at(text, here, &next))) {
+                break;
+            }
+            here = next;
+        }
+        if (here >= to) {
+            face = &stack->fonts[at];
+        }
+    }
+
+    uint32_t opened = from;
+    if (face == NULL) {
+        /* No face carries the whole character: the one its base needs draws what it can of it. */
+        face = font_of(stack, utf8_decode_at(text, from, &opened));
+    }
+
+    text_pen pen = *before;
+    cluster_step step = {.face = face, .width = 0.0f, .head = 0.0f};
+    uint32_t at = from;
+
+    while (at < to) {
+        uint32_t next = at;
+        const uint32_t codepoint = utf8_decode_at(text, at, &next);
+        /* Kerning across a face change belongs to no face, and a character never crosses one. */
+        const uint32_t previous = pen.font == face ? pen.previous : 0u;
+        const float advance = face->ops->advance(face->handle, codepoint, previous);
+
+        if (at == from) {
+            step.head = advance;
+        }
+        step.width += advance;
+        pen = (text_pen){.font = face, .previous = codepoint};
+        at = next;
+    }
+
+    *after = pen;
+    return step;
 }
 
 /* One line's answer: where the following line starts, one past the last
@@ -62,36 +123,40 @@ typedef struct line_scan {
 /*
  * One line's greedy fit from `start` within `max_width`: the line ends at
  * the last space that fit, after a hyphen or east-asian glyph that fit, at
- * the text's own break, or after the last glyph that fit when no break
+ * the text's own break, or after the last character that fit when no break
  * offers itself. `next` is where the next line starts; `width` is the
- * distance the line shows - everything through its last glyph that carried
+ * distance the line shows - everything through its last character that carried
  * ink, so the spaces a break would leave behind are not counted and the
  * spaces between words are. A space wider than the line hangs instead of
- * wrapping: only a glyph that carries ink can overflow. A `nowrap` scan keeps
+ * wrapping: only a character that carries ink can overflow. A `nowrap` scan keeps
  * none of those choices but the text's own break.
+ *
+ * A character is the unit this walk cuts between: a line never ends, and none
+ * ever opens, inside one (UAX #14 §5.4 LB1). The character class comes from the
+ * codepoint that opens it, since a mark says nothing about where a line may
+ * end - only about where it may not.
  */
 static line_scan scan_line(const cf_text_stack *stack, cf_string text, uint32_t start,
                            float max_width, bool nowrap) {
     float width = 0.0f;         /* everything the scan consumed, spaces included */
-    float inked = 0.0f;         /* width through the last glyph that carried ink */
+    float inked = 0.0f;         /* width through the last character that carried ink */
     uint32_t inked_end = start; /* one past the last byte that carried ink */
     uint32_t break_at = start;
     float break_width = 0.0f;
     uint32_t break_end = start;
     bool may_break = false;
     uint32_t at = start;
-    uint32_t next = 0u;
     text_pen pen = {0};
 
     while (at < text.length) {
-        const uint32_t codepoint = utf8_decode_at(text, at, &next);
+        const uint32_t end = cf_text_next_cluster(text, at);
+        uint32_t decoded = at;
+        const uint32_t codepoint = utf8_decode_at(text, at, &decoded);
+        text_pen stepped;
+        const cluster_step step = step_cluster(stack, &pen, text, at, end, &stepped);
 
         if (is_forced(codepoint)) {
-            uint32_t after = next;
-            if (codepoint == CARRIAGE_RETURN && next < text.length && text.chars[next] == '\n') {
-                after++;
-            }
-            return (line_scan){.next = after, .end = inked_end, .width = inked};
+            return (line_scan){.next = end, .end = inked_end, .width = inked};
         }
 
         if (codepoint == SPACE) {
@@ -99,37 +164,37 @@ static line_scan scan_line(const cf_text_stack *stack, cf_string text, uint32_t 
             break_width = inked;
             break_end = inked_end;
             may_break = true;
-            width += step_pen(stack, &pen, codepoint);
-            at = next;
+            width += step.width;
+            pen = stepped;
+            at = end;
             continue;
         }
 
-        const float advance = step_pen(stack, &pen, codepoint);
-
-        if (!nowrap && width + advance > max_width) {
+        if (!nowrap && width + step.width > max_width) {
             if (may_break) {
                 return (line_scan){.next = break_at, .end = break_end, .width = break_width};
             }
             if (inked > 0.0f) {
                 return (line_scan){.next = at, .end = inked_end, .width = inked};
             }
-            /* Nothing fits and nothing offers a break: the overflowing glyph
-             * opens the line it is too wide for. */
-            return (line_scan){.next = next, .end = next, .width = advance};
+            /* Nothing fits and nothing offers a break: the overflowing character
+             * opens the line it is too wide for, whole. */
+            return (line_scan){.next = end, .end = end, .width = step.width};
         }
 
-        width += advance;
+        width += step.width;
         inked = width;
-        inked_end = next;
+        inked_end = end;
         if (breaks_after(codepoint)) {
-            /* The breaking glyph rides on the line it ends, spaces inside
+            /* The breaking character rides on the line it ends, spaces inside
              * it included. */
-            break_at = next;
+            break_at = end;
             break_width = width;
-            break_end = next;
+            break_end = end;
             may_break = true;
         }
-        at = next;
+        pen = stepped;
+        at = end;
     }
 
     return (line_scan){.next = text.length, .end = inked_end, .width = inked};
@@ -217,17 +282,24 @@ static text_extent walk_lines(const cf_text_content *content, float max_width, c
 }
 
 /* The intrinsic minimum: the widest run between break opportunities, and
- * the count of runs - wrapped at that width, every run stands alone. */
+ * the count of runs - wrapped at that width, every run stands alone. The same
+ * character edges the line walk breaks between close a run, so the width the
+ * minimum names is a width the walk can actually lay a character at. */
 static text_extent runs_of(const cf_text_stack *stack, cf_string text) {
     text_extent extent = {0u, 0.0f, false};
     float run = 0.0f;
     bool open = false;
     uint32_t at = 0u;
-    uint32_t next = 0u;
     text_pen pen = {0};
 
     while (at < text.length) {
-        const uint32_t codepoint = utf8_decode_at(text, at, &next);
+        const uint32_t end = cf_text_next_cluster(text, at);
+        uint32_t decoded = at;
+        const uint32_t codepoint = utf8_decode_at(text, at, &decoded);
+        text_pen stepped;
+        const cluster_step step = step_cluster(stack, &pen, text, at, end, &stepped);
+
+        pen = stepped;
 
         if (is_forced(codepoint)) {
             if (open) {
@@ -239,10 +311,7 @@ static text_extent runs_of(const cf_text_stack *stack, cf_string text) {
             }
             run = 0.0f;
             pen = (text_pen){0};
-            at = next;
-            if (codepoint == CARRIAGE_RETURN && at < text.length && text.chars[at] == '\n') {
-                ++at;
-            }
+            at = end;
             continue;
         }
 
@@ -256,13 +325,13 @@ static text_extent runs_of(const cf_text_stack *stack, cf_string text) {
             }
             run = 0.0f;
             pen = (text_pen){0};
-            at = next;
+            at = end;
             continue;
         }
 
-        run += step_pen(stack, &pen, codepoint);
+        run += step.width;
         if (breaks_after(codepoint)) {
-            /* The glyph ends the run it belongs to: a hyphen stays on the
+            /* The character ends the run it belongs to: a hyphen stays on the
              * line it closes, an east-asian glyph the same. */
             if (run > extent.widest) {
                 extent.widest = run;
@@ -273,7 +342,7 @@ static text_extent runs_of(const cf_text_stack *stack, cf_string text) {
         } else {
             open = true;
         }
-        at = next;
+        at = end;
     }
 
     if (run > extent.widest) {
@@ -472,6 +541,10 @@ static void order_runs(laid_run *runs, uint32_t count) {
  * changes, then ordered as the line is read. A level split does not reset the pen and does not
  * change a width: that is what keeps the runs adding up to the line the measure counted, so a page
  * that flips its direction needs no new width from the layout under it.
+ *
+ * Both cuts are made between characters and never inside one, because a run is what a renderer
+ * hands its shaper as one piece of text: half a joined family shaped on its own loses the joiner
+ * that tied it to the picture beside it.
  */
 static uint32_t lay_runs(const cf_text_content *content, cf_string bytes, bool capped,
                          laid_run *runs, uint32_t capacity) {
@@ -484,18 +557,17 @@ static uint32_t lay_runs(const cf_text_content *content, cf_string bytes, bool c
     uint32_t at = 0u;
 
     while (at < bytes.length) {
-        uint32_t next = at;
-        const uint32_t codepoint = utf8_decode_at(bytes, at, &next);
-        const cf_font *took = font_of(stack, codepoint);
-        const uint32_t previous = took == pen.font ? pen.previous : 0u;
-        const float advance = took->ops->advance(took->handle, codepoint, previous);
+        const uint32_t end = cf_text_next_cluster(bytes, at);
+        text_pen stepped;
+        const cluster_step step = step_cluster(stack, &pen, bytes, at, end, &stepped);
+        const cf_font *took = step.face;
 
         if (at >= span.end) {
             span = bidi_span_at(bytes, at, base);
             /* A span always carries the byte that opened it; the guard keeps the walk moving
              * rather than spinning if a table ever names a class that resolves to nothing. */
             if (span.end <= at) {
-                span.end = next;
+                span.end = end;
             }
         }
 
@@ -505,17 +577,17 @@ static uint32_t lay_runs(const cf_text_content *content, cf_string bytes, bool c
             }
             run = (open_run){.font = took,
                              .start = at,
-                             .end = next,
-                             .head = advance,
-                             .width = advance,
+                             .end = end,
+                             .head = step.head,
+                             .width = step.width,
                              .level = span.level};
         } else {
-            run.end = next;
-            run.width += advance;
+            run.end = end;
+            run.width += step.width;
         }
 
-        pen = (text_pen){.font = took, .previous = codepoint};
-        at = next;
+        pen = stepped;
+        at = end;
     }
 
     if (run.font == NULL) {
