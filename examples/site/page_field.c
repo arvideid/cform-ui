@@ -89,6 +89,14 @@ static const char *const multiline[] = {
     "note.style.min_height = CF_PT(64.0f);",
 };
 
+static const char *const turning[] = {
+    "/* the same box, reading from the other edge */",
+    "edit.direction = CF_TEXT_RTL;",
+    "cf_node box = cf_field(ctx, \"subscribe\", &edit, &fonts, CF_FIELD_SINGLE);",
+    "/* the rows begin at the box's right edge and the arrows are read against that edge, */",
+    "/* while the value the build reads back stays the sentence in the order it was written */",
+};
+
 static const char *const words[] = {
     "ctx", "name", "text", "stack", "mode",
 };
@@ -98,7 +106,8 @@ static const char *const meanings[] = {
     "The field's name. It keys both the box and the history the undo key walks, so a field that "
     "changes name between frames loses what it holds and what it could step back to.",
     "The buffer and the marks over it: how much of it is written, where the caret stands, where "
-    "the selection runs back to, and how many runs it has refused for want of room.",
+    "the selection runs back to, how many runs it has refused for want of room, and which way its "
+    "letters travel.",
     "The fonts the value is laid in. Without them the field still edits and only draws nothing.",
     "Whether Enter breaks a line. cf_field_mode.CF_FIELD_SINGLE keeps one row's height whatever "
     "it holds and leaves Enter for the box's own activate; cf_field_mode.CF_FIELD_MULTILINE lays "
@@ -121,13 +130,21 @@ cf_node site_page_field(cf_ctx *ctx, const site_view *view) {
                    "for as long as the box is declared and in a fixed amount of memory, so a "
                    "field over a long value walks back through fewer steps."),
             site_panel(ctx, view, multiline, SITE_COUNT(multiline)),
+            site_p(ctx, view,
+                   "A value whose letters travel to the left says so on the buffer, and the box "
+                   "follows: its rows begin at the right edge, the key pointing left steps toward "
+                   "the end of the bytes, and the erase key travels with the arrow it belongs to "
+                   "rather than naming a side. What none of that touches is the value itself - the "
+                   "bytes and the offsets inside them stay in the order they were written, so the "
+                   "line a build writes about the field says the same sentence either way."),
+            site_panel(ctx, view, turning, SITE_COUNT(turning)),
             site_aside(ctx, view,
                        "A value the buffer has no room for is refused whole rather than cut in "
                        "half, so the number a page watches is edit.refusals and not a caret that "
                        "stopped moving. A bare space is kept as the character the device sent, so "
                        "typing into a box never asks the page to act."),
         },
-        4u);
+        6u);
 
     const cf_node blocks[] = {
         site_preview(ctx, view, (cf_node[]){field_demo(ctx, view)}, 1u),

@@ -160,8 +160,8 @@ The first configure downloads [SDL3](https://github.com/libsdl-org/SDL), which i
 a window. Leave the SDL flag off and nothing is downloaded: the engine never needs one.
 
 `gallery` is a scrolling page with every widget on it, and it reacts — type in the field,
-drag the scrollbars, watch the animated box. Resize the window and every line of text
-re-wraps to the new width. **F12** prints frame numbers on screen.
+drag the scrollbars, watch the animated box, turn a paragraph's reading edge. Resize the window
+and every line of text re-wraps to the new width. **F12** prints frame numbers on screen.
 
 The same page runs in a browser tab through [Emscripten](https://emscripten.org/) (needs
 `EMSDK` in the environment):
@@ -197,6 +197,9 @@ that prints them and the machine they were printed on.
   a wake at the end of each half-second rather than a frame every sixtieth — and a person who asked
   for less motion gets a mark that stands lit and no wake at all.
 - **Staying readable.** C17, no templates, no generated code, one layer per directory.
+- **Text that reads either way.** A paragraph states which edge its lines begin from, so a page
+  written to the left keeps its layout when its direction is turned; the bytes stay in the order
+  they were written, and Latin and digits inside a right-to-left paragraph keep their own order.
 - **Going where C goes**, browser tabs included.
 
 It is not a CSS engine, not a widget catalog, not an application framework. The widgets are

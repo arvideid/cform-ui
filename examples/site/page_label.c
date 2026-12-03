@@ -37,6 +37,13 @@ static const char *const wrapped[] = {
     "                 .access = CF_ACCESS_LABEL};",
 };
 
+static const char *const turning[] = {
+    "/* the same box, with its lines beginning at the other edge */",
+    "*content = (cf_text_content){.stack = fonts, .text = cf_string_of(translated),",
+    "                             .direction = CF_TEXT_RTL};",
+    "/* the bytes stay as they were written; the edge the ink is measured from is what moves */",
+};
+
 static const char *const words[] = {
     "ctx",
     "text",
@@ -68,12 +75,23 @@ cf_node site_page_label(cf_ctx *ctx, const site_view *view) {
                        "box with no max_lines stated, which is what every block of prose on this "
                        "site is."),
             site_panel(ctx, view, wrapped, SITE_COUNT(wrapped)),
+            site_p(
+                ctx, view,
+                "A text box states which edge its lines begin from. The direction moves the order "
+                "a line's stretches are drawn in and the side the ink is measured from, and "
+                "nothing else: the bytes stay in the order they were written, the widths stay what "
+                "the measure paid, and an offset is still an offset into the same text - which is "
+                "what lets a page turn its direction for a translation without the layout under it "
+                "moving. Letters and digits that are written to the left stay readable in their "
+                "own "
+                "order inside a paragraph that travels the other way."),
+            site_panel(ctx, view, turning, SITE_COUNT(turning)),
             site_p(ctx, view,
                    "A label is its own name to a screen reader, so a box that carries words "
                    "needs nothing else said about it. That is also why a control with no child "
                    "labels - a switch, a picture - is named by cf_node.name instead."),
         },
-        4u);
+        6u);
 
     const cf_node blocks[] = {
         site_preview(ctx, view, (cf_node[]){label_demo(ctx, view)}, 1u),
