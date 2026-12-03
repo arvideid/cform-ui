@@ -396,6 +396,46 @@ static void a_line_the_fallback_splits_paints_one_command_per_font_it_needed(voi
     CF_NEAR(painted, 38.0f); /* the runs together are the width the measure promised */
 }
 
+/*
+ * The drawing half of the rule the measure walks by: a character whose mark the primary cannot draw
+ * travels to the fallback whole, in one command. Two commands - the letter, then its mark - would
+ * hand a renderer an accent with no letter to sit on, which is the failure one face per character
+ * exists to prevent.
+ */
+static void a_character_the_fallback_needs_paints_as_one_command(void) {
+    /* "e" with an acute written above it, then "x": two characters over four bytes. */
+    static const char accented_bytes[] = "e\xCC\x81"
+                                         "x";
+    const cf_text_content accented = {
+        .stack = {.fonts = mixed_stack, .count = 2u},
+        .text = {accented_bytes, (uint32_t)(sizeof accented_bytes - 1u)}};
+    fixture f;
+    begin(&f);
+    f.styles[0] = cf_style_default();
+    f.styles[0].color = (cf_opt_color){.present = true, .value = (cf_color){10u, 10u, 10u, 255u}};
+    f.measures[0] = cf_text_measure;
+    f.measure_data[0] = (void *)&accented;
+    f.node_count = 1u;
+    f.rects[0] = box_at(10.0f, 10.0f, 100.0f, 30.0f);
+
+    cf_command_list list = {0};
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+
+    CF_CHECK(list.count == 2u, "the marked letter is one stretch and the plain one the next");
+    CF_CHECK(list.commands[0].font.ops == &wide_ops,
+             "the face that carries the whole character draws it, not the one that lacks the mark");
+    CF_CHECK(list.commands[0].text.length == 3u,
+             "and the mark rides in the same command rather than opening one of its own");
+    CF_NEAR(list.commands[0].rect.x, 10.0f);
+    CF_NEAR(list.commands[0].rect.width,
+            16.0f); /* both of its codepoints at the fallback's eight */
+    CF_CHECK(list.commands[1].font.ops == &latin_ops, "the letter after it returns to the primary");
+    CF_NEAR(list.commands[1].rect.x, 26.0f);
+    CF_NEAR(list.commands[1].rect.width, 10.0f);
+    CF_NEAR(list.commands[0].rect.width + list.commands[1].rect.width,
+            26.0f); /* and the two together are the width the measure counted */
+}
+
 static void text_wraps_inside_the_content_box_the_style_insets(void) {
     fixture f;
     begin(&f);
@@ -1211,6 +1251,7 @@ int main(void) {
     CF_RUN(children_paint_after_their_parent);
     CF_RUN(a_text_node_paints_one_command_per_line);
     CF_RUN(a_line_the_fallback_splits_paints_one_command_per_font_it_needed);
+    CF_RUN(a_character_the_fallback_needs_paints_as_one_command);
     CF_RUN(text_wraps_inside_the_content_box_the_style_insets);
     CF_RUN(a_text_node_without_a_color_paints_nothing);
     CF_RUN(a_capped_text_node_flags_the_line_the_ellipsis_closes);
