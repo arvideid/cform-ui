@@ -229,8 +229,10 @@ its loop, for when you already have one.
 
 That last one asks for its page-keeping the way the shell does: `cf_ctx_new` takes a small
 config — how big a frame may start, which theme, where copied text goes, whether less motion
-was asked for — and `cf_ctx_free` gives the whole thing back. A host that wants the storage
-inside a struct of its own can still declare one and prepare it with `cf_ctx_init`.
+was asked for — and `cf_ctx_free` gives the whole thing back. The context is opaque, so a host
+keeps the pointer wherever it suits and reads the frame through the doors next to it:
+`cf_frame_tree` for the view, `cf_frame_rect` for one box, `cf_slot_named` for a name, and
+`cf_memory_of` for what the page is holding.
 
 ## Contributing
 
