@@ -39,7 +39,7 @@
  * can see what the page paints after each step. */
 static const cf_command *recorded;
 static uint32_t recorded_count;
-static cf_ctx session;
+static cf_ctx *session;
 static bool session_open;
 static cf_cursor last_cursor;
 /* The frame's other device answer, read where the cursor's is: whether the box holding
@@ -106,6 +106,12 @@ static bool finite_rect(cf_rect rect) {
 static bool rects_overlap(cf_rect a, cf_rect b) {
     return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height &&
            b.y < a.y + a.height;
+}
+
+/* Whether the point lies in the box, the way the hit test reads it: inside the left and top edge
+ * and short of the far ones, so a row that laid no height holds nothing. */
+static bool rests_inside(cf_point at, cf_rect box) {
+    return at.x >= box.x && at.x < box.x + box.width && at.y >= box.y && at.y < box.y + box.height;
 }
 
 static bool rect_inside(cf_rect inner, cf_rect outer) {
@@ -456,9 +462,9 @@ static void flush_frames(void) {
      * the ask-when-moving contract would loop here rather than hang. */
     uint32_t guard = 0u;
 
-    while (cf_frame_requested(&session) && guard < 1000u) {
+    while (cf_frame_requested(session) && guard < 1000u) {
         cf_command_list list = {0};
-        cf_frame_run(&session, build, &host, size, step, &list);
+        cf_frame_run(session, build, &host, size, step, &list);
         record_frame(&list);
         ++guard;
     }
@@ -475,14 +481,14 @@ static void step(cf_event event) {
         return;
     }
 
-    cf_input(&session, event);
+    cf_input(session, event);
 
     /* One frame after every event, so a build that reads the new state
      * rebinds rects before the next cf_input. Without this, a switch that
      * disabled a button would leave it still enabled to the very last
      * event of the batch. */
     cf_command_list list = {0};
-    cf_frame_run(&session, build, &host, (cf_size){current_viewport.width, current_viewport.height},
+    cf_frame_run(session, build, &host, (cf_size){current_viewport.width, current_viewport.height},
                  1.0f / 60.0f, &list);
     record_frame(&list);
     flush_frames();
@@ -492,7 +498,7 @@ static void step(cf_event event) {
  * left behind runs out. The caret's half arrives this way - nothing the hand did, only time. */
 static void run_frame(float seconds) {
     cf_command_list list = {0};
-    cf_frame_run(&session, build, &host, current_size(), seconds, &list);
+    cf_frame_run(session, build, &host, current_size(), seconds, &list);
     record_frame(&list);
     flush_frames();
 }
@@ -505,7 +511,8 @@ static void start_session(cf_size size) {
     static cf_recorder recorder;
 
     if (session_open) {
-        cf_ctx_free(&session);
+        cf_ctx_free(session);
+        session = NULL;
         session_open = false;
         cf_arena_free(&store);
     }
@@ -515,13 +522,15 @@ static void start_session(cf_size size) {
         return;
     }
 
-    if (!cf_ctx_init(&session, SESSION_FRAME_BYTES)) {
+    session = cf_ctx_new((cf_ctx_config){.frame_bytes = SESSION_FRAME_BYTES});
+
+    if (session == NULL) {
         CF_CHECK(false, "the session's context starts");
         cf_arena_free(&store);
         return;
     }
 
-    cf_use_theme(&session, cf_theme_default());
+    cf_use_theme(session, cf_theme_default());
     recorder.arena = &store;
     recorder.count = 0u;
     recorder.capacity = 0u;
@@ -533,7 +542,7 @@ static void start_session(cf_size size) {
     host.theme = cf_theme_default();
     /* The fixture, not the previous case, decides where a preference starts: a chapter lets a press
      * set one in the context, and a case that runs after it has to see the same page. */
-    cf_set_reduce_motion(&session, false);
+    cf_set_reduce_motion(session, false);
     gallery_host_open(&host, mono_font, mono_font);
     host.logo = (cf_image_content){
         .texture = shell_backend.create_texture(shell_backend.user_data, 8u, 8u, host.checker),
@@ -543,14 +552,14 @@ static void start_session(cf_size size) {
     current_viewport = (cf_rect){0.0f, 0.0f, size.width, size.height};
 
     cf_command_list list = {0};
-    cf_frame_run(&session, build, &host, size, 1.0f / 60.0f, &list);
+    cf_frame_run(session, build, &host, size, 1.0f / 60.0f, &list);
     record_frame(&list);
     session_open = true;
 }
 
 static void end_session(void) {
-    last_cursor = cf_frame_cursor(&session);
-    last_text = cf_frame_takes_text(&session);
+    last_cursor = cf_frame_cursor(session);
+    last_text = cf_frame_takes_text(session);
 
     if (getenv("GALLERY_DEBUG") != NULL) {
         cf_recorder *r = shell_backend.user_data;
@@ -579,7 +588,8 @@ static void run_session(cf_size size, const cf_event *events, uint32_t count) {
 
 static void end_sessions(void) {
     if (session_open) {
-        cf_ctx_free(&session);
+        cf_ctx_free(session);
+        session = NULL;
         session_open = false;
     }
 
@@ -658,7 +668,7 @@ static bool tap(const char *name) {
  * it states the number and lets the next build put it through the scroller's own
  * inset. */
 static bool page_scroll_to(float offset) {
-    cf_scroll *held = cf_scroll_of(&session, cf_ctx_key(&session, "page"));
+    cf_scroll *held = cf_scroll_of(session, cf_ctx_key(session, "page"));
 
     if (held == NULL) {
         printf("    FAIL %s:%d: the page has no scroller to walk\n", __FILE__, __LINE__);
@@ -669,7 +679,7 @@ static bool page_scroll_to(float offset) {
     held->offset = offset;
 
     cf_command_list list = {0};
-    cf_frame_run(&session, build, &host, current_size(), 1.0f / 60.0f, &list);
+    cf_frame_run(session, build, &host, current_size(), 1.0f / 60.0f, &list);
     record_frame(&list);
     return true;
 }
@@ -740,17 +750,17 @@ static void a_click_counts_and_a_clear_ends_the_count(void) {
 
     run_session(current_size(), hands, at);
     if (getenv("GALLERY_DEBUG") != NULL) {
-        uint32_t *c = click_count(&session);
+        uint32_t *c = click_count(session);
         printf("      [clicks ptr=%p value=%u]\n", (void *)c, c != NULL ? *c : 0u);
     }
-    CF_CHECK(*click_count(&session) == 3u, "three clicks, three counted");
+    CF_CHECK(*click_count(session) == 3u, "three clicks, three counted");
 
     at = 0u;
     TAP(hands, &at, "clear");
     hands[at++] = (cf_event){.type = CF_EVENT_QUIT};
 
     run_session(current_size(), hands, at);
-    CF_CHECK(*click_count(&session) == 0u, "the clear empties the block the name keys");
+    CF_CHECK(*click_count(session) == 0u, "the clear empties the block the name keys");
 }
 
 static void a_switched_off_button_takes_no_click(void) {
@@ -763,8 +773,8 @@ static void a_switched_off_button_takes_no_click(void) {
 
     run_session(current_size(), hands, at);
 
-    CF_CHECK(*switch_off(&session), "the switch flipped");
-    CF_CHECK(*click_count(&session) == 0u, "the button it disabled fired nothing");
+    CF_CHECK(*switch_off(session), "the switch flipped");
+    CF_CHECK(*click_count(session) == 0u, "the button it disabled fired nothing");
 }
 
 /* An arrow with the modifier that turns it into a word key. */
@@ -936,7 +946,7 @@ static void the_gallery_field_trades_bytes_with_the_host_it_names(void) {
         .read = script_read, .write = script_write, .user_data = &board};
 
     start_session(current_size());
-    cf_use_clipboard(&session, &clipboard);
+    cf_use_clipboard(session, &clipboard);
 
     if (!focus_the_field()) {
         end_session();
@@ -1105,7 +1115,7 @@ static bool accept_marked_rule(const cf_command *command) {
 }
 
 static bool the_run_is_ruled(void) {
-    const cf_rect box = cf_frame_composition_rect(&session);
+    const cf_rect box = cf_frame_composition_rect(session);
 
     if (box.width <= 0.0f || box.height <= 0.0f) {
         return false;
@@ -1225,7 +1235,7 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
         return;
     }
 
-    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+    CF_CHECK(cf_frame_composition_rect(session).width == 0.0f,
              "the page opens with nothing being decided");
 
     step(holding("ni"));
@@ -1235,7 +1245,7 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
     CF_CHECK(page_reads("the buffer holds 0 bytes (0 refused)"),
              "and the echo line says so beside letters it does not hold");
 
-    const cf_rect held = cf_frame_composition_rect(&session);
+    const cf_rect held = cf_frame_composition_rect(session);
     CF_CHECK(held.width == 20.0f && held.height == 20.0f,
              "the two bytes sit across one row the page's own font lays");
     CF_CHECK(the_run_is_ruled(), "and they are underlined where the page says they stand");
@@ -1251,7 +1261,7 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
     /* One notch, which the scroller walks as ninety-six points of the document. */
     step(wheel_at(held.x + held.width / 2.0f, held.y + held.height / 2.0f, 1.0f));
 
-    const cf_rect ridden = cf_frame_composition_rect(&session);
+    const cf_rect ridden = cf_frame_composition_rect(session);
 
     CF_CHECK(ridden.width == 20.0f && ridden.height == 20.0f,
              "the notch takes nothing away from the run still being weighed");
@@ -1263,14 +1273,14 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
 
     step(holding("nihao"));
 
-    CF_CHECK(cf_frame_composition_rect(&session).width == 50.0f,
+    CF_CHECK(cf_frame_composition_rect(session).width == 50.0f,
              "the next run the method states replaces the one it held");
 
     step(typed_text("\xE6\x9D\x8E"));
 
     CF_CHECK(host.typed.length == 3u && memcmp(host.typed_bytes, "\xE6\x9D\x8E", 3) == 0,
              "the character chosen out of it goes in where the run stood");
-    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+    CF_CHECK(cf_frame_composition_rect(session).width == 0.0f,
              "and the run it was decided from is gone");
     CF_CHECK(!the_run_is_ruled(), "with nothing left to underline");
     CF_CHECK(page_reads("changes the page heard: 1"), "and the commit is the one change it heard");
@@ -1288,7 +1298,7 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
 
     CF_CHECK(host.typed.length == 3u && memcmp(host.typed_bytes, "\xE6\x9D\x8E", 3) == 0,
              "a run given up takes its bytes back and adds none");
-    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+    CF_CHECK(cf_frame_composition_rect(session).width == 0.0f,
              "and the box it stood in goes empty the same frame");
     CF_CHECK(!the_entry_paints("si"), "and the given-up letters stop being painted with it");
     CF_CHECK(page_reads("changes the page heard: 1"),
@@ -1297,7 +1307,7 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
     step(holding("san"));
     step(tab_key(false));
 
-    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+    CF_CHECK(cf_frame_composition_rect(session).width == 0.0f,
              "Tab walks the ring and takes the run with it");
     CF_CHECK(host.typed.length == 3u,
              "and a run nobody committed never reached the buffer behind it");
@@ -1341,7 +1351,7 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
     step(release_at(entry_box.x + 30.0f, entry_box.y + entry_box.height / 2.0f));
     step(holding("si"));
 
-    const cf_rect claimed = cf_frame_composition_rect(&session);
+    const cf_rect claimed = cf_frame_composition_rect(session);
 
     CF_CHECK(claimed.width == 20.0f && claimed.y >= entry_box.y &&
                  claimed.y < entry_box.y + entry_box.height,
@@ -1351,8 +1361,8 @@ static void the_gallery_field_decides_a_run_the_method_hands_it(void) {
     step(press_at(memo_box.x + 30.0f, memo_box.y + memo_box.height / 2.0f));
     step(release_at(memo_box.x + 30.0f, memo_box.y + memo_box.height / 2.0f));
 
-    CF_CHECK(cf_frame_takes_text(&session), "and the keyboard is still on a box that takes text");
-    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+    CF_CHECK(cf_frame_takes_text(session), "and the keyboard is still on a box that takes text");
+    CF_CHECK(cf_frame_composition_rect(session).width == 0.0f,
              "yet the run is gone the frame the hand moved off its box");
     CF_CHECK(!the_entry_paints("si"),
              "and the box it was typed into stops painting letters nobody can commit any more");
@@ -1397,7 +1407,7 @@ static bool a_strip_stands(void) {
 }
 
 static bool the_strip_stands_under_the_run(void) {
-    const cf_rect told = cf_frame_composition_rect(&session);
+    const cf_rect told = cf_frame_composition_rect(session);
 
     if (told.width <= 0.0f || told.height <= 0.0f) {
         return false;
@@ -1451,12 +1461,12 @@ static void the_gallery_page_lays_its_strip_where_the_shell_is_told(void) {
     step(release_at(box.x + 30.0f, box.y + box.height / 2.0f));
 
     CF_CHECK(
-        cf_frame_composition_rect(&session).width == 0.0f,
+        cf_frame_composition_rect(session).width == 0.0f,
         "a box the keyboard has just been handed answers no run, so the page has nothing to lay");
 
     step(holding("ni"));
 
-    const cf_rect told = cf_frame_composition_rect(&session);
+    const cf_rect told = cf_frame_composition_rect(session);
 
     CF_CHECK(told.width == 20.0f && told.height == 20.0f,
              "the run the box is deciding measures the bytes it was handed, on a row of its own");
@@ -1473,7 +1483,7 @@ static void the_gallery_page_lays_its_strip_where_the_shell_is_told(void) {
      */
     step(wheel_at(box.x + 30.0f, box.y + box.height / 2.0f, -0.5f));
 
-    const cf_rect moved = cf_frame_composition_rect(&session);
+    const cf_rect moved = cf_frame_composition_rect(session);
 
     CF_CHECK(moved.width == 20.0f && moved.height == 20.0f,
              "the notch takes nothing away from the run still being weighed");
@@ -1485,7 +1495,7 @@ static void the_gallery_page_lays_its_strip_where_the_shell_is_told(void) {
 
     step(holding(""));
 
-    CF_CHECK(cf_frame_composition_rect(&session).width == 0.0f,
+    CF_CHECK(cf_frame_composition_rect(session).width == 0.0f,
              "a run given up answers no box, which is where a platform puts its list away");
     CF_CHECK(!a_strip_stands(),
              "and the strip the page stood is gone along with the rule under it");
@@ -1678,7 +1688,7 @@ static void the_narrow_button_pins_the_well_and_the_lines_follow(void) {
     tap("narrow it");
     end_session();
 
-    CF_CHECK(*narrow_text(&session), "the press flipped the pinch");
+    CF_CHECK(*narrow_text(session), "the press flipped the pinch");
 }
 
 static void the_wheel_walks_the_page_it_lands_on(void) {
@@ -1697,7 +1707,7 @@ static void the_wheel_walks_the_page_it_lands_on(void) {
 
     run_session(current_size(), hands, at);
 
-    const cf_scroll *held = cf_scroll_of(&session, cf_ctx_key(&session, "page"));
+    const cf_scroll *held = cf_scroll_of(session, cf_ctx_key(session, "page"));
 
     CF_CHECK(held != NULL && held->offset >= 150.0f,
              "two notches walk the document toward its end");
@@ -1721,7 +1731,7 @@ static void the_panel_keeps_its_own_wheel_and_reveals_its_rows(void) {
         return;
     }
 
-    const cf_scroll *page_before = cf_scroll_of(&session, cf_ctx_key(&session, "page"));
+    const cf_scroll *page_before = cf_scroll_of(session, cf_ctx_key(session, "page"));
     const float page_offset = page_before != NULL ? page_before->offset : 0.0f;
 
     /* One wheel unit is ninety-six points; the pane's eight rows of sixty
@@ -1729,8 +1739,8 @@ static void the_panel_keeps_its_own_wheel_and_reveals_its_rows(void) {
     step(wheel_at(first.x + first.width / 2.0f, first.y + first.height / 2.0f, 4.0f));
     end_session();
 
-    const cf_scroll *panel = cf_scroll_of(&session, cf_ctx_key(&session, "panel"));
-    const cf_scroll *page = cf_scroll_of(&session, cf_ctx_key(&session, "page"));
+    const cf_scroll *panel = cf_scroll_of(session, cf_ctx_key(session, "panel"));
+    const cf_scroll *page = cf_scroll_of(session, cf_ctx_key(session, "page"));
 
     CF_CHECK(panel != NULL && panel->offset > 0.0f, "the pane walked its own content");
     CF_CHECK(page != NULL && fabsf(page->offset - page_offset) < 1.0f,
@@ -1753,7 +1763,7 @@ static bool accept_track(const cf_command *command) {
 }
 
 static float pane_offset(void) {
-    const cf_scroll *held = panel_scroll(&session);
+    const cf_scroll *held = panel_scroll(session);
 
     return held != NULL ? held->offset : -1.0f;
 }
@@ -1881,7 +1891,7 @@ static void the_list_builds_only_the_rows_the_viewport_shows(void) {
 
     /* The list keeps only the rows the viewport can show, so the frame
      * that reveals it declared fewer than half the forty total. */
-    CF_CHECK(*rows_built(&session) < LIST_ROWS / 2u,
+    CF_CHECK(*rows_built(session) < LIST_ROWS / 2u,
              "the frame declared fewer than half the forty rows");
 
     bool found = false;
@@ -1898,12 +1908,20 @@ static void the_list_builds_only_the_rows_the_viewport_shows(void) {
 
     CF_CHECK(rects_overlap(first, viewport), "and it sits where the window can show it");
 
-    /* The hover tone is the list widget's own ask: the move lands on the
-     * row's text, and the widget's handler reads what is under it. */
-    step(move_to(first.x + 5.0f, first.y + first.height / 2.0f));
+    /* The page's promise to a pointer is that a row it scrolled into view is reachable: the hit
+     * test answers from the frame that laid out, so the box it names carries the point inside the
+     * rect that same frame wrote. Which box books the hover is the engine's book, and the node tier
+     * holds that claim; the bridge tier reads it back below, off the walk rather than the field. */
+    const cf_point rest = {first.x + 5.0f, first.y + first.height / 2.0f};
+    step(move_to(rest.x, rest.y));
     end_session();
 
-    CF_CHECK(!cf_id_is_none(session.hover_id), "the pointer booked a hover on the page");
+    const cf_id under = cf_hit_test(session, rest);
+    const cf_rect *box = cf_frame_rect(session, cf_node_slot(session, under));
+
+    CF_CHECK(!cf_id_is_none(under), "the point the pointer rests on names a box");
+    CF_CHECK(box != NULL && rests_inside(rest, *box),
+             "and that box is the one the frame laid under the pointer");
 }
 
 static void the_chips_leave_their_number_in_the_state_the_build_reads(void) {
@@ -1913,7 +1931,7 @@ static void the_chips_leave_their_number_in_the_state_the_build_reads(void) {
 
     tap("wrap");
     end_session();
-    CF_CHECK(*picked_rule(&session) == RULE_WRAP, "the rule chip wrote its index");
+    CF_CHECK(*picked_rule(session) == RULE_WRAP, "the rule chip wrote its index");
 
     if (!reveal_to("repeated pair", 30u)) {
         return;
@@ -1921,7 +1939,7 @@ static void the_chips_leave_their_number_in_the_state_the_build_reads(void) {
 
     tap("repeated pair");
     end_session();
-    CF_CHECK(*picked_plan(&session) == PLAN_REPEAT, "and the plan chip wrote its own");
+    CF_CHECK(*picked_plan(session) == PLAN_REPEAT, "and the plan chip wrote its own");
 }
 
 static void the_badge_switch_moves_it_and_the_logo_still_paints(void) {
@@ -1932,7 +1950,7 @@ static void the_badge_switch_moves_it_and_the_logo_still_paints(void) {
     tap("put it back in the flow");
     end_session();
 
-    CF_CHECK(*badge_in_flow(&session), "the badge came back into the flow");
+    CF_CHECK(*badge_in_flow(session), "the badge came back into the flow");
     CF_CHECK(page_shows("v1"), "and the badge paints where the flow put it");
 }
 
@@ -1947,7 +1965,7 @@ static void a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands(void)
     tap("send it");
     end_session();
 
-    const cf_tween *tween = slide_tween(&session);
+    const cf_tween *tween = slide_tween(session);
 
     CF_CHECK(tween != NULL && tween->to >= SLIDE_TRAVEL - 0.01f,
              "the press aimed the tween at the far end");
@@ -1961,7 +1979,7 @@ static void a_press_sends_the_puck_and_the_page_stops_asking_when_it_lands(void)
              "the run spent the whole length it was aimed with");
     CF_CHECK(frames_flushed > 1u, "and the puck crossed the lane over more frames than one");
     CF_CHECK(!flush_hit_guard, "the frames stopped coming because the page stopped asking");
-    CF_CHECK(!cf_frame_requested(&session), "and no frame is owed after the one that landed");
+    CF_CHECK(!cf_frame_requested(session), "and no frame is owed after the one that landed");
     CF_CHECK(page_shows("360 of 360 points, and the page is at rest"),
              "and the line says which of the two the frame was");
 }
@@ -1984,7 +2002,7 @@ static void asking_for_less_motion_lands_the_number_without_another_frame(void) 
     }
 
     tap("less motion");
-    CF_CHECK(cf_reduces_motion(&session), "the press wrote the preference the page reads");
+    CF_CHECK(cf_reduces_motion(session), "the press wrote the preference the page reads");
 
     tap("send it");
     end_session();
@@ -1992,13 +2010,13 @@ static void asking_for_less_motion_lands_the_number_without_another_frame(void) 
     CF_CHECK(page_shows("settled at once: 360 of 360 points, and the page is at rest"),
              "the line carries the ask, the number it landed, and the rest that followed");
     CF_CHECK(frames_flushed == 0u, "the frame that aimed the tween was the frame that landed it");
-    CF_CHECK(!cf_frame_requested(&session), "and nothing was asked for after it");
+    CF_CHECK(!cf_frame_requested(session), "and nothing was asked for after it");
 
     /* The other half of a switch is that it switches back: the same page, the same press, and the
      * trip is spread over frames again. Without this the case would pass for a page that never
      * animated at all. */
     tap("less motion");
-    CF_CHECK(!cf_reduces_motion(&session), "and turning it off writes the other answer");
+    CF_CHECK(!cf_reduces_motion(session), "and turning it off writes the other answer");
 
     tap("bring it back");
     end_session();
@@ -2034,15 +2052,15 @@ static void the_mark_that_stands_still_leaves_the_shell_no_wake(void) {
         return;
     }
 
-    CF_CHECK(!cf_frame_deadline(&session).present,
+    CF_CHECK(!cf_frame_deadline(session).present,
              "a page with a field on it and no keyboard in it asks for nothing");
 
     /* The keyboard goes to the chapter's own box by its key: an empty field paints no word of its
      * own to press on, and a press would be a pointer story rather than this one. */
-    cf_focus_key(&session, cf_ctx_key(&session, "caret-entry"));
+    cf_focus_key(session, cf_ctx_key(session, "caret-entry"));
     run_frame(1.0f / 60.0f);
 
-    const cf_opt_seconds first = cf_frame_deadline(&session);
+    const cf_opt_seconds first = cf_frame_deadline(session);
     CF_CHECK(first.present, "the box holding the keyboard asks to be seen turn over");
     CF_CHECK(first.value > 0.0f && first.value <= CARET_HALF,
              "and asks for the remainder of the half it stands in, not for the next frame");
@@ -2051,7 +2069,7 @@ static void the_mark_that_stands_still_leaves_the_shell_no_wake(void) {
     /* A whole half later the mark has turned over, and the frame is one box different. */
     run_frame(CARET_HALF);
     const uint32_t other_phase = recorded_count;
-    CF_CHECK(cf_frame_deadline(&session).present, "and the page still owes itself a look");
+    CF_CHECK(cf_frame_deadline(session).present, "and the page still owes itself a look");
     CF_CHECK(one_phase + 1u == other_phase || other_phase + 1u == one_phase,
              "a half turns the mark over and costs exactly the box the mark is");
     const uint32_t lit = one_phase > other_phase ? one_phase : other_phase;
@@ -2070,16 +2088,16 @@ static void the_mark_that_stands_still_leaves_the_shell_no_wake(void) {
     CF_CHECK(recorded_count == lit - 1u, "the press lands on the half the mark is away in");
 
     tap("keep it still");
-    CF_CHECK(cf_reduces_motion(&session), "the press put the ask where the engine reads it");
+    CF_CHECK(cf_reduces_motion(session), "the press put the ask where the engine reads it");
     CF_CHECK(page_reads("less motion is asked for"), "the line says which way the ask stands");
 
     /* The keyboard back, and the half runs: a clock still going would have taken the mark away on
      * the odd frame below, and a setter that left a dark half standing would show the mark gone
      * with the press that was meant to put it back. */
-    cf_focus_key(&session, cf_ctx_key(&session, "caret-entry"));
+    cf_focus_key(session, cf_ctx_key(session, "caret-entry"));
     run_frame(1.0f / 60.0f);
     CF_CHECK(recorded_count == lit, "a mark caught mid-blink is put back rather than left away");
-    CF_CHECK(!cf_frame_deadline(&session).present, "and the shell is left no wake to honour");
+    CF_CHECK(!cf_frame_deadline(session).present, "and the shell is left no wake to honour");
 
     /* Asked on an odd and on an even number of halves: a clock still running would have turned the
      * mark over twice and asked for each turn, and only the odd frame tells a stopped clock from
@@ -2088,13 +2106,13 @@ static void the_mark_that_stands_still_leaves_the_shell_no_wake(void) {
     CF_CHECK(recorded_count == lit, "the mark stands a whole half after the word");
     run_frame(CARET_HALF);
     CF_CHECK(recorded_count == lit, "and stands two halves after it, asked for nothing");
-    CF_CHECK(!cf_frame_deadline(&session).present, "and still nothing was asked of the shell");
+    CF_CHECK(!cf_frame_deadline(session).present, "and still nothing was asked of the shell");
 
     /* The ask was for less motion, not for less keyboard: the still box takes what it took before,
      * and taking it does not put the wake back. */
     step(typed_text("hi"));
     CF_CHECK(host.blink.length == 2u, "a field on a still page still takes the keys it took");
-    CF_CHECK(!cf_frame_deadline(&session).present, "and typing into it asks for nothing either");
+    CF_CHECK(!cf_frame_deadline(session).present, "and typing into it asks for nothing either");
     /* The bytes are a box of their own on the stream now, so the closing comparison runs against
      * this frame rather than against the empty one the mark was counted in. */
     const uint32_t held = recorded_count;
@@ -2102,10 +2120,10 @@ static void the_mark_that_stands_still_leaves_the_shell_no_wake(void) {
     /* The other way of the switch, which is the half that keeps the case from passing for a page
      * that never had a clock: the word withdrawn, the wake comes back and the mark turns over. */
     tap("keep it still");
-    CF_CHECK(!cf_reduces_motion(&session), "the same press turns the word back off");
-    cf_focus_key(&session, cf_ctx_key(&session, "caret-entry"));
+    CF_CHECK(!cf_reduces_motion(session), "the same press turns the word back off");
+    cf_focus_key(session, cf_ctx_key(session, "caret-entry"));
     run_frame(1.0f / 60.0f);
-    CF_CHECK(cf_frame_deadline(&session).present, "withdrawn, the ask leaves a wake again");
+    CF_CHECK(cf_frame_deadline(session).present, "withdrawn, the ask leaves a wake again");
     run_frame(CARET_HALF);
     CF_CHECK(recorded_count == held - 1u, "and the half takes the box back off the stream");
     end_session();
@@ -2126,7 +2144,7 @@ static void the_keyboard_walks_the_page_and_asks_where_it_stands(void) {
     step(tab_key(false));
     step(key_down(CF_KEY_ENTER));
 
-    CF_CHECK(*click_count(&session) == 1u,
+    CF_CHECK(*click_count(session) == 1u,
              "a Tab from no focus stands on the first control the build wrote");
 
     if (!reveal_to("chip one", 40u)) {
@@ -2156,7 +2174,7 @@ static void the_keyboard_walks_the_page_and_asks_where_it_stands(void) {
      * room for the chapters the page has grown since it was written, not a claim about their
      * number.
      */
-    const uint32_t opener = cf_slot_named(&session, cf_ctx_key(&session, "count"));
+    const uint32_t opener = cf_slot_named(session, cf_ctx_key(session, "count"));
     CF_CHECK(opener != CF_NO_LINK, "the control the walk started on is a box this frame laid");
 
     uint32_t around = 0u;
@@ -2164,15 +2182,15 @@ static void the_keyboard_walks_the_page_and_asks_where_it_stands(void) {
     do {
         step(tab_key(false));
         around++;
-    } while (around < TAB_WALK_LIMIT && !cf_focused(&session, cf_node_id(&session, opener)));
+    } while (around < TAB_WALK_LIMIT && !cf_focused(session, cf_node_id(session, opener)));
 
     CF_CHECK(around < TAB_WALK_LIMIT, "a walk off the end of the page returns to its start");
 
     step(key_down(CF_KEY_ENTER));
 
-    CF_CHECK(*click_count(&session) == 2u,
+    CF_CHECK(*click_count(session) == 2u,
              "and the box it came back to is the one the first chapter counts");
-    CF_CHECK(!cf_frame_takes_text(&session),
+    CF_CHECK(!cf_frame_takes_text(session),
              "and the box it stopped on takes the keyboard without asking for one to show");
 
     end_session();
@@ -2191,19 +2209,19 @@ static void the_box_that_closes_hands_the_keyboard_back(void) {
     }
 
     tap("open the box");
-    CF_CHECK(*dialog_box(&session), "the press declared the second control");
+    CF_CHECK(*dialog_box(session), "the press declared the second control");
     CF_CHECK(page_shows("close the box"), "and the row reads it back");
 
     step(tab_key(false));
     step(key_down(CF_KEY_ENTER));
 
-    CF_CHECK(!*dialog_box(&session),
+    CF_CHECK(!*dialog_box(session),
              "Tab walked from the opener onto the new control and the plain Enter asked it to go");
     CF_CHECK(!page_shows("close the box"), "the build stops declaring the box that answered");
 
     step(key_down(CF_KEY_ENTER));
 
-    CF_CHECK(*dialog_box(&session),
+    CF_CHECK(*dialog_box(session),
              "with no hand on the mouse the control comes back, so the keyboard is standing on the "
              "box it left");
     CF_CHECK(page_shows("close the box"), "and the row paints the control again");
@@ -2224,10 +2242,10 @@ static void the_page_can_ask_the_shell_to_leave(void) {
         return;
     }
 
-    CF_CHECK(!cf_quit_requested(&session), "the chapters above the last one ask for nothing");
+    CF_CHECK(!cf_quit_requested(session), "the chapters above the last one ask for nothing");
 
     if (tap("end the run")) {
-        CF_CHECK(cf_quit_requested(&session), "the press left the ask on the context");
+        CF_CHECK(cf_quit_requested(session), "the press left the ask on the context");
         CF_CHECK(page_reads("the page has asked to be done"),
                  "and the chapter reads the ask back in its own line");
     }
@@ -2408,6 +2426,7 @@ typedef struct announced {
     cf_opt_u32 selection_end;
     uint32_t states;
     uint32_t actions;
+    cf_rect rect;
 } announced;
 
 static announced spoken[SPOKEN_MAX];
@@ -2445,7 +2464,8 @@ static void keep_the_visit(const cf_semantic *node, void *user_data) {
                        .selection_start = node->selection_start,
                        .selection_end = node->selection_end,
                        .states = node->states,
-                       .actions = node->actions};
+                       .actions = node->actions,
+                       .rect = node->rect};
     take_words(row->name, node->name);
     take_words(row->value, node->value);
 }
@@ -2454,7 +2474,7 @@ static void keep_the_visit(const cf_semantic *node, void *user_data) {
  * painted before this runs, so the rects come from the same frame the paint read. */
 static void ask_the_page(void) {
     spoken_count = 0u;
-    cf_semantic_visit(&session, keep_the_visit, NULL);
+    cf_semantic_visit(session, keep_the_visit, NULL);
 }
 
 static const announced *row_with(const announced *rows, uint32_t count, cf_access access,
@@ -2517,6 +2537,18 @@ static uint32_t count_of_announce(const announced *rows, uint32_t count, cf_anno
     return seen;
 }
 
+/* The box the frame says a pointer is resting on, the only way an outside reader can ask: the walk
+ * carries the state, and a bridge that wants the hover tone has to take it from there. */
+static const announced *first_hovered(void) {
+    for (uint32_t i = 0u; i < spoken_count; ++i) {
+        if ((spoken[i].states & (uint32_t)CF_SEMANTIC_HOVERED) != 0u) {
+            return &spoken[i];
+        }
+    }
+
+    return NULL;
+}
+
 /*
  * What the page says about itself, read the way an outside reader would read it. Every claim here
  * is the acceptance the roadmap sets for the bridge: a button's name comes from the label painted
@@ -2533,7 +2565,7 @@ static void a_bridge_hears_the_page_the_way_a_person_reads_it(void) {
     CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_NONE) == 0u,
              "and no row of the reading is a box that declared nothing");
 
-    const cf_tree *tree = cf_frame_tree(&session);
+    const cf_tree *tree = cf_frame_tree(session);
 
     CF_CHECK(tree != NULL && spoken_count < tree->node_count,
              "the wrappers a layout needed stay out of the reading");
@@ -2643,6 +2675,47 @@ static void a_bridge_hears_the_page_the_way_a_person_reads_it(void) {
     }
 
     CF_CHECK(focused == 1u, "exactly one box holds the keyboard in the reading");
+
+    end_session();
+}
+
+/*
+ * Where the pointer rests, read the way an outside reader has to read it. The hit test answers the
+ * box the pointer landed on - the words painted in the row - while the hover is booked on the box
+ * that acts on the pointer, which is the row around them. A bridge never sees the first as hovered:
+ * the walk is what tells it which box changed tone, and the row's own rect is what says so.
+ */
+static void a_bridge_hears_which_row_the_pointer_rests_on(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_to("row 0", REVEAL_MAX_STEPS)) {
+        end_session();
+        CF_CHECK(false, "the list came into the fold");
+        return;
+    }
+
+    bool found = false;
+    const cf_rect words = find_text_rect("row 0", &found);
+    CF_CHECK(found, "the row's words read back");
+
+    if (!found) {
+        end_session();
+        return;
+    }
+
+    const cf_point rest = {words.x + 5.0f, words.y + words.height / 2.0f};
+    step(move_to(rest.x, rest.y));
+    ask_the_page();
+
+    const announced *hovered = first_hovered();
+
+    CF_CHECK(hovered != NULL, "the walk names a box the pointer rests on");
+    CF_CHECK(hovered != NULL && hovered->access == CF_ACCESS_ITEM,
+             "and that box is a row of the list, not the label inside it");
+    CF_CHECK(hovered != NULL && rests_inside(rest, hovered->rect),
+             "the row it names holds the point the move carried");
+    CF_CHECK(!cf_hovered(session, cf_hit_test(session, rest)),
+             "the words the hit test answers wear no hover of their own");
 
     end_session();
 }
@@ -2867,13 +2940,13 @@ static void a_relation_names_the_box_the_page_carries(void) {
 static cf_rect box_keyed(const char *name, bool *found) {
     *found = false;
 
-    const uint32_t slot = cf_slot_named(&session, cf_ctx_key(&session, name));
+    const uint32_t slot = cf_slot_named(session, cf_ctx_key(session, name));
 
     if (slot == CF_NO_LINK) {
         return (cf_rect){0};
     }
 
-    const cf_rect *rect = cf_frame_rect(&session, slot);
+    const cf_rect *rect = cf_frame_rect(session, slot);
 
     if (rect == NULL) {
         return (cf_rect){0};
@@ -2927,13 +3000,12 @@ static void the_switch_the_page_holds_moves_under_both_hands(void) {
     cf_color tone = {0};
     CF_CHECK(painted_tone(mail, &tone), "and the square is a painted box");
     CF_CHECK(grey_is(tone, 250u), "off is the card's own tone, not the accent");
-    CF_CHECK(!*switch_held(&session), "and the bit the page holds has not been moved");
+    CF_CHECK(!*switch_held(session), "and the bit the page holds has not been moved");
 
     step(press_at(mail.x + mail.width / 2.0f, mail.y + mail.height / 2.0f));
     step(release_at(mail.x + mail.width / 2.0f, mail.y + mail.height / 2.0f));
 
-    CF_CHECK(*switch_held(&session),
-             "a release that started and ended inside moved the page's bit");
+    CF_CHECK(*switch_held(session), "a release that started and ended inside moved the page's bit");
     const cf_rect lit = box_keyed("mail me", &found);
     CF_CHECK(painted_tone(lit, &tone), "and the frame that read the bit back filled the square");
     CF_CHECK(grey_is(tone, 23u), "and it filled it with the accent the theme has for on");
@@ -2957,7 +3029,7 @@ static void the_switch_the_page_holds_moves_under_both_hands(void) {
      * hand just left - and the handler cannot tell the two apart. */
     step(key_down(CF_KEY_ENTER));
 
-    CF_CHECK(!*switch_held(&session), "Enter on the box holding the keyboard flipped the bit back");
+    CF_CHECK(!*switch_held(session), "Enter on the box holding the keyboard flipped the bit back");
     CF_CHECK(page_reads("the page heard 2 asks"),
              "and told the page the same way it tells a click");
 
@@ -2967,7 +3039,7 @@ static void the_switch_the_page_holds_moves_under_both_hands(void) {
     step(press_at(quiet.x + quiet.width / 2.0f, quiet.y + quiet.height / 2.0f));
     step(release_at(quiet.x + quiet.width / 2.0f, quiet.y + quiet.height / 2.0f));
 
-    CF_CHECK(*switch_unasked(&session), "and a hand still moves its bit");
+    CF_CHECK(*switch_unasked(session), "and a hand still moves its bit");
     CF_CHECK(painted_tone(quiet, &tone), "and the frame filled that square as well");
     CF_CHECK(grey_is(tone, 23u), "so the box reads as on for all that nobody was told");
     CF_CHECK(page_reads("the page heard 2 asks"),
@@ -2982,7 +3054,7 @@ static void the_switch_the_page_holds_moves_under_both_hands(void) {
     step(press_at(closed.x + closed.width / 2.0f, closed.y + closed.height / 2.0f));
     step(release_at(closed.x + closed.width / 2.0f, closed.y + closed.height / 2.0f));
 
-    CF_CHECK(!*switch_shut(&session), "the pointer asks the switched-off box and moves nothing");
+    CF_CHECK(!*switch_shut(session), "the pointer asks the switched-off box and moves nothing");
     CF_CHECK(page_reads("the page heard 2 asks"), "and the ask is not counted as one it heard");
 
     /* The keyboard's side of the same refusal: a box that answers no hand is out of the ring, so
@@ -2992,14 +3064,14 @@ static void the_switch_the_page_holds_moves_under_both_hands(void) {
      * chapter. */
     step(tab_key(false));
 
-    const uint32_t shut_slot = cf_slot_named(&session, cf_ctx_key(&session, "closed"));
+    const uint32_t shut_slot = cf_slot_named(session, cf_ctx_key(session, "closed"));
     CF_CHECK(shut_slot != CF_NO_LINK, "the switched-off box is laid where the walk would find it");
-    CF_CHECK(!cf_focused(&session, cf_node_id(&session, shut_slot)),
+    CF_CHECK(!cf_focused(session, cf_node_id(session, shut_slot)),
              "and the ring stepped past a box that answers no hand");
 
     uint32_t around = 0u;
 
-    while (*click_count(&session) == 0u && around < TAB_WALK_LIMIT) {
+    while (*click_count(session) == 0u && around < TAB_WALK_LIMIT) {
         step(key_down(CF_KEY_ENTER));
         step(tab_key(false));
         around++;
@@ -3007,8 +3079,8 @@ static void the_switch_the_page_holds_moves_under_both_hands(void) {
 
     CF_CHECK(around < TAB_WALK_LIMIT,
              "the walk comes round the page instead of stopping on the way");
-    CF_CHECK(*click_count(&session) == 1u, "and the key asked the box the wrapped walk reached");
-    CF_CHECK(!*switch_shut(&session), "while the box that was switched off holds no bit for it");
+    CF_CHECK(*click_count(session) == 1u, "and the key asked the box the wrapped walk reached");
+    CF_CHECK(!*switch_shut(session), "while the box that was switched off holds no bit for it");
 
     end_session();
 }
@@ -3081,7 +3153,7 @@ static void the_page_that_changes_its_mind_turns_whole_in_one_frame(void) {
      * changes its mind must not change it into a page nobody can read. The reading is taken off the
      * table the frame styled from rather than off the page's own paints: a swap that carries a
      * fill without carrying the tone that reads on it is the mistake the rule exists to catch. */
-    const cf_theme *const other = cf_theme_of(&session);
+    const cf_theme *const other = cf_theme_of(session);
     CF_CHECK(other != NULL && cf_contrast(other->ink, other->body.background.value) >= 4.5f,
              "the other system's ink reads on its card");
     CF_CHECK(other != NULL && cf_contrast(other->muted, other->page.background.value) >= 4.5f,
@@ -3211,24 +3283,24 @@ static void the_range_the_page_holds_moves_under_both_hands(void) {
         return;
     }
 
-    const cf_theme *const theme = cf_theme_of(&session);
+    const cf_theme *const theme = cf_theme_of(session);
     CF_CHECK(theme != NULL, "the bars are drawn out of the table the frame styles from");
 
     bool found = false;
     const cf_rect volume = box_keyed("volume", &found);
-    const uint32_t slot = cf_slot_named(&session, cf_ctx_key(&session, "volume"));
+    const uint32_t slot = cf_slot_named(session, cf_ctx_key(session, "volume"));
     CF_CHECK(found && volume.width > 40.0f, "the bar the build keyed is laid wide enough to drag");
     CF_CHECK(slot != CF_NO_LINK, "and the bar is laid where a focus ask would find it");
-    CF_CHECK(*range_held(&session) == 40.0f, "the number starts where the page wrote it once");
-    CF_CHECK(*range_asks(&session) == 0u, "and nothing has been reported yet");
+    CF_CHECK(*range_held(session) == 40.0f, "the number starts where the page wrote it once");
+    CF_CHECK(*range_asks(session) == 0u, "and nothing has been reported yet");
 
     /* The bar's own middle is the range's middle. The layout divides the width by the ratio the
      * number states and a press reads the ratio back off the same rect, so the geometric centre has
      * to land on fifty without this case writing either side of that arithmetic down. */
     step(press_at(volume.x + volume.width / 2.0f, volume.y + volume.height / 2.0f));
 
-    CF_CHECK(*range_held(&session) == 50.0f, "a hand at the middle moved the page's number");
-    CF_CHECK(*range_asks(&session) == 1u, "and the bar told the page once");
+    CF_CHECK(*range_held(session) == 50.0f, "a hand at the middle moved the page's number");
+    CF_CHECK(*range_asks(session) == 1u, "and the bar told the page once");
     CF_CHECK(page_reads("the page heard 1 move: 50"), "and the line under it says so");
 
     /* What the submitted stream drew is the number as a person sees it: the filled part has a depth
@@ -3249,17 +3321,17 @@ static void the_range_the_page_holds_moves_under_both_hands(void) {
      * to describe. */
     step(move_to(volume.x + volume.width * 4.0f, volume.y + volume.height / 2.0f));
 
-    CF_CHECK(*range_held(&session) == 100.0f, "a drag off the far end stops at the end");
+    CF_CHECK(*range_held(session) == 100.0f, "a drag off the far end stops at the end");
 
     step(move_to(volume.x - 300.0f, volume.y + volume.height / 2.0f));
 
-    CF_CHECK(*range_held(&session) == 0.0f, "and the same hand run back reads the other end");
-    CF_CHECK(*range_asks(&session) == 3u, "each move counted, and only the moves");
+    CF_CHECK(*range_held(session) == 0.0f, "and the same hand run back reads the other end");
+    CF_CHECK(*range_asks(session) == 3u, "each move counted, and only the moves");
 
     step(release_at(volume.x - 300.0f, volume.y + volume.height / 2.0f));
 
-    CF_CHECK(*range_asks(&session) == 3u, "a release outside the box is not a further move");
-    CF_CHECK(!cf_pressed(&session, cf_node_id(&session, slot)), "and the hold ends with it");
+    CF_CHECK(*range_asks(session) == 3u, "a release outside the box is not a further move");
+    CF_CHECK(!cf_pressed(session, cf_node_id(session, slot)), "and the hold ends with it");
     CF_CHECK(!painted_part(volume, theme->ink, &filled),
              "the low end fills none of the bar, so it draws no ink for it at all");
     CF_CHECK(painted_part(volume, theme->page.background.value, &mark), "while the mark is drawn");
@@ -3267,16 +3339,16 @@ static void the_range_the_page_holds_moves_under_both_hands(void) {
 
     /* The keyboard takes the same route a platform's own control takes, and the count the page
      * keeps cannot tell the two hands apart. */
-    cf_focus(&session, cf_node_id(&session, slot));
+    cf_focus(session, cf_node_id(session, slot));
 
     step(key_down(CF_KEY_RIGHT));
 
-    CF_CHECK(*range_held(&session) == 5.0f, "one arrow is the step the page stated");
+    CF_CHECK(*range_held(session) == 5.0f, "one arrow is the step the page stated");
 
     step(key_down(CF_KEY_PAGE_UP));
 
-    CF_CHECK(*range_held(&session) == 55.0f, "and a Page key ten of them");
-    CF_CHECK(*range_asks(&session) == 5u, "told from the keyboard exactly as from the hand");
+    CF_CHECK(*range_held(session) == 55.0f, "and a Page key ten of them");
+    CF_CHECK(*range_asks(session) == 5u, "told from the keyboard exactly as from the hand");
 
     /* A bar the build switched off answers neither hand, and the silent one moves its number
      * without moving the count - the separation the switch chapter draws, held over a line of
@@ -3287,15 +3359,15 @@ static void the_range_the_page_holds_moves_under_both_hands(void) {
     step(press_at(frozen.x + frozen.width / 2.0f, frozen.y + frozen.height / 2.0f));
     step(release_at(frozen.x + frozen.width / 2.0f, frozen.y + frozen.height / 2.0f));
 
-    CF_CHECK(*range_shut(&session) == 7.0f, "and neither hand moved the number it refuses");
+    CF_CHECK(*range_shut(session) == 7.0f, "and neither hand moved the number it refuses");
 
     const cf_rect blend = box_keyed("blend", &found);
     CF_CHECK(found && reaches_pointer(blend), "the bar declared with nobody to tell is laid too");
 
     step(press_at(blend.x + blend.width / 2.0f, blend.y + blend.height / 2.0f));
 
-    CF_CHECK(*range_unasked(&session) == 0.5f, "and a hand still moves its continuous number");
-    CF_CHECK(*range_asks(&session) == 5u, "while the count the page keeps stays where it is");
+    CF_CHECK(*range_unasked(session) == 0.5f, "and a hand still moves its continuous number");
+    CF_CHECK(*range_asks(session) == 5u, "while the count the page keeps stays where it is");
 
     /* What a reader who cannot see the bar is told about each of them. */
     ask_the_page();
@@ -3329,20 +3401,20 @@ static cf_name speed_key(int value) {
         return CF_NO_NAME;
     }
 
-    return cf_ctx_key(&session, key);
+    return cf_ctx_key(session, key);
 }
 
 static cf_id speed_id(int value) {
     const cf_name key = speed_key(value);
 
-    return key == CF_NO_NAME ? cf_node_id(&session, CF_NO_LINK)
-                             : cf_node_id(&session, cf_slot_named(&session, key));
+    return key == CF_NO_NAME ? cf_node_id(session, CF_NO_LINK)
+                             : cf_node_id(session, cf_slot_named(session, key));
 }
 
 static cf_rect speed_mark(int value, bool *found) {
     const cf_name key = speed_key(value);
-    const uint32_t slot = key == CF_NO_NAME ? CF_NO_LINK : cf_slot_named(&session, key);
-    const cf_rect *rect = slot == CF_NO_LINK ? NULL : cf_frame_rect(&session, slot);
+    const uint32_t slot = key == CF_NO_NAME ? CF_NO_LINK : cf_slot_named(session, key);
+    const cf_rect *rect = slot == CF_NO_LINK ? NULL : cf_frame_rect(session, slot);
 
     *found = rect != NULL;
     return rect != NULL ? *rect : (cf_rect){0};
@@ -3352,9 +3424,9 @@ static cf_rect speed_mark(int value, bool *found) {
  * the way a person's focus would be read. */
 static bool mark_holds_the_ring(int value) {
     const cf_name key = speed_key(value);
-    const uint32_t slot = key == CF_NO_NAME ? CF_NO_LINK : cf_slot_named(&session, key);
+    const uint32_t slot = key == CF_NO_NAME ? CF_NO_LINK : cf_slot_named(session, key);
 
-    return slot != CF_NO_LINK && cf_focused(&session, cf_node_id(&session, slot));
+    return slot != CF_NO_LINK && cf_focused(session, cf_node_id(session, slot));
 }
 
 /*
@@ -3408,7 +3480,7 @@ static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
         return;
     }
 
-    const cf_theme *const theme = cf_theme_of(&session);
+    const cf_theme *const theme = cf_theme_of(session);
     CF_CHECK(theme != NULL, "the marks are drawn out of the table the frame styles from");
 
     bool found = false;
@@ -3417,8 +3489,8 @@ static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
     const cf_rect last = speed_mark(2, &found);
     CF_CHECK(first.width > 4.0f && middle.width > 4.0f && last.width > 4.0f,
              "all three marks are laid out, whichever of them the page's number names");
-    CF_CHECK(*group_answer(&session) == 0, "and the number starts at the group's first option");
-    CF_CHECK(*group_picks(&session) == 0u, "with nothing reported to the page yet");
+    CF_CHECK(*group_answer(session) == 0, "and the number starts at the group's first option");
+    CF_CHECK(*group_picks(session) == 0u, "with nothing reported to the page yet");
 
     /* One stop for three boxes, read out of what the frame announces rather than by counting Tabs:
      * the answer is the box the keyboard can stand on, and the marks beside it are not. */
@@ -3451,8 +3523,8 @@ static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
     step(press_at(last.x + last.width / 2.0f, last.y + last.height / 2.0f));
     step(release_at(last.x + last.width / 2.0f, last.y + last.height / 2.0f));
 
-    CF_CHECK(*group_answer(&session) == 2, "a release that started and ended inside picked it");
-    CF_CHECK(*group_picks(&session) == 1u, "and the group told the page once");
+    CF_CHECK(*group_answer(session) == 2, "a release that started and ended inside picked it");
+    CF_CHECK(*group_picks(session) == 1u, "and the group told the page once");
     CF_CHECK(mark_holds_the_ring(2), "and the ring walked onto the mark the hand left");
     CF_CHECK(!mark_holds_the_ring(0), "leaving the mark it stood on behind");
     CF_CHECK(page_reads("Economy is the answer"), "the line under them reads the number back");
@@ -3468,9 +3540,9 @@ static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
      * landed rather than from where the page started. */
     step(key_down(CF_KEY_DOWN));
 
-    CF_CHECK(*group_answer(&session) == 0, "an arrow off the end of the group wraps to its start");
+    CF_CHECK(*group_answer(session) == 0, "an arrow off the end of the group wraps to its start");
     CF_CHECK(mark_holds_the_ring(0), "and the ring wraps with it");
-    CF_CHECK(*group_picks(&session) == 2u, "the move counted exactly as a click's would be");
+    CF_CHECK(*group_picks(session) == 2u, "the move counted exactly as a click's would be");
     CF_CHECK(page_reads("Fastest is the answer"), "and the line is written from the same number");
 
     /* The page switching an answer off. The box is tapped rather than focused, because the point of
@@ -3481,8 +3553,8 @@ static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
     step(press_at(lock.x + lock.width / 2.0f, lock.y + lock.height / 2.0f));
     step(release_at(lock.x + lock.width / 2.0f, lock.y + lock.height / 2.0f));
 
-    CF_CHECK(*group_shut(&session), "and a hand flipped it");
-    CF_CHECK(*group_answer(&session) == 0, "while the answer it switched off was nobody's");
+    CF_CHECK(*group_shut(session), "and a hand flipped it");
+    CF_CHECK(*group_answer(session) == 0, "while the answer it switched off was nobody's");
 
     const cf_rect dead = speed_mark(1, &found);
     CF_CHECK(found && reaches_pointer(dead), "a switched-off mark is still laid where a hand aims");
@@ -3490,20 +3562,20 @@ static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
     step(press_at(dead.x + dead.width / 2.0f, dead.y + dead.height / 2.0f));
     step(release_at(dead.x + dead.width / 2.0f, dead.y + dead.height / 2.0f));
 
-    CF_CHECK(*group_answer(&session) == 0, "and it picks nothing, since the press climbs past it");
-    CF_CHECK(*group_picks(&session) == 2u,
+    CF_CHECK(*group_answer(session) == 0, "and it picks nothing, since the press climbs past it");
+    CF_CHECK(*group_picks(session) == 2u,
              "and nothing is reported for a control that answered none");
 
     /* The keyboard back on the answer, as a Tab or a press would leave it - the press above booked
      * the ring on the box it tapped - and then the arrow that lands on the switched-off mark. */
-    cf_focus(&session, speed_id(0));
+    cf_focus(session, speed_id(0));
     CF_CHECK(mark_holds_the_ring(0), "the ring stands on the answer the page holds");
 
     step(key_down(CF_KEY_DOWN));
 
-    CF_CHECK(*group_answer(&session) == 1,
+    CF_CHECK(*group_answer(session) == 1,
              "an arrow still walks onto the number that is switched off");
-    CF_CHECK(*group_picks(&session) == 3u,
+    CF_CHECK(*group_picks(session) == 3u,
              "and the move is reported as a pick, since the answer did change even though the ring "
              "could not follow it");
     CF_CHECK(page_reads("Standard is the answer"), "and the line reads the answer the page holds");
@@ -3519,8 +3591,8 @@ static void the_group_the_page_holds_is_one_answer_with_three_faces(void) {
     step(press_at(along.x + along.width / 2.0f, along.y + along.height / 2.0f));
     step(release_at(along.x + along.width / 2.0f, along.y + along.height / 2.0f));
 
-    CF_CHECK(*group_answer(&session) == 2, "and the page's own number moved");
-    CF_CHECK(*group_picks(&session) == 3u, "with no pick reported for a move no control answered");
+    CF_CHECK(*group_answer(session) == 2, "and the page's own number moved");
+    CF_CHECK(*group_picks(session) == 3u, "with no pick reported for a move no control answered");
     CF_CHECK(page_reads("Economy is the answer"), "the mark and the line following it together");
     CF_CHECK(painted_part(speed_mark(2, &found), theme->ink, &dot),
              "and the ring shows the answer");
@@ -3598,7 +3670,7 @@ static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
         return;
     }
 
-    const cf_theme *const theme = cf_theme_of(&session);
+    const cf_theme *const theme = cf_theme_of(session);
     CF_CHECK(theme != NULL, "the bars are drawn out of the table the frame styles from");
 
     bool found = false;
@@ -3607,7 +3679,7 @@ static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
     const cf_rect stalled = box_keyed("stalled", &found);
     CF_CHECK(found && fetched.width > 40.0f && quota.width > 40.0f && stalled.width > 40.0f,
              "all three bars are laid wide enough to be read as lines");
-    CF_CHECK(*work_done(&session) == 0.0f, "the number starts where a zeroed block starts");
+    CF_CHECK(*work_done(session) == 0.0f, "the number starts where a zeroed block starts");
 
     /* The paint rule the chapter's begin-again button is for, met without pressing anything: a bar
      * that has done nothing has no filled part, and a part with no width covers no pixel, so the
@@ -3619,7 +3691,7 @@ static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
 
     CF_CHECK(tap("do another chunk"), "the box that moves the page's number is a button in reach");
 
-    CF_CHECK(*work_done(&session) == 20.0f, "and the page's own float moved by the chunk");
+    CF_CHECK(*work_done(session) == 20.0f, "and the page's own float moved by the chunk");
     CF_CHECK(page_reads("the page holds 20"), "the line under the bars reads the same float back");
     CF_CHECK(painted_part(fetched, theme->ink, &filled), "and the frame painted a filled part");
     CF_CHECK(rect_inside(filled, fetched), "which stays inside the bar it measures");
@@ -3635,14 +3707,14 @@ static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
     CF_CHECK(tap("do another chunk"), "the same box again");
     CF_CHECK(tap("do another chunk"), "and once more, to stand on the smaller end");
 
-    CF_CHECK(*work_done(&session) == 60.0f, "the page's number is sixty now");
+    CF_CHECK(*work_done(session) == 60.0f, "the page's number is sixty now");
     CF_CHECK(painted_part(quota, theme->ink, &other), "and the shorter bar is painted");
     CF_CHECK(fabsf(other.width - (quota.width - 2.0f)) < 0.5f,
              "whole to its own edge, with nothing left ahead of the fill");
 
     CF_CHECK(tap("do another chunk"), "once more, past that end");
 
-    CF_CHECK(*work_done(&session) == 80.0f,
+    CF_CHECK(*work_done(session) == 80.0f,
              "and the page holds more than the bar was shown to hold");
     CF_CHECK(page_reads("the page holds 80"),
              "the line under them quotes the float rather than either bar's end");
@@ -3664,22 +3736,22 @@ static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
 
     /* A box that answers no hand holds no ring, and the keyboard walking past it is what keeps a
      * bridge from being offered a control the page cannot serve. */
-    const uint32_t slot = cf_slot_named(&session, cf_ctx_key(&session, "fetched"));
-    const cf_id id = cf_node_id(&session, slot);
+    const uint32_t slot = cf_slot_named(session, cf_ctx_key(session, "fetched"));
+    const cf_id id = cf_node_id(session, slot);
     CF_CHECK(slot != CF_NO_LINK && !cf_id_is_none(id), "the bar the page keyed is the bar it kept");
 
-    cf_focus(&session, id);
+    cf_focus(session, id);
 
-    CF_CHECK(!cf_focused(&session, id), "an ask to focus a bar by name is refused");
+    CF_CHECK(!cf_focused(session, id), "an ask to focus a bar by name is refused");
 
     step(key_down(CF_KEY_TAB));
 
-    CF_CHECK(!cf_focused(&session, id), "and Tab walked past it rather than onto it");
+    CF_CHECK(!cf_focused(session, id), "and Tab walked past it rather than onto it");
 
     step(press_at(fetched.x + fetched.width / 2.0f, fetched.y + fetched.height / 2.0f));
     step(release_at(fetched.x + fetched.width / 2.0f, fetched.y + fetched.height / 2.0f));
 
-    CF_CHECK(*work_done(&session) == 80.0f,
+    CF_CHECK(*work_done(session) == 80.0f,
              "and a hand on the track moved nothing, since a bar writes its number nowhere");
 
     /* Stopped rather than emptied: the switch takes the bar out of the running without touching the
@@ -3694,7 +3766,7 @@ static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
     step(release_at(switch_box.x + switch_box.width / 2.0f,
                     switch_box.y + switch_box.height / 2.0f));
 
-    CF_CHECK(*work_shut(&session), "and a hand flipped it");
+    CF_CHECK(*work_shut(session), "and a hand flipped it");
     CF_CHECK(page_reads("the page holds 80, and the work is paused"),
              "the line reads the same number and the new state of the work together");
 
@@ -3719,7 +3791,7 @@ static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
 
     CF_CHECK(tap("begin again"), "the box that starts the work over is in reach");
 
-    CF_CHECK(*work_done(&session) == 0.0f, "and the page's number is back at nothing");
+    CF_CHECK(*work_done(session) == 0.0f, "and the page's number is back at nothing");
     CF_CHECK(page_reads("the page holds 0"), "the line follows it there");
     CF_CHECK(!painted_part(fetched, theme->ink, &filled),
              "so the running bar paints no filled part again");
@@ -3740,7 +3812,7 @@ static void a_page_handed_no_host_states_nothing(void) {
     CF_CHECK(page_shows("cform gallery"), "the page names itself when its host is in hand");
 
     cf_command_list bare = {0};
-    cf_frame_run(&session, build, NULL, current_size(), 1.0f / 60.0f, &bare);
+    cf_frame_run(session, build, NULL, current_size(), 1.0f / 60.0f, &bare);
     record_frame(&bare);
 
     uint32_t letters = 0u;
@@ -3754,7 +3826,7 @@ static void a_page_handed_no_host_states_nothing(void) {
     CF_CHECK(!page_shows("cform gallery"), "and the header the page is known by is not among them");
 
     cf_command_list back = {0};
-    cf_frame_run(&session, build, &host, current_size(), 1.0f / 60.0f, &back);
+    cf_frame_run(session, build, &host, current_size(), 1.0f / 60.0f, &back);
     record_frame(&back);
     CF_CHECK(page_shows("cform gallery"), "and the page is whole again the frame its host returns");
 
@@ -3795,6 +3867,7 @@ int main(void) {
     CF_RUN(a_bigger_output_still_bounds_every_box);
     CF_RUN(the_inspector_lays_its_numbers_over_the_page);
     CF_RUN(a_bridge_hears_the_page_the_way_a_person_reads_it);
+    CF_RUN(a_bridge_hears_which_row_the_pointer_rests_on);
     CF_RUN(a_bridge_asking_twice_sees_which_boxes_moved);
     CF_RUN(the_boxes_inside_a_live_region_are_reheard_under_their_own_ids);
     CF_RUN(a_relation_names_the_box_the_page_carries);

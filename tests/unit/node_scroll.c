@@ -9,32 +9,33 @@ static cf_scrollbar bar_of(void) {
                           .track = {.x = 5.0f, .y = 10.0f, .width = 12.0f, .height = 200.0f}};
 }
 
-static bool context_of(cf_ctx *ctx) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    return true;
+    return ctx;
 }
 
 static void a_fresh_block_starts_at_the_start(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_frame_begin(&ctx);
+    cf_frame_begin(ctx);
 
-    const cf_name list = cf_ctx_key(&ctx, "list");
-    cf_scroll *scroll = cf_scroll_of(&ctx, list);
+    const cf_name list = cf_ctx_key(ctx, "list");
+    cf_scroll *scroll = cf_scroll_of(ctx, list);
 
     CF_CHECK(scroll != NULL, "the block is served");
     CF_CHECK(scroll != NULL && scroll->offset == 0.0f, "a fresh block holds no offset");
-    CF_CHECK(cf_scroll_of(&ctx, CF_NO_NAME) == NULL, "a nameless request is refused");
+    CF_CHECK(cf_scroll_of(ctx, CF_NO_NAME) == NULL, "a nameless request is refused");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void an_offset_never_leaves_the_scrollable_range(void) {
@@ -124,19 +125,19 @@ static void a_drag_on_a_track_that_cannot_scroll_moves_nothing(void) {
 }
 
 static void a_block_survives_the_rebuilds_of_the_node_that_scrolls(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name list = cf_ctx_key(&ctx, "list");
+    const cf_name list = cf_ctx_key(ctx, "list");
     const cf_node scroller = {.key = list};
     cf_scroll *scroll = NULL;
 
-    cf_frame_begin(&ctx);
-    cf_diff(&ctx, &scroller);
-    scroll = cf_scroll_of(&ctx, list);
+    cf_frame_begin(ctx);
+    cf_diff(ctx, &scroller);
+    scroll = cf_scroll_of(ctx, list);
 
     if (scroll != NULL) {
         scroll->offset = 42.0f;
@@ -144,9 +145,9 @@ static void a_block_survives_the_rebuilds_of_the_node_that_scrolls(void) {
 
     /* The scroller rebuilds, retires, and is declared again; the name kept
      * asking, so the offset rides through all of it. */
-    cf_frame_begin(&ctx);
-    cf_diff(&ctx, NULL);
-    scroll = cf_scroll_of(&ctx, list);
+    cf_frame_begin(ctx);
+    cf_diff(ctx, NULL);
+    scroll = cf_scroll_of(ctx, list);
 
     CF_CHECK(scroll != NULL, "the block survives the frame that retired its node");
 
@@ -154,14 +155,14 @@ static void a_block_survives_the_rebuilds_of_the_node_that_scrolls(void) {
         scroll->offset = 42.0f;
     }
 
-    cf_frame_begin(&ctx);
-    cf_diff(&ctx, &scroller);
-    scroll = cf_scroll_of(&ctx, list);
+    cf_frame_begin(ctx);
+    cf_diff(ctx, &scroller);
+    scroll = cf_scroll_of(ctx, list);
 
     CF_CHECK(scroll != NULL && scroll->offset == 42.0f,
              "the rebuilt scroller answers the offset it kept");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 int main(void) {

@@ -267,9 +267,9 @@ static int dump_semantics(const char *want) {
     site_view view;
     bind_view(&view);
 
-    cf_ctx ctx;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = SITE_FRAME_BYTES});
 
-    if (!cf_ctx_init(&ctx, SITE_FRAME_BYTES)) {
+    if (ctx == NULL) {
         fprintf(stderr, "site: no context\n");
         close_view(&view);
         return 1;
@@ -278,15 +278,15 @@ static int dump_semantics(const char *want) {
     /* The address the caller asked for, written into the block the build reads it
      * back from: this run has no window to leave it in, and no bar to be read
      * from, so the route is stated here rather than discovered there. */
-    char *held = route_of(&ctx);
+    char *held = route_of(ctx);
 
     if (held != NULL) {
         snprintf(held, ROUTE_BYTES, "%s", want);
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
     cf_command_list list = {0};
-    cf_frame_run(&ctx, build, &view, (cf_size){1440.0f, 900.0f}, 0.016f, &list);
+    cf_frame_run(ctx, build, &view, (cf_size){1440.0f, 900.0f}, 0.016f, &list);
 
     char *out = cf_alloc_block(256u * 1024u);
     int failed = 0;
@@ -297,12 +297,12 @@ static int dump_semantics(const char *want) {
     } else {
         /* False is the answer for a tree that does not fit, and the lines that did
          * are still what the page said: print them and let the reader count. */
-        cf_semantic_export(&ctx, out, 256u * 1024u);
+        cf_semantic_export(ctx, out, 256u * 1024u);
         fputs(out, stdout);
         cf_free_block(out);
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
     close_view(&view);
 
     return failed;

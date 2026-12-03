@@ -7,13 +7,14 @@
 /* The variant system and the resolver are the frame's styling half: the pure
  * cases run on styles alone, the frame cases drive declarations through one
  * context and read the view the resolver leaves. */
-static bool context_of(cf_ctx *ctx) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    return true;
+    return ctx;
 }
 
 static cf_node node_of(cf_name key) {
@@ -144,13 +145,13 @@ static void a_themed_box_gives_ground_when_the_row_runs_out(void) {
 }
 
 static void a_focused_node_resolves_its_focused_variant(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     cf_node root = node_of(CF_NO_NAME);
     root.style = cf_style_default();
@@ -172,30 +173,30 @@ static void a_focused_node_resolves_its_focused_variant(void) {
     root.children = children;
     root.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    const uint32_t root_slot = cf_diff(&ctx, &root);
+    cf_frame_begin(ctx);
+    const uint32_t root_slot = cf_diff(ctx, &root);
     CF_CHECK(root_slot != CF_NO_LINK, "the diff claims the declaration");
 
     const uint32_t slot = 1u;
-    cf_focus(&ctx, cf_node_id(&ctx, slot));
+    cf_focus(ctx, cf_node_id(ctx, slot));
 
-    cf_frame_resolve(&ctx);
+    cf_frame_resolve(ctx);
 
-    const cf_style resolved = frame_style(&ctx, slot);
+    const cf_style resolved = frame_style(ctx, slot);
     CF_CHECK(color_is(resolved.border_color, 10), "focus recolors the border to ink");
     CF_CHECK(color_is(resolved.background, 250), "the focused field keeps its fill");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_hovered_node_resolves_after_the_pointer_moves(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     cf_node root = node_of(CF_NO_NAME);
     root.style = cf_style_default();
@@ -208,30 +209,30 @@ static void a_hovered_node_resolves_after_the_pointer_moves(void) {
     root.children = children;
     root.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the first frame claims the declaration");
-    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(60.0f)},
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the first frame claims the declaration");
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(60.0f)},
                     (cf_point){0.0f, 0.0f});
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {50.0f, 30.0f}});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {50.0f, 30.0f}});
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the second frame keeps the slot");
-    cf_frame_resolve(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the second frame keeps the slot");
+    cf_frame_resolve(ctx);
 
-    const cf_style resolved = frame_style(&ctx, 1u);
+    const cf_style resolved = frame_style(ctx, 1u);
     CF_CHECK(color_is(resolved.background, 46), "the hovered button lightens");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_disabled_node_resolves_its_disabled_variant(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     cf_node root = node_of(CF_NO_NAME);
     root.style = cf_style_default();
@@ -245,25 +246,25 @@ static void a_disabled_node_resolves_its_disabled_variant(void) {
     root.children = children;
     root.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
-    cf_frame_resolve(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
+    cf_frame_resolve(ctx);
 
-    const cf_style resolved = frame_style(&ctx, 1u);
+    const cf_style resolved = frame_style(ctx, 1u);
     CF_CHECK(color_is(resolved.background, 229), "the disabled button drops to the well");
     CF_CHECK(color_is(resolved.border_color, 212), "the disabled button edges in the hairline");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_node_without_a_role_keeps_its_declared_style(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     cf_node root = node_of(CF_NO_NAME);
     root.style = cf_style_default();
@@ -277,41 +278,46 @@ static void a_node_without_a_role_keeps_its_declared_style(void) {
     root.children = children;
     root.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
-    cf_frame_resolve(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
+    cf_frame_resolve(ctx);
 
-    const cf_style resolved = frame_style(&ctx, 1u);
+    const cf_style resolved = frame_style(ctx, 1u);
     CF_CHECK(color_is(resolved.background, 7), "the declared fill stands");
     CF_CHECK(resolved.radius == 0.0f, "the theme's radii never reach a roleless box");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void resolve_without_a_theme_or_a_view_is_a_no_op(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     /* No theme: a build that styles every box itself. */
-    cf_frame_begin(&ctx);
+    cf_frame_begin(ctx);
     cf_node root = node_of(CF_NO_NAME);
     root.style = cf_style_default();
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
-    cf_frame_resolve(&ctx);
-    CF_CHECK(!frame_style(&ctx, 0u).background.present, "a themeless frame resolves nothing");
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
+    cf_frame_resolve(ctx);
+    CF_CHECK(!frame_style(ctx, 0u).background.present, "a themeless frame resolves nothing");
 
     /* No view: a frame the diff never built. */
-    cf_ctx empty;
-    context_of(&empty);
-    cf_use_theme(&empty, cf_theme_default());
-    cf_frame_resolve(&empty);
-    CF_CHECK(cf_frame_tree(&empty) == NULL, "a frame without a diff publishes no view");
+    cf_ctx *empty = context_of();
 
-    cf_ctx_free(&empty);
-    cf_ctx_free(&ctx);
+    if (empty == NULL) {
+        cf_ctx_free(ctx);
+        return;
+    }
+
+    cf_use_theme(empty, cf_theme_default());
+    cf_frame_resolve(empty);
+    CF_CHECK(cf_frame_tree(empty) == NULL, "a frame without a diff publishes no view");
+
+    cf_ctx_free(empty);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -321,9 +327,9 @@ static void resolve_without_a_theme_or_a_view_is_a_no_op(void) {
  * there is no cache here that could keep an un-named theme answering.
  */
 static void a_theme_named_between_frames_styles_the_frame_after(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -344,31 +350,31 @@ static void a_theme_named_between_frames_styles_the_frame_after(void) {
     root.children = children;
     root.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_frame_tree(&ctx) == NULL, "a frame that has diffed nothing hands out no view");
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the first frame claims the declaration");
-    cf_frame_resolve(&ctx);
-    CF_CHECK(!frame_style(&ctx, 1u).background.present,
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_frame_tree(ctx) == NULL, "a frame that has diffed nothing hands out no view");
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the first frame claims the declaration");
+    cf_frame_resolve(ctx);
+    CF_CHECK(!frame_style(ctx, 1u).background.present,
              "a page with no theme named wears nothing it did not declare");
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_frame_tree(&ctx) == NULL, "the frame break takes the view it published back");
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the next frame keeps the slot");
-    cf_frame_resolve(&ctx);
-    CF_CHECK(color_is(frame_style(&ctx, 1u).background, 229),
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_frame_tree(ctx) == NULL, "the frame break takes the view it published back");
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the next frame keeps the slot");
+    cf_frame_resolve(ctx);
+    CF_CHECK(color_is(frame_style(ctx, 1u).background, 229),
              "the theme named between the frames styles the frame after it");
 
-    cf_use_theme(&ctx, NULL);
+    cf_use_theme(ctx, NULL);
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "and the frame after that keeps it");
-    cf_frame_resolve(&ctx);
-    CF_CHECK(!frame_style(&ctx, 1u).background.present,
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "and the frame after that keeps it");
+    cf_frame_resolve(ctx);
+    CF_CHECK(!frame_style(ctx, 1u).background.present,
              "a theme taken back leaves the declaration standing again");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -379,9 +385,9 @@ static void a_theme_named_between_frames_styles_the_frame_after(void) {
  * after that has to pick the first table up again.
  */
 static void a_second_theme_replaces_the_first_whole(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -406,42 +412,42 @@ static void a_second_theme_replaces_the_first_whole(void) {
     root.children = children;
     root.child_count = 1u;
 
-    cf_use_theme(&ctx, first);
+    cf_use_theme(ctx, first);
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the first frame claims the declaration");
-    cf_frame_resolve(&ctx);
-    CF_CHECK(color_is(frame_style(&ctx, 1u).background, 229),
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the first frame claims the declaration");
+    cf_frame_resolve(ctx);
+    CF_CHECK(color_is(frame_style(ctx, 1u).background, 229),
              "the first table drops a switched-off box to its own well");
 
-    cf_use_theme(&ctx, &sparse);
-    CF_CHECK(cf_theme_of(&ctx) == &sparse, "the context reads the table it was just named");
+    cf_use_theme(ctx, &sparse);
+    CF_CHECK(cf_theme_of(ctx) == &sparse, "the context reads the table it was just named");
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the frame after the naming keeps the slot");
-    cf_frame_resolve(&ctx);
-    CF_CHECK(color_is(frame_style(&ctx, 1u).background, 20),
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the frame after the naming keeps the slot");
+    cf_frame_resolve(ctx);
+    CF_CHECK(color_is(frame_style(ctx, 1u).background, 20),
              "and a table silent about that state leaves the declaration standing");
 
-    cf_use_theme(&ctx, first);
+    cf_use_theme(ctx, first);
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "and the frame after that keeps it");
-    cf_frame_resolve(&ctx);
-    CF_CHECK(color_is(frame_style(&ctx, 1u).background, 229),
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "and the frame after that keeps it");
+    cf_frame_resolve(ctx);
+    CF_CHECK(color_is(frame_style(ctx, 1u).background, 229),
              "naming the first table back brings its numbers with it");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_state_change_between_frames_changes_the_variant(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     cf_node root = node_of(CF_NO_NAME);
     root.style = cf_style_default();
@@ -466,30 +472,30 @@ static void a_state_change_between_frames_changes_the_variant(void) {
     root.children = children;
     root.child_count = 2u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
-    cf_focus(&ctx, cf_node_id(&ctx, 1u));
-    cf_frame_resolve(&ctx);
-    CF_CHECK(color_is(frame_style(&ctx, 1u).border_color, 10), "the focused field reads ink");
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
+    cf_focus(ctx, cf_node_id(ctx, 1u));
+    cf_frame_resolve(ctx);
+    CF_CHECK(color_is(frame_style(ctx, 1u).border_color, 10), "the focused field reads ink");
 
     /* The focus goes to the other field rather than nowhere: a box holds it until
      * a control takes it, which is how a dialog hands it back. */
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the rebuild keeps the slot");
-    cf_focus(&ctx, cf_node_id(&ctx, 2u));
-    cf_frame_resolve(&ctx);
-    CF_CHECK(color_is(frame_style(&ctx, 1u).border_color, 212),
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the rebuild keeps the slot");
+    cf_focus(ctx, cf_node_id(ctx, 2u));
+    cf_frame_resolve(ctx);
+    CF_CHECK(color_is(frame_style(ctx, 1u).border_color, 212),
              "the blurred field reads the hairline again");
-    CF_CHECK(color_is(frame_style(&ctx, 2u).border_color, 10),
+    CF_CHECK(color_is(frame_style(ctx, 2u).border_color, 10),
              "and the field that took it reads ink");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void flipping_the_disabled_switch_marks_the_node_dirty(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -504,23 +510,23 @@ static void flipping_the_disabled_switch_marks_the_node_dirty(void) {
     root.children = children;
     root.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
 
     /* A fresh slot arrives dirty by design; cleanliness is the unchanged
      * rebuild's answer. */
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the rebuild keeps the slot");
-    CF_CHECK(!cf_dirty(&ctx, 1u), "an unchanged rebuild is clean");
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the rebuild keeps the slot");
+    CF_CHECK(!cf_dirty(ctx, 1u), "an unchanged rebuild is clean");
 
-    cf_frame_begin(&ctx);
+    cf_frame_begin(ctx);
     button.disabled = true;
     const cf_node children_again[] = {button};
     root.children = children_again;
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the rebuild keeps the slot");
-    CF_CHECK(cf_dirty(&ctx, 1u), "a flipped switch is a changed node");
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the rebuild keeps the slot");
+    CF_CHECK(cf_dirty(ctx, 1u), "a flipped switch is a changed node");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*

@@ -8,6 +8,7 @@
  * runner spends its wall time on somebody else's process.
  */
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include "cf/node.h"
@@ -162,22 +163,52 @@ static double elapsed_ms(const struct timespec *started, const struct timespec *
 }
 
 /* The tree, laid out and ready to paint, with the arena mark that keeps the
- * rects alive while every later rewind drops only command lists. */
+ * rects alive while every later rewind drops only command lists.
+ *
+ * The bench sizes its own scratch rather than borrowing the context's, which is the shape a
+ * host that drives the layout engine itself uses: the context publishes the view, and the
+ * pass whose bytes are being reported runs in storage the caller owns.
+ */
+static cf_arena scratch;
+static cf_rect *rects;
+
 static size_t lay_out(cf_ctx *ctx) {
     cf_frame_begin(ctx);
     cf_diff(ctx, &root);
     cf_frame_resolve(ctx);
+    /* The pass is what publishes the view a caller can read; its own rects are not this bench's
+     * business, since the numbers reported come from the pass below. */
     cf_frame_layout(ctx,
                     (cf_available){.width = CF_PX(SURFACE_WIDTH), .height = CF_PX(SURFACE_HEIGHT)},
                     (cf_point){0.0f, 0.0f});
 
-    return cf_arena_mark(&ctx->frame);
+    const cf_tree *tree = cf_frame_tree(ctx);
+
+    if (tree == NULL) {
+        return 0u;
+    }
+
+    cf_arena_rewind(&scratch, 0u);
+    rects = cf_alloc(&scratch, (size_t)tree->node_count * sizeof *rects);
+
+    if (rects == NULL) {
+        return 0u;
+    }
+
+    memset(rects, 0, (size_t)tree->node_count * sizeof *rects);
+    cf_layout(&scratch, tree, cf_frame_root(ctx),
+              (cf_available){.width = CF_PX(SURFACE_WIDTH), .height = CF_PX(SURFACE_HEIGHT)},
+              (cf_point){0.0f, 0.0f}, rects);
+
+    /* Everything the layout needed, so a later rewind to here leaves the rects standing and drops
+     * only the command lists a repaint grows. */
+    return cf_arena_mark(&scratch);
 }
 
 static cf_command_list paint(cf_ctx *ctx, cf_rect viewport) {
     cf_command_list list = {0};
 
-    cf_paint(&ctx->frame, cf_frame_tree(ctx), ctx->rects, ctx->root_slot, viewport, &list);
+    cf_paint(&scratch, cf_frame_tree(ctx), rects, cf_frame_root(ctx), viewport, &list);
 
     return list;
 }
@@ -233,7 +264,7 @@ static void bench_tier(cf_ctx *ctx, const paint_tier *tier) {
     /* The reach check drops a box the viewport cannot see at all: with nothing
      * in front of it the walk appends nothing, which is the paint half of an
      * idle frame's zero. */
-    cf_arena_rewind(&ctx->frame, laid_out);
+    cf_arena_rewind(&scratch, laid_out);
     const cf_command_list empty = paint(ctx, (cf_rect){0.0f, 0.0f, 0.0f, 0.0f});
     CF_CHECK(empty.count == 0u, "a viewport that reaches nothing paints nothing");
 
@@ -247,7 +278,7 @@ static void bench_tier(cf_ctx *ctx, const paint_tier *tier) {
         struct timespec started;
         struct timespec finished;
 
-        cf_arena_rewind(&ctx->frame, laid_out);
+        cf_arena_rewind(&scratch, laid_out);
         timespec_get(&started, TIME_UTC);
         const cf_command_list list = paint(ctx, surface_viewport());
         timespec_get(&finished, TIME_UTC);
@@ -259,7 +290,7 @@ static void bench_tier(cf_ctx *ctx, const paint_tier *tier) {
         }
 
         last_count = list.count;
-        last_bytes = cf_arena_mark(&ctx->frame) - laid_out;
+        last_bytes = cf_arena_mark(&scratch) - laid_out;
     }
 
     CF_CHECK(last_count == wanted, "every rewind repaints the same stream");
@@ -278,20 +309,27 @@ int main(void) {
     bench_result("frames_per_point", (double)FRAMES, "count");
     bench_result("frame_bytes", (double)FRAME_BYTES, "bytes");
 
-    cf_ctx ctx;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = FRAME_BYTES});
 
-    if (!cf_ctx_init(&ctx, FRAME_BYTES)) {
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
+        return CF_REPORT();
+    }
+
+    if (!cf_arena_init(&scratch, FRAME_BYTES)) {
+        CF_CHECK(false, "the bench's scratch starts");
+        cf_ctx_free(ctx);
         return CF_REPORT();
     }
 
     const size_t tier_count = sizeof kTiers / sizeof kTiers[0];
 
     for (size_t i = 0u; i < tier_count; ++i) {
-        bench_tier(&ctx, &kTiers[i]);
+        bench_tier(ctx, &kTiers[i]);
     }
 
-    cf_ctx_free(&ctx);
+    cf_arena_free(&scratch);
+    cf_ctx_free(ctx);
 
     return CF_REPORT();
 }

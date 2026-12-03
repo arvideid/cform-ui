@@ -10,7 +10,7 @@
  * the edges and the width holds the longest labeled line. */
 #define PANEL_WIDTH 168.0f
 #define PANEL_PADDING 8.0f
-#define PANEL_LINES 8u
+#define PANEL_LINES 9u
 #define LINE_BYTES 32u
 
 /* "says " plus the widest word the line can carry: the panel prints through the same buffer every
@@ -46,14 +46,14 @@ typedef struct panel_counts {
 } panel_counts;
 
 static panel_counts count_of(const cf_ctx *ctx) {
-    panel_counts counts = {0u, 0u};
+    /* The retained count rather than the frame's view: a box the diff failed to retire is what a
+     * developer is looking for, and the view hides it by never having shown it. */
+    panel_counts counts = {(uint32_t)cf_live_nodes(ctx), 0u};
     const cf_tree *tree = cf_frame_tree(ctx);
 
     if (tree == NULL) {
         return counts;
     }
-
-    counts.nodes = tree->node_count;
 
     for (uint32_t slot = 0u; slot < tree->node_count; ++slot) {
         if (cf_dirty(ctx, slot)) {
@@ -279,4 +279,10 @@ void app_inspector_append(cf_ctx *ctx, const cf_text_stack *fonts, uint32_t pain
     cf_semantic_visit(ctx, copy_focus_words, &words);
     append_line(ctx, out, fonts, panel, 7u, height, "says %s",
                 !words.focused ? "-" : (words.spoken ? words.bytes : "nothing"));
+
+    /* The frame's high-water mark rather than what the arena holds at this moment: a page sized
+     * against the number needs the most any one frame asked for, since a frame that outgrows its
+     * arena is refused whole. */
+    append_line(ctx, out, fonts, panel, 8u, height, "scratch %uKiB",
+                (unsigned)(cf_memory_of(ctx).frame_peak / 1024u));
 }

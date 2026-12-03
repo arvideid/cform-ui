@@ -4,7 +4,12 @@
 
 #include "node/internal.h"
 
-bool cf_ctx_init(cf_ctx *ctx, size_t frame_bytes) {
+/*
+ * Fills a block the caller has already cut. It is private because the block's size is
+ * this layer's business: cf_ctx_new is the only door, and the one context it makes is the
+ * one this function is ever handed.
+ */
+static bool cf_ctx_init(cf_ctx *ctx, size_t frame_bytes) {
     if (ctx == NULL || frame_bytes == 0u) {
         return false;
     }
@@ -64,9 +69,7 @@ cf_ctx *cf_ctx_new(cf_ctx_config config) {
         return NULL;
     }
 
-    /* After the init, which zeroes the storage and would wipe the claim that the block is
-     * this context's to give back. */
-    ctx->owned = true;
+    /* After the init, which zeroes the storage and would wipe anything set beside it. */
     ctx->theme = config.theme;
     ctx->clipboard = config.clipboard;
     cf_set_reduce_motion(ctx, config.reduce_motion);
@@ -79,10 +82,6 @@ void cf_ctx_free(cf_ctx *ctx) {
         return;
     }
 
-    /* Read before the zeroing: the flag says who cut the block this context stands in, and
-     * once the storage is cleared nothing can be read out of it again. */
-    const bool owned = ctx->owned;
-
     /* The blocks outlive the store that indexes them, so they go first: after
      * cf_store_free the records are gone and nothing remembers them. */
     state_free(ctx);
@@ -93,9 +92,27 @@ void cf_ctx_free(cf_ctx *ctx) {
     *ctx = (cf_ctx){0};
 
     /* Last, because writing to freed memory is not giving it back. */
-    if (owned) {
-        cf_free_block(ctx);
+    cf_free_block(ctx);
+}
+
+cf_mem_stats cf_memory_of(const cf_ctx *ctx) {
+    cf_mem_stats stats = {0};
+
+    if (ctx == NULL) {
+        return stats;
     }
+
+    stats.frame = ctx->frame.used;
+    stats.frame_peak = ctx->frame.peak;
+    stats.names = cf_interner_bytes(&ctx->names);
+    stats.nodes = cf_store_bytes(&ctx->nodes);
+    stats.states = cf_store_bytes(&ctx->states);
+
+    return stats;
+}
+
+size_t cf_live_nodes(const cf_ctx *ctx) {
+    return ctx == NULL ? 0u : ctx->nodes.alive;
 }
 
 void cf_frame_begin(cf_ctx *ctx) {

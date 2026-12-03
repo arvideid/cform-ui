@@ -7,13 +7,14 @@
  * these cases hand it a build and read the stream, the interval and the ask for
  * another frame that the whole pass leaves behind.
  */
-static bool context_of(cf_ctx *ctx) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    return true;
+    return ctx;
 }
 
 /* A leaf build: the answer is a value, so nothing here needs the arena. */
@@ -61,16 +62,16 @@ static cf_node reaching(cf_ctx *ctx, void *user_data) {
 }
 
 static void the_build_is_handed_what_the_host_kept(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     int kept = 5;
     cf_command_list list = {0};
     handed_over = NULL;
-    cf_frame_run(&ctx, reaching, &kept, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    cf_frame_run(ctx, reaching, &kept, (cf_size){200.0f, 100.0f}, 0.0f, &list);
 
     CF_CHECK(handed_over == &kept, "the number the host kept is the one the build was shown");
     CF_CHECK(list.count == 1u, "and the page it declared was painted");
@@ -78,24 +79,24 @@ static void the_build_is_handed_what_the_host_kept(void) {
     /* The next frame states its own host: a run handed nothing shows nothing, so a
      * caller stepping the pipeline twice cannot read the first one's data through the
      * second one's page. */
-    cf_frame_run(&ctx, reaching, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    cf_frame_run(ctx, reaching, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
     CF_CHECK(handed_over == NULL, "a host that keeps nothing hands NULL, not the last pointer");
     CF_CHECK(list.count == 1u, "and the page still arrives without one");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_frame_runs_the_whole_pipeline_in_one_call(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    cf_frame_run(ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
 
-    CF_CHECK(cf_frame_tree(&ctx) != NULL, "the diff built a view");
+    CF_CHECK(cf_frame_tree(ctx) != NULL, "the diff built a view");
     CF_CHECK(list.count == 1u, "the box's fill is the whole stream");
     CF_CHECK(list.count == 1u && list.commands[0].kind == CF_COMMAND_FILL,
              "the stream opens with the fill");
@@ -103,67 +104,67 @@ static void a_frame_runs_the_whole_pipeline_in_one_call(void) {
                  list.commands[0].rect.height == 20.0f,
              "the fill sits where layout placed the box");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_build_that_answers_nothing_paints_nothing(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, nothing, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    cf_frame_run(ctx, nothing, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
 
     CF_CHECK(list.count == 0u, "a page that states nothing paints nothing");
-    CF_CHECK(cf_error_message(&ctx) == NULL, "declaring nothing is not a refusal");
+    CF_CHECK(cf_error_message(ctx) == NULL, "declaring nothing is not a refusal");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_run_without_a_build_or_a_list_is_a_no_op(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, NULL, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
-    CF_CHECK(list.count == 0u && cf_frame_tree(&ctx) == NULL, "no build declares nothing");
+    cf_frame_run(ctx, NULL, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    CF_CHECK(list.count == 0u && cf_frame_tree(ctx) == NULL, "no build declares nothing");
 
     cf_frame_run(NULL, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
-    cf_frame_run(&ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, NULL);
-    CF_CHECK(list.count == 0u && cf_frame_tree(&ctx) == NULL, "the guards sit idle");
+    cf_frame_run(ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, NULL);
+    CF_CHECK(list.count == 0u && cf_frame_tree(ctx) == NULL, "the guards sit idle");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_frame_carries_its_seconds_and_may_ask_for_another(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
     seconds_seen = -1.0f;
-    cf_frame_run(&ctx, ticking, NULL, (cf_size){200.0f, 100.0f}, 0.25f, &list);
+    cf_frame_run(ctx, ticking, NULL, (cf_size){200.0f, 100.0f}, 0.25f, &list);
 
     CF_NEAR(seconds_seen, 0.25f);
-    CF_CHECK(cf_frame_requested(&ctx), "the ask outlives the build that made it");
+    CF_CHECK(cf_frame_requested(ctx), "the ask outlives the build that made it");
 
     /* The ask is one frame's answer rather than a switch a build leaves on: the
      * next begin clears it, so a page that stops moving stops being drawn for. */
-    cf_frame_run(&ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
-    CF_CHECK(!cf_frame_requested(&ctx), "a build that never asked leaves no ask standing");
-    CF_CHECK(cf_frame_seconds(&ctx) == 0.0f, "a frame handed no interval covers none");
+    cf_frame_run(ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    CF_CHECK(!cf_frame_requested(ctx), "a build that never asked leaves no ask standing");
+    CF_CHECK(cf_frame_seconds(ctx) == 0.0f, "a frame handed no interval covers none");
 
     CF_CHECK(cf_frame_seconds(NULL) == 0.0f, "no context covers no interval");
     CF_CHECK(!cf_frame_requested(NULL), "no context asked for nothing");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* The other ask a build makes is not one frame's business: wanting out does not
@@ -177,25 +178,25 @@ static cf_node leaving(cf_ctx *ctx, void *user_data) {
 }
 
 static void an_ask_to_leave_stands_across_the_frames_after_it(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
-    CF_CHECK(!cf_quit_requested(&ctx), "a context that never asked has asked for nothing");
+    CF_CHECK(!cf_quit_requested(ctx), "a context that never asked has asked for nothing");
 
-    cf_frame_run(&ctx, leaving, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
-    CF_CHECK(cf_quit_requested(&ctx), "the ask is readable once the frame is run");
+    cf_frame_run(ctx, leaving, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    CF_CHECK(cf_quit_requested(ctx), "the ask is readable once the frame is run");
     CF_CHECK(list.count == 1u, "and the frame that asked still painted its page");
 
-    cf_frame_run(&ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
-    CF_CHECK(cf_quit_requested(&ctx), "a later frame did not wipe the ask out");
+    cf_frame_run(ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    CF_CHECK(cf_quit_requested(ctx), "a later frame did not wipe the ask out");
 
     CF_CHECK(!cf_quit_requested(NULL), "no context asked for nothing");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* cf_frame_run replaces the stream rather than adding to it: one list handed
@@ -203,23 +204,23 @@ static void an_ask_to_leave_stands_across_the_frames_after_it(void) {
  * empty frame after a full one must leave nothing standing. bench_memory
  * reuses a list this way, so the run owns the reset the old code skipped. */
 static void a_reused_list_is_replaced_not_appended(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    cf_frame_run(ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
     CF_CHECK(list.count == 1u, "the first run paints one fill");
 
-    cf_frame_run(&ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    cf_frame_run(ctx, one_box, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
     CF_CHECK(list.count == 1u, "the second run on the same list still paints one fill");
 
-    cf_frame_run(&ctx, nothing, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
+    cf_frame_run(ctx, nothing, NULL, (cf_size){200.0f, 100.0f}, 0.0f, &list);
     CF_CHECK(list.count == 0u, "a run that paints nothing empties the reused list");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -260,23 +261,26 @@ static cf_node leaves_build(cf_ctx *ctx, void *user_data) {
 }
 
 static void a_shrunk_declaration_zeroes_the_view_rows_it_leaves_behind(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     leaves_wanted = SHRINK_LEAVES;
     cf_command_list big_list = {0};
-    cf_frame_run(&ctx, leaves_build, NULL, (cf_size){200.0f, 200.0f}, 0.0f, &big_list);
+    cf_frame_run(ctx, leaves_build, NULL, (cf_size){200.0f, 200.0f}, 0.0f, &big_list);
 
-    const uint32_t peak = (uint32_t)ctx.nodes.extent;
+    /* The big frame's view row count is the store's extent: a view runs to the last slot the
+     * store has handed out, live or not, which is what makes it the number to watch shrink. */
+    const cf_tree *grown = cf_frame_tree(ctx);
+    const uint32_t peak = grown != NULL ? grown->node_count : 0u;
 
     leaves_wanted = 2u;
     cf_command_list small_list = {0};
-    cf_frame_run(&ctx, leaves_build, NULL, (cf_size){200.0f, 200.0f}, 0.0f, &small_list);
+    cf_frame_run(ctx, leaves_build, NULL, (cf_size){200.0f, 200.0f}, 0.0f, &small_list);
 
-    const cf_tree *view = cf_frame_tree(&ctx);
+    const cf_tree *view = cf_frame_tree(ctx);
 
     CF_CHECK(peak > 2u, "the big tree pushed the store past the small one");
     CF_CHECK(view != NULL, "the frame answers with a view");
@@ -297,12 +301,12 @@ static void a_shrunk_declaration_zeroes_the_view_rows_it_leaves_behind(void) {
         }
     }
 
-    if (!live[cf_frame_root(&ctx)]) {
-        live[cf_frame_root(&ctx)] = true;
+    if (!live[cf_frame_root(ctx)]) {
+        live[cf_frame_root(ctx)] = true;
         ++live_count;
     }
 
-    CF_CHECK(live_count == ctx.nodes.alive, "the CSR walk visits exactly the live slots");
+    CF_CHECK(live_count == cf_live_nodes(ctx), "the CSR walk visits exactly the live slots");
 
     /* Every unclaimed row must read as a documented start, not as what the
      * big tree left behind. A zeroed length is CF_LENGTH_AUTO, and the two
@@ -322,16 +326,16 @@ static void a_shrunk_declaration_zeroes_the_view_rows_it_leaves_behind(void) {
     /* Layout of the small tree after the big one must match the small tree
      * run alone: the holes the shrunk claim leaves behind must not shift
      * anything the walk from the root actually reads. */
-    cf_ctx fresh;
+    cf_ctx *fresh = context_of();
 
-    if (!context_of(&fresh)) {
-        cf_ctx_free(&ctx);
+    if (fresh == NULL) {
+        cf_ctx_free(ctx);
         return;
     }
 
     leaves_wanted = 2u;
     cf_command_list fresh_list = {0};
-    cf_frame_run(&fresh, leaves_build, NULL, (cf_size){200.0f, 200.0f}, 0.0f, &fresh_list);
+    cf_frame_run(fresh, leaves_build, NULL, (cf_size){200.0f, 200.0f}, 0.0f, &fresh_list);
 
     CF_CHECK(small_list.count == fresh_list.count, "a shrunk view paints the same stream");
 
@@ -345,21 +349,21 @@ static void a_shrunk_declaration_zeroes_the_view_rows_it_leaves_behind(void) {
     }
 
     leaves_wanted = 0u;
-    cf_ctx_free(&ctx);
-    cf_ctx_free(&fresh);
+    cf_ctx_free(ctx);
+    cf_ctx_free(fresh);
 }
 
 /* The seconds clamp: a host handing a negative interval or a NaN from an
  * uninitialized clock must not propagate garbage into cf_frame_seconds. */
 static void a_negative_or_nan_interval_clamps_to_zero(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, ticking, NULL, (cf_size){200.0f, 100.0f}, -1.0f, &list);
+    cf_frame_run(ctx, ticking, NULL, (cf_size){200.0f, 100.0f}, -1.0f, &list);
     CF_NEAR(seconds_seen, 0.0f);
 
     /* IEEE-754 NaN: !(NaN >= 0.0f) is true, so the clamp catches it. The divide is
@@ -368,10 +372,10 @@ static void a_negative_or_nan_interval_clamps_to_zero(void) {
      * quiet NaN either way. */
     volatile float zero = 0.0f;
     const float nan = zero / zero;
-    cf_frame_run(&ctx, ticking, NULL, (cf_size){200.0f, 100.0f}, nan, &list);
+    cf_frame_run(ctx, ticking, NULL, (cf_size){200.0f, 100.0f}, nan, &list);
     CF_NEAR(seconds_seen, 0.0f);
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -391,17 +395,17 @@ static cf_node two_clocks(cf_ctx *ctx, void *user_data) {
 }
 
 static void a_deadline_ask_keeps_the_shortest_and_refuses_the_rest(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
     asked_first = 0.6f;
     asked_second = 0.2f;
-    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
-    cf_opt_seconds shortest = cf_frame_deadline(&ctx);
+    cf_frame_run(ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    cf_opt_seconds shortest = cf_frame_deadline(ctx);
     CF_CHECK(shortest.present, "a frame that asked is a frame with a deadline");
     CF_NEAR(shortest.value, 0.2f);
 
@@ -409,36 +413,36 @@ static void a_deadline_ask_keeps_the_shortest_and_refuses_the_rest(void) {
      * round: a page that ticks twice a second is not held out to the slower clock. */
     asked_first = 0.2f;
     asked_second = 0.6f;
-    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
-    CF_NEAR(cf_frame_deadline(&ctx).value, 0.2f);
+    cf_frame_run(ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    CF_NEAR(cf_frame_deadline(ctx).value, 0.2f);
 
     volatile float zero = 0.0f;
     const float nan = zero / zero;
 
     asked_first = 0.0f;
     asked_second = -1.0f;
-    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
-    CF_CHECK(!cf_frame_deadline(&ctx).present,
+    cf_frame_run(ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    CF_CHECK(!cf_frame_deadline(ctx).present,
              "a length of nothing and a length behind it ask for no wait");
 
     /* The NaN is the case the guard is written for: a comparison the other way round
      * would let it through and hand a shell a deadline it cannot sit out. */
     asked_first = nan;
     asked_second = 0.0f;
-    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
-    CF_CHECK(!cf_frame_deadline(&ctx).present, "a number that is not a number sets no deadline");
+    cf_frame_run(ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    CF_CHECK(!cf_frame_deadline(ctx).present, "a number that is not a number sets no deadline");
 
     /* And the deadline is one frame's answer, the way the frame ask is: a build that
      * states none leaves none standing for a shell to wake for twice. */
     asked_first = 0.0f;
     asked_second = 0.0f;
-    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
-    CF_CHECK(!cf_frame_deadline(&ctx).present, "the frame after an ask holds no deadline");
+    cf_frame_run(ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    CF_CHECK(!cf_frame_deadline(ctx).present, "the frame after an ask holds no deadline");
 
     CF_CHECK(!cf_frame_deadline(NULL).present, "no context asked to be waited on");
     cf_request_frame_after(NULL, 1.0f);
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -483,14 +487,14 @@ static cf_node hidden_page(cf_ctx *ctx, void *user_data) {
 }
 
 static void a_hidden_subtree_paints_nothing(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, hidden_page, NULL, (cf_size){200.0f, 200.0f}, 0.0f, &list);
+    cf_frame_run(ctx, hidden_page, NULL, (cf_size){200.0f, 200.0f}, 0.0f, &list);
 
     CF_CHECK(list.count == 2u, "the hidden box and its filled child paint no fills");
 
@@ -498,7 +502,7 @@ static void a_hidden_subtree_paints_nothing(void) {
         CF_CHECK(list.commands[i].kind == CF_COMMAND_FILL, "the stream is only fills");
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -540,49 +544,49 @@ static cf_node wide_page(cf_ctx *ctx, void *user_data) {
 }
 
 static void a_scratch_that_refuses_a_wide_layout_paints_no_stale_box(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 16u * 1024u});
 
     /* Enough room for the walk, the retained view arrays and the layout
      * rects of a 33-node tree, but not enough for cf_layout's measure cache
      * and flex item tables on top of them. cf_layout bails below the
      * container, the exhausted flag trips, and cf_frame_layout refuses the
      * whole pass. */
-    if (!cf_ctx_init(&ctx, 16u * 1024u)) {
+    if (ctx == NULL) {
         CF_CHECK(false, "the frame starts");
         return;
     }
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, wide_page, NULL, (cf_size){100.0f, 100.0f}, 0.0f, &list);
+    cf_frame_run(ctx, wide_page, NULL, (cf_size){100.0f, 100.0f}, 0.0f, &list);
 
-    CF_CHECK(cf_error_message(&ctx) != NULL, "the refusal names itself");
+    CF_CHECK(cf_error_message(ctx) != NULL, "the refusal names itself");
     CF_CHECK(list.count == 0u, "a refused frame emits no commands");
-    CF_CHECK(cf_frame_rect(&ctx, cf_frame_root(&ctx)) == NULL,
+    CF_CHECK(cf_frame_rect(ctx, cf_frame_root(ctx)) == NULL,
              "a frame that refused its layout hands out no box for its root");
-    CF_CHECK(cf_frame_rect(&ctx, REFUSAL_LEAVES - 1u) == NULL,
+    CF_CHECK(cf_frame_rect(ctx, REFUSAL_LEAVES - 1u) == NULL,
              "and none for a slot the view declares but never laid");
-    CF_CHECK(cf_id_is_none(cf_hit_test(&ctx, (cf_point){10.0f, 10.0f})),
+    CF_CHECK(cf_id_is_none(cf_hit_test(ctx, (cf_point){10.0f, 10.0f})),
              "a refused view answers no point");
 
     /* The context outlives the refusal: a fresh one that has enough scratch
      * paints every leaf, showing the arena's peak cost tracks the request
      * rather than the earlier verdict. */
-    cf_ctx plenty;
+    cf_ctx *plenty = context_of();
 
-    if (!context_of(&plenty)) {
-        cf_ctx_free(&ctx);
+    if (plenty == NULL) {
+        cf_ctx_free(ctx);
         return;
     }
 
     cf_command_list plenty_list = {0};
-    cf_frame_run(&plenty, wide_page, NULL, (cf_size){2000.0f, 2000.0f}, 0.0f, &plenty_list);
+    cf_frame_run(plenty, wide_page, NULL, (cf_size){2000.0f, 2000.0f}, 0.0f, &plenty_list);
 
-    CF_CHECK(cf_error_message(&plenty) == NULL, "a scratch that fits completes the pass");
+    CF_CHECK(cf_error_message(plenty) == NULL, "a scratch that fits completes the pass");
     CF_CHECK(plenty_list.count == REFUSAL_LEAVES + 1u,
              "the container and every leaf reach the stream");
 
-    cf_ctx_free(&plenty);
-    cf_ctx_free(&ctx);
+    cf_ctx_free(plenty);
+    cf_ctx_free(ctx);
 }
 
 int main(void) {

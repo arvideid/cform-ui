@@ -66,17 +66,15 @@ static cf_node build_bar(cf_ctx *ctx, void *user_data) {
     return cf_col(ctx, full, &bar, 1u);
 }
 
-static bool context_of(cf_ctx *ctx, bool themed) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(bool themed) {
+    cf_ctx *ctx = cf_ctx_new(
+        (cf_ctx_config){.frame_bytes = 64u * 1024u, .theme = themed ? cf_theme_default() : NULL});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    if (themed) {
-        cf_use_theme(ctx, cf_theme_default());
-    }
-
-    return true;
+    return ctx;
 }
 
 static cf_command_list step(cf_ctx *ctx, page *seen) {
@@ -175,14 +173,14 @@ static bool exported(cf_ctx *ctx, char *out, size_t capacity, const char *needle
  * anywhere, so the layout is the only thing that could have worked the quarter out.
  */
 static void the_bar_divides_its_width_by_the_number_the_page_holds(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(true);
     page seen = {.done = 25.0f};
 
-    if (!context_of(&ctx, true)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_command_list stream = step(&ctx, &seen);
+    cf_command_list stream = step(ctx, &seen);
     cf_rect track = {0};
     cf_rect fill = {0};
 
@@ -197,7 +195,7 @@ static void the_bar_divides_its_width_by_the_number_the_page_holds(void) {
     CF_CHECK(fabsf(fill.height - (track.height - 2.0f)) < 0.5f,
              "and stretched the depth of the well, so the bar reads as one line");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -206,14 +204,14 @@ static void the_bar_divides_its_width_by_the_number_the_page_holds(void) {
  * back.
  */
 static void a_number_past_the_end_is_drawn_and_heard_at_the_end(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(true);
     page seen = {.done = 140.0f};
 
-    if (!context_of(&ctx, true)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_command_list stream = step(&ctx, &seen);
+    cf_command_list stream = step(ctx, &seen);
     cf_rect track = {0};
     cf_rect fill = {0};
 
@@ -223,19 +221,19 @@ static void a_number_past_the_end_is_drawn_and_heard_at_the_end(void) {
              "the whole way across, because a page past its end is at its end");
 
     char bytes[512];
-    CF_CHECK(exported(&ctx, bytes, sizeof bytes, "progress '100'"),
+    CF_CHECK(exported(ctx, bytes, sizeof bytes, "progress '100'"),
              "and the number a person reading the dump gets is the end, not the arithmetic");
 
     const cf_point centre = (cf_point){track.x + track.width / 2.0f, track.y + track.height / 2.0f};
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = centre});
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = centre});
-    step(&ctx, &seen);
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = centre});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = centre});
+    step(ctx, &seen);
 
     CF_CHECK(seen.done == 140.0f, "and a hand on the bar left the page's own number alone");
     CF_CHECK(seen.edits == 0, "ringing no change door on the way");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -245,14 +243,14 @@ static void a_number_past_the_end_is_drawn_and_heard_at_the_end(void) {
  * divided, not an argument.
  */
 static void a_number_below_the_end_it_stated_is_drawn_and_heard_at_the_start(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(true);
     page seen = {.done = -20.0f};
 
-    if (!context_of(&ctx, true)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_command_list stream = step(&ctx, &seen);
+    cf_command_list stream = step(ctx, &seen);
     cf_rect track = {0};
     cf_rect fill = {0};
 
@@ -261,10 +259,10 @@ static void a_number_below_the_end_it_stated_is_drawn_and_heard_at_the_start(voi
              "and the filled part costs no command, being nothing at all");
 
     char bytes[512];
-    CF_CHECK(exported(&ctx, bytes, sizeof bytes, "progress '0'"),
+    CF_CHECK(exported(ctx, bytes, sizeof bytes, "progress '0'"),
              "while the figure a bridge is handed is the start rather than the overshoot");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -273,30 +271,30 @@ static void a_number_below_the_end_it_stated_is_drawn_and_heard_at_the_start(voi
  * keeps a screen reader from being handed a control the page cannot serve.
  */
 static void a_bar_answers_no_hand_and_no_keyboard(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(true);
     page seen = {.done = 40.0f};
 
-    if (!context_of(&ctx, true)) {
+    if (ctx == NULL) {
         return;
     }
 
-    step(&ctx, &seen);
+    step(ctx, &seen);
 
-    const cf_id bar = cf_node_id(&ctx, bar_slot(&ctx));
+    const cf_id bar = cf_node_id(ctx, bar_slot(ctx));
     CF_CHECK(!cf_id_is_none(bar), "the bar the page keyed is the bar the frame kept");
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_TAB});
-    step(&ctx, &seen);
+    cf_input(ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_TAB});
+    step(ctx, &seen);
 
-    CF_CHECK(!cf_focused(&ctx, bar),
+    CF_CHECK(!cf_focused(ctx, bar),
              "Tab walked past it, since a box that answers no key holds no ring");
 
-    cf_focus(&ctx, bar);
-    step(&ctx, &seen);
+    cf_focus(ctx, bar);
+    step(ctx, &seen);
 
-    CF_CHECK(!cf_focused(&ctx, bar), "and the keyboard asked for directly is refused as well");
+    CF_CHECK(!cf_focused(ctx, bar), "and the keyboard asked for directly is refused as well");
 
-    const spoken said = hear(&ctx);
+    const spoken said = hear(ctx);
 
     CF_CHECK(said.found, "a bridge still hears the bar, and by the words the page wrote");
     CF_CHECK(said.name.length == strlen("Fetching the archive") &&
@@ -310,7 +308,7 @@ static void a_bar_answers_no_hand_and_no_keyboard(void) {
     CF_CHECK((said.states & (uint32_t)CF_SEMANTIC_CHECKED) == 0u,
              "and it carries no state a switch's box carries");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -319,14 +317,14 @@ static void a_bar_answers_no_hand_and_no_keyboard(void) {
  * what gets painted rather than the tone a running bar wears.
  */
 static void a_bar_the_page_stopped_off_says_so(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(true);
     page seen = {.done = 60.0f, .paused = true};
 
-    if (!context_of(&ctx, true)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_command_list stream = step(&ctx, &seen);
+    cf_command_list stream = step(ctx, &seen);
     cf_rect track = {0};
 
     CF_CHECK(last_fill(&stream, STOPPED_TONE, &track),
@@ -336,18 +334,18 @@ static void a_bar_the_page_stopped_off_says_so(void) {
     char bytes[512];
     /* The dump prints the border box, so the bar's own rect is the one on its line and the pair of
      * parts laid inside it is two points narrower and shorter. */
-    CF_CHECK(exported(&ctx, bytes, sizeof bytes, "progress '60' 200x10 disabled"),
+    CF_CHECK(exported(ctx, bytes, sizeof bytes, "progress '60' 200x10 disabled"),
              "the dump reads the number and the stop together");
     CF_CHECK(strstr(bytes, "progress '60' 198x8 disabled") == NULL,
              "and it is the box the frame lays, not the content inside it");
 
-    const spoken said = hear(&ctx);
+    const spoken said = hear(ctx);
 
     CF_CHECK((said.states & (uint32_t)CF_SEMANTIC_DISABLED) != 0u,
              "and a bridge hears a box the page stopped, not one it never declared");
     CF_CHECK(said.actions == 0u, "which offers no ask either way");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -357,41 +355,40 @@ static void a_bar_the_page_stopped_off_says_so(void) {
  * sixty repaints and not sixty rebuilds.
  */
 static void a_bar_that_did_not_move_costs_nothing(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(true);
     page seen = {.done = 30.0f};
 
-    if (!context_of(&ctx, true)) {
+    if (ctx == NULL) {
         return;
     }
 
-    step(&ctx, &seen);
+    step(ctx, &seen);
 
-    const uint32_t slot = bar_slot(&ctx);
-    const cf_id first = cf_node_id(&ctx, slot);
+    const uint32_t slot = bar_slot(ctx);
+    const cf_id first = cf_node_id(ctx, slot);
     char before[512];
     char after[512];
 
-    CF_CHECK(cf_semantic_export(&ctx, before, sizeof before), "the first frame exports");
-    step(&ctx, &seen);
+    CF_CHECK(cf_semantic_export(ctx, before, sizeof before), "the first frame exports");
+    step(ctx, &seen);
 
-    CF_CHECK(cf_id_equal(cf_node_id(&ctx, bar_slot(&ctx)), first),
+    CF_CHECK(cf_id_equal(cf_node_id(ctx, bar_slot(ctx)), first),
              "a frame that restated the same number kept the same box");
-    CF_CHECK(!cf_dirty(&ctx, bar_slot(&ctx)), "and the bar says it changed nothing");
-    CF_CHECK(cf_semantic_export(&ctx, after, sizeof after) && strcmp(before, after) == 0,
+    CF_CHECK(!cf_dirty(ctx, bar_slot(ctx)), "and the bar says it changed nothing");
+    CF_CHECK(cf_semantic_export(ctx, after, sizeof after) && strcmp(before, after) == 0,
              "so the reading a bridge would walk is the reading it already had");
 
     seen.done = 55.0f;
-    cf_command_list stream = step(&ctx, &seen);
+    cf_command_list stream = step(ctx, &seen);
     cf_rect fill = {0};
 
-    CF_CHECK(cf_dirty(&ctx, bar_slot(&ctx)), "the frame that moved the number marks the bar");
+    CF_CHECK(cf_dirty(ctx, bar_slot(ctx)), "the frame that moved the number marks the bar");
     CF_CHECK(last_fill(&stream, INK_TONE, &fill), "and painted the work again");
     CF_CHECK(fabsf(fill.width - 198.0f * 0.55f) < 0.5f, "wider, by the same arithmetic");
-    CF_CHECK(cf_semantic_export(&ctx, after, sizeof after) &&
-                 strstr(after, "progress '55'") != NULL,
+    CF_CHECK(cf_semantic_export(ctx, after, sizeof after) && strstr(after, "progress '55'") != NULL,
              "and the new number is what the dump and the walk both carry");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -401,17 +398,17 @@ static void a_bar_that_did_not_move_costs_nothing(void) {
  * the bar reads one clamped figure for both the eye and the bridge.
  */
 static void a_range_with_no_distance_in_it_answers_whether_the_page_reached_it(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(true);
     page seen = {.done = 50.0f};
 
-    if (!context_of(&ctx, true)) {
+    if (ctx == NULL) {
         return;
     }
 
     cf_command_list stream = {0};
 
-    cf_frame_run(&ctx, build_flat, &seen, (cf_size){.width = 200.0f, .height = 120.0f},
-                 1.0f / 60.0f, &stream);
+    cf_frame_run(ctx, build_flat, &seen, (cf_size){.width = 200.0f, .height = 120.0f}, 1.0f / 60.0f,
+                 &stream);
 
     cf_rect fill = {0};
 
@@ -419,59 +416,58 @@ static void a_range_with_no_distance_in_it_answers_whether_the_page_reached_it(v
     CF_CHECK(fabsf(fill.width - 198.0f) < 0.5f, "with nothing left ahead of it to fill");
 
     seen.done = 49.0f;
-    stream = step_flat(&ctx, &seen);
+    stream = step_flat(ctx, &seen);
 
     CF_CHECK(!last_fill(&stream, INK_TONE, &fill),
              "and a page short of that end is drawn empty, not half gone");
 
     char bytes[512];
-    CF_CHECK(exported(&ctx, bytes, sizeof bytes, "progress '50'"),
+    CF_CHECK(exported(ctx, bytes, sizeof bytes, "progress '50'"),
              "while the number it is heard at stays the end it stated");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* A page with no design system states its own box, and the bar asks the theme for nothing it cannot
  * do without: the number is still announced, and no well is painted in a tone nobody chose. */
 static void a_frame_with_no_theme_paints_no_well_and_still_says_the_number(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(false);
     page seen = {.done = 75.0f};
 
-    if (!context_of(&ctx, false)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_command_list stream = step(&ctx, &seen);
+    cf_command_list stream = step(ctx, &seen);
     cf_rect unused = {0};
 
     CF_CHECK(!last_fill(&stream, TRACK_TONE, &unused) && !last_fill(&stream, INK_TONE, &unused),
              "with no table to read, the bar paints no tones of its own");
 
     char bytes[512];
-    CF_CHECK(exported(&ctx, bytes, sizeof bytes, "progress '75'"),
+    CF_CHECK(exported(ctx, bytes, sizeof bytes, "progress '75'"),
              "and the number the work is at is still the number a bridge is handed");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* Every refusal shape, read off the returned node: a bar that was handed nothing declares no box,
  * no role, no words and no number, so a caller that mistook an argument loses a control rather than
  * drawing a wrong one. */
 static void a_bar_that_was_handed_nothing_declares_nothing(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of(true);
     float done = 20.0f;
     const cf_range whole = {.value = &done, .low = 0.0f, .high = 100.0f, .step = 0.0f};
 
-    if (!context_of(&ctx, true)) {
+    if (ctx == NULL) {
         return;
     }
 
     const cf_node shapes[] = {
         cf_progress(NULL, BAR, whole),
-        cf_progress(&ctx, NULL, whole),
-        cf_progress(&ctx, BAR,
-                    (cf_range){.value = NULL, .low = 0.0f, .high = 100.0f, .step = 0.0f}),
-        cf_progress(&ctx, BAR,
+        cf_progress(ctx, NULL, whole),
+        cf_progress(ctx, BAR, (cf_range){.value = NULL, .low = 0.0f, .high = 100.0f, .step = 0.0f}),
+        cf_progress(ctx, BAR,
                     (cf_range){.value = &done, .low = 100.0f, .high = 0.0f, .step = 0.0f}),
     };
 
@@ -482,7 +478,7 @@ static void a_bar_that_was_handed_nothing_declares_nothing(void) {
         CF_CHECK(shapes[i].value.length == 0u, "with no number written for anyone to read");
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 int main(void) {

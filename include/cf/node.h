@@ -170,146 +170,22 @@ typedef struct cf_node {
 } cf_node;
 
 /*
- * The context a build declares into and the diff reconciles against. The
- * frame arena holds everything one frame builds and reads - the view the
- * diff hands cf_layout, the walk's scratch - and is emptied when the next
- * frame begins.
+ * The context a build declares into and the diff reconciles against. It holds the frame
+ * arena a build cuts its bytes from, the retained tree whose slots are addressed by cf_id,
+ * the keyed state beside it, the names the interner owns, the pointer and keyboard
+ * standing, and the rects the last layout pass wrote.
  *
- * The node store holds the retained tree across frames, its slots addressed
- * by cf_id, so an id held past a rebuild reads as absent rather than as
- * someone else's node. The state store holds one record per state block, and
- * each block is a heap allocation the record gives back when it retires: a
- * page that has been open for an hour holds the state it is using, not every
- * size it ever asked for.
+ * The struct is private on purpose: a caller opens one with cf_ctx_new and gives it back
+ * with cf_ctx_free, and reads a frame through the doors beside them - cf_frame_tree for the
+ * view, cf_frame_rect for one box, cf_slot_named for a name, cf_memory_of for what it is
+ * holding. Nothing a page can do to a box needs a field, so one can be added, reordered or
+ * dropped without changing what a compiled caller means.
  *
- * The pointer and keyboard state is held the same way, as generational ids
- * rather than slot bits: a slot the store recycles inherits nothing from the
- * interaction the node before it was having. The rects cf_frame_layout
- * writes live in the frame arena beside the view they were computed from.
+ * The layout engine's scratch stays caller-owned where the engine itself is called:
+ * cf_layout takes an arena its caller sized, and a host using that door never needs this
+ * one.
  */
-typedef struct cf_ctx {
-    cf_arena frame;
-    cf_interner names;
-    cf_store nodes;
-    cf_store states;
-    /* The design system cf_frame_resolve reads. Borrowed, never copied; a
-     * build that styles every box itself leaves it NULL. cf_use_theme is the
-     * only writer outside src/node. */
-    const cf_theme *theme;
-    /*
-     * What a widget reaches when it is asked to move bytes out of the page: the
-     * host's copy, cut and paste. NULL is a page with no such place to put them, which
-     * a field answers by keeping its selection rather than by failing. Borrowed the way
-     * the theme is, and for as long as the context reads it; cf_use_clipboard is the only
-     * writer outside src/node.
-     */
-    const cf_clipboard *clipboard;
-    /* The view cf_layout reads, rebuilt by every diff into the frame arena. */
-    cf_tree layout;
-    cf_id hover_id;
-    cf_id press_id;
-    cf_id capture_id;
-    cf_id focus_id;
-    /* The box the keyboard moved away from to get where it stands. The diff hands
-     * the keyboard back to it when that box is retired, hidden or switched off, and
-     * one box is all it remembers: after a hand-back the remembered box is the one
-     * that just went, so a second death leaves the keyboard with nobody. */
-    cf_id prior_id;
-    uint32_t root_slot;
-    uint32_t frame_id;
-    /* The interval cf_frame_run was handed for the frame being run, and
-     * whether the build running now asked for the next one. Both belong to
-     * one frame: the begin of the next clears them. */
-    float frame_seconds;
-    bool frame_requested;
-    /* The soonest a build wants to be looked at again, in seconds from the frame that
-     * asked - the shortest of every ask made during it, since the page that needs
-     * waking first is the page a late wake would show stale. A frame that named no
-     * length leaves it at zero, which is the state no nameable ask can reach, and
-     * cf_frame_deadline is the tagged read of it. The next begin clears it, the way
-     * the frame ask is cleared. */
-    float frame_deadline;
-    /*
-     * The caret's clock, one for the whole page rather than one per box: a platform's
-     * caret blinks at a single rate and every caret on the screen moves together, so two
-     * fields on one page disagreeing would read as a fault rather than as a style.
-     * `caret_clock` counts the seconds run into the half it is in, and each half that
-     * passes turns `caret_dark` over - the clock never grows, whatever the page does with
-     * its idle time. A context that was only zeroed has a lit caret, which is what a
-     * person who just typed expects to see.
-     */
-    float caret_clock;
-    bool caret_dark;
-    /* Whether a box reached for a caret during the frame being run. The ask to be woken
-     * for the next half belongs to a page that has a caret to blink and to no other, and
-     * like the frame ask it lives one frame. */
-    bool caret_stood;
-    /* Asked for by a build that wants the run over. Unlike the frame ask, which
-     * the next begin wipes, this one stands: a page that has asked to close has
-     * not un-asked by the frame after, and a host that reads it late must not
-     * miss it. Only freeing the context puts it back. */
-    bool quit_requested;
-    /*
-     * The keyboard's run an input method is still deciding, named by the field that is
-     * holding it: the name is the claim, and no field shows a preedit the claim is not
-     * pointing at. A move of the keyboard hands the claim back (a run the box never got to
-     * commit is the previous box's to forget), and a field clears it when the method ends the
-     * run or the person cancels it. The run's place inside its box is `composition_box`, in
-     * logical points, and `composition_id` is the box that was standing when the claim was
-     * taken: together they let a platform put its candidate window beside the text rather than
-     * beside a caret the preedit has already pushed past it, and let the window follow a page
-     * that scrolls under a run the method has not finished. The claim belongs to the keyboard
-     * rather than to one frame, which is what `cf_frame_composition_rect` answers the shell
-     * with.
-     */
-    cf_name composing;
-    cf_rect composition_box;
-    cf_id composition_id;
-    /* The reason the last boundary refused since this frame began, or NULL.
-     * Every message is a literal the library owns, so the answer outlives the
-     * call that recorded it. */
-    const char *rejection;
-    bool layout_ready;
-    /* Absolute rects, or nothing before cf_frame_layout ran this frame. */
-    cf_rect *rects;
-    /*
-     * The key of a box a build asked to see before this frame had been measured, or CF_NO_NAME.
-     * The layout pass at the end of that same frame brings it in, which is the first moment there
-     * are numbers to measure it against: the ask is kept by key rather than by slot because the
-     * diff running between the two is free to hand the slot to another box.
-     */
-    cf_name reveal_key;
-    /*
-     * The key of a box a widget asked to be handed the keyboard, kept until the diff that follows
-     * has read the declaration that says whether it takes it. Held by key for the reason
-     * `reveal_key` is: the reconciliation between the ask and the honour may land the box on
-     * another slot, or not declare it at all. One ask is kept, and the next diff spends it -
-     * honoured, or dropped because the box refused it - so an ask is answered by the frame after it
-     * and never by one after that.
-     */
-    cf_name focus_key;
-    /*
-     * Whether the person on this page has asked for less motion. The engine cannot look it up -
-     * a library reading an OS setting would be a dependency and a surprise - so the host that can
-     * see one says so here: at the door cf_app_config opens, at the one cf_ctx_config opens, or
-     * later with cf_set_reduce_motion. It is the page's standing rather than one frame's, so
-     * nothing clears it but the setter.
-     *
-     * It sits near the end rather than beside the caret's clock because a field added in the
-     * middle of this struct moves every offset a caller compiled against - which is the rule the
-     * ownership flag under it follows too.
-     */
-    bool reduce_motion;
-    /*
-     * Whether this context is the bytes cf_ctx_new cut, or storage the caller declared
-     * itself. The distinction decides what cf_ctx_free gives back: an owned context
-     * returns the block it stands in along with everything inside it, a borrowed one only
-     * what it holds. cf_ctx_new is the only writer, and nothing a caller does to a
-     * context it declared can set it - the flag describes who cut the bytes, not what the
-     * page asked for.
-     */
-    bool owned;
-} cf_ctx;
+typedef struct cf_ctx cf_ctx;
 
 /*
  * What a host already knows about a page before its first frame: how much storage one
@@ -341,24 +217,17 @@ typedef struct cf_ctx_config {
  * interaction ids pointing at nothing. NULL answers a config whose bytes were refused,
  * which is the one failure mode every door here has; the reason is on the log.
  *
- * This is the door for a host that keeps a context across frames and does not want to
- * know its size - the struct becomes private the moment examples stop declaring one,
- * and cf_ctx_free is all the storage a caller ever has to think about again.
+ * This is the only way to make a context: the size of the thing belongs to the layer that
+ * fills it, so a caller keeps a pointer rather than a declaration that would go stale the
+ * day a member is added. cf_ctx_free is all the storage a caller has to think about.
  */
 cf_ctx *cf_ctx_new(cf_ctx_config config);
 
 /*
- * Prepares storage the caller declared, so a context can live inside a host's own
- * struct or on the stack of a loop that outlives no frame. Returns false when a starting
- * allocation was refused, leaving the storage zeroed - which is a valid start for the
- * next attempt and never a half-built context.
- *
- * cf_ctx_free gives back everything the context holds, and for a context from
- * cf_ctx_new the block it stands in as well. A context the caller declared keeps its own
- * storage, so freeing one on the stack leaves the bytes the caller allocated to the
- * scope that made them.
+ * Gives back everything the context holds - the frame arena, the interned names, both
+ * stores - along with the block cf_ctx_new cut. NULL does nothing, so a host can reach
+ * this from more than one exit without a second free touching bytes it no longer owns.
  */
-bool cf_ctx_init(cf_ctx *ctx, size_t frame_bytes);
 void cf_ctx_free(cf_ctx *ctx);
 
 /*
@@ -448,6 +317,34 @@ void *cf_state(cf_ctx *ctx, cf_name key, size_t size);
  * frames is what says a long run is not growing.
  */
 size_t cf_state_bytes(const cf_ctx *ctx);
+
+/*
+ * How many boxes the retained tree is holding between frames. The count is the store's and not
+ * the frame's view, because the two differ exactly when a diff retired a box it should have: an
+ * empty declaration has to bring this back to zero even though it leaves a frame with no view to
+ * count. A page that grows it while it shows the same number of boxes is leaking boxes. A NULL
+ * context answers none.
+ */
+size_t cf_live_nodes(const cf_ctx *ctx);
+
+/*
+ * What the context is holding, category by category, because the categories run on different
+ * clocks. `frame` is the bytes the frame being run has taken and `frame_peak` the most any one
+ * frame has taken since the context opened: the second is the number a frame budget is sized
+ * against, since a frame that outgrows its arena is refused whole rather than painted in pieces.
+ * `names`, `nodes` and `states` are the arrays the interner and the two stores own across frames,
+ * which no cf_frame_begin hands back - the bytes a live state block holds are cf_state_bytes.
+ * A NULL context answers zeroes, which is what an unopened one holds.
+ */
+typedef struct cf_mem_stats {
+    size_t frame;
+    size_t frame_peak;
+    size_t names;
+    size_t nodes;
+    size_t states;
+} cf_mem_stats;
+
+cf_mem_stats cf_memory_of(const cf_ctx *ctx);
 
 /*
  * The offset a scroller keeps under its name. The block is the same keyed

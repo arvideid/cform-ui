@@ -1,5 +1,7 @@
 #include "cf/node.h"
 
+#include "node/internal.h"
+
 /*
  * How long a caret stands, and how long it stays away, in seconds. A platform picks one
  * rate for its whole screen rather than one per box - Windows names 530 ms for a half -

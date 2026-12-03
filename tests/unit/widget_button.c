@@ -50,13 +50,14 @@ static bool tone_is(cf_opt_color color, uint8_t red, uint8_t green, uint8_t blue
            color.value.blue == blue;
 }
 
-static bool context_of(cf_ctx *ctx) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    return true;
+    return ctx;
 }
 
 /* One frame of the loop a build runs: begin, declare, reconcile, resolve,
@@ -104,31 +105,31 @@ static cf_style frame_style(const cf_ctx *ctx, uint32_t slot) {
 }
 
 static void a_click_fires_on_the_release_that_ends_inside(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     clicks seen = {0};
 
-    frame_of(&ctx, &seen, false);
+    frame_of(ctx, &seen, false);
 
-    const uint32_t button_slot = child_of(&ctx, cf_frame_root(&ctx), 0u);
-    const uint32_t label_slot = child_of(&ctx, button_slot, 0u);
-    const cf_id button = cf_node_id(&ctx, button_slot);
-    const cf_id label = cf_node_id(&ctx, label_slot);
+    const uint32_t button_slot = child_of(ctx, cf_frame_root(ctx), 0u);
+    const uint32_t label_slot = child_of(ctx, button_slot, 0u);
+    const cf_id button = cf_node_id(ctx, button_slot);
+    const cf_id label = cf_node_id(ctx, label_slot);
 
     /* The label's rect starts at the button's padding, so the press lands on
      * the text and climbs to the button that owns it. */
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 20.0f, .y = 10.0f}});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 20.0f, .y = 10.0f}});
 
-    CF_CHECK(cf_pressed(&ctx, button) && !cf_pressed(&ctx, label),
+    CF_CHECK(cf_pressed(ctx, button) && !cf_pressed(ctx, label),
              "the press books the button, not the label it started on");
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 20.0f, .y = 10.0f}});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 20.0f, .y = 10.0f}});
 
     CF_CHECK(seen.count == 1, "the click fires once");
     CF_CHECK(
@@ -136,59 +137,59 @@ static void a_click_fires_on_the_release_that_ends_inside(void) {
         "the callback hands over the button as a reference, not a place in this frame's arrays");
     CF_CHECK(seen.saw_ctx, "the callback carries the context");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_release_off_the_button_leaves_the_click_unfired(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     clicks seen = {0};
 
-    frame_of(&ctx, &seen, false);
+    frame_of(ctx, &seen, false);
 
-    const cf_id button = cf_node_id(&ctx, child_of(&ctx, cf_frame_root(&ctx), 0u));
+    const cf_id button = cf_node_id(ctx, child_of(ctx, cf_frame_root(ctx), 0u));
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 20.0f, .y = 10.0f}});
-    cf_input(&ctx,
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 20.0f, .y = 10.0f}});
+    cf_input(ctx,
              (cf_event){.type = CF_EVENT_POINTER_MOVE, .position = {.x = 150.0f, .y = 150.0f}});
 
-    CF_CHECK(cf_pressed(&ctx, button), "the press outlives the pointer leaving the rect");
+    CF_CHECK(cf_pressed(ctx, button), "the press outlives the pointer leaving the rect");
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 150.0f, .y = 150.0f}});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 150.0f, .y = 150.0f}});
 
     CF_CHECK(seen.count == 0, "the release off the rect is not a click");
-    CF_CHECK(!cf_pressed(&ctx, button), "the press ends with the release all the same");
+    CF_CHECK(!cf_pressed(ctx, button), "the press ends with the release all the same");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_disabled_button_neither_presses_nor_fires(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     clicks seen = {0};
 
-    frame_of(&ctx, &seen, true);
+    frame_of(ctx, &seen, true);
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 20.0f, .y = 10.0f}});
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 20.0f, .y = 10.0f}});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_DOWN, .position = {.x = 20.0f, .y = 10.0f}});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_POINTER_UP, .position = {.x = 20.0f, .y = 10.0f}});
 
     CF_CHECK(seen.count == 0, "a switched-off button fires nothing");
-    CF_CHECK(!cf_pressed(&ctx, cf_node_id(&ctx, child_of(&ctx, cf_frame_root(&ctx), 0u))),
+    CF_CHECK(!cf_pressed(ctx, cf_node_id(ctx, child_of(ctx, cf_frame_root(ctx), 0u))),
              "and books no press");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -197,90 +198,90 @@ static void a_disabled_button_neither_presses_nor_fires(void) {
  * one being asked because a label takes no focus.
  */
 static void the_focused_button_answers_the_keys_that_ask(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     clicks seen = {0};
 
-    frame_of(&ctx, &seen, false);
+    frame_of(ctx, &seen, false);
 
-    const cf_id button = cf_node_id(&ctx, child_of(&ctx, cf_frame_root(&ctx), 0u));
+    const cf_id button = cf_node_id(ctx, child_of(ctx, cf_frame_root(ctx), 0u));
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
 
     CF_CHECK(seen.count == 0, "a button nobody focused fires on no key");
 
-    cf_focus(&ctx, button);
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
+    cf_focus(ctx, button);
+    cf_input(ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
 
     CF_CHECK(seen.count == 1, "Enter on the focused button is the same ask as a click");
     CF_CHECK(cf_id_equal(seen.last_node, button),
              "and it names the button, not the label inside it");
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_SPACE});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_SPACE});
 
     CF_CHECK(seen.count == 2, "the space bar asks for the same thing");
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_END});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_END});
 
     CF_CHECK(seen.count == 2, "a key with no ask in it fires nothing");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_disabled_button_takes_no_focus_and_answers_no_key(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     clicks seen = {0};
 
-    frame_of(&ctx, &seen, true);
+    frame_of(ctx, &seen, true);
 
-    const cf_id button = cf_node_id(&ctx, child_of(&ctx, cf_frame_root(&ctx), 0u));
+    const cf_id button = cf_node_id(ctx, child_of(ctx, cf_frame_root(ctx), 0u));
 
-    cf_focus(&ctx, button);
+    cf_focus(ctx, button);
 
-    CF_CHECK(!cf_focused(&ctx, button), "a switched-off button takes no focus");
+    CF_CHECK(!cf_focused(ctx, button), "a switched-off button takes no focus");
 
-    cf_input(&ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
+    cf_input(ctx, (cf_event){.type = CF_EVENT_KEY_DOWN, .key = CF_KEY_ENTER});
 
     CF_CHECK(seen.count == 0, "and no key hands it the ask it refused the pointer for");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void the_button_declares_the_theme_s_resting_box(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     clicks seen = {0};
 
-    frame_of(&ctx, &seen, false);
+    frame_of(ctx, &seen, false);
 
-    const uint32_t button_slot = child_of(&ctx, cf_frame_root(&ctx), 0u);
-    const uint32_t label_slot = child_of(&ctx, button_slot, 0u);
-    const cf_style resting = frame_style(&ctx, button_slot);
+    const uint32_t button_slot = child_of(ctx, cf_frame_root(ctx), 0u);
+    const uint32_t label_slot = child_of(ctx, button_slot, 0u);
+    const cf_style resting = frame_style(ctx, button_slot);
 
     CF_CHECK(tone_is(resting.background, 23, 23, 23), "the button rests on the theme's accent");
-    CF_CHECK(tone_is(frame_style(&ctx, label_slot).color, 250, 250, 250),
+    CF_CHECK(tone_is(frame_style(ctx, label_slot).color, 250, 250, 250),
              "the label carries the tone the build stated");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 int main(void) {

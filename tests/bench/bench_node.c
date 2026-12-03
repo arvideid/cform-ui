@@ -23,14 +23,14 @@ static cf_node cells[ROWS][ROW_CHILDREN];
 static cf_node rows[ROWS];
 static cf_node root;
 
-static void build_tree(cf_interner *names) {
+static void build_tree(cf_ctx *ctx) {
     root = (cf_node){.style = cf_style_default()};
     root.style.width = CF_PX(1280.0f);
     root.style.height = CF_PX(720.0f);
 
     for (uint32_t r = 0; r < ROWS; ++r) {
         rows[r] = (cf_node){.style = cf_style_default()};
-        rows[r].key = cf_intern_text(names, "row");
+        rows[r].key = cf_ctx_key(ctx, "row");
         rows[r].style.height = CF_PX(20.0f);
         rows[r].children = cells[r];
         rows[r].child_count = ROW_CHILDREN;
@@ -115,14 +115,14 @@ static cf_node churn_cells[CHURN_ROWS][CHURN_CELLS];
 static cf_node churn_rows[CHURN_ROWS];
 static cf_node churn_root;
 
-static void build_churn_tree(cf_interner *names) {
+static void build_churn_tree(cf_ctx *ctx) {
     churn_root = (cf_node){.style = cf_style_default()};
     churn_root.style.width = CF_PX(1280.0f);
     churn_root.style.height = CF_PX(720.0f);
 
     for (uint32_t r = 0; r < CHURN_ROWS; ++r) {
         churn_rows[r] = (cf_node){.style = cf_style_default()};
-        churn_rows[r].key = cf_intern_text(names, "row");
+        churn_rows[r].key = cf_ctx_key(ctx, "row");
         churn_rows[r].style.height = CF_PX(20.0f);
         churn_rows[r].children = churn_cells[r];
         churn_rows[r].child_count = CHURN_CELLS;
@@ -152,12 +152,12 @@ static void build_churn_tree(cf_interner *names) {
 
 static cf_name state_keys[STATE_ROWS_MAX];
 
-static void seed_state_keys(cf_interner *names) {
+static void seed_state_keys(cf_ctx *ctx) {
     char buf[32];
 
     for (uint32_t i = 0u; i < STATE_ROWS_MAX; ++i) {
         snprintf(buf, sizeof buf, "state/%u", i);
-        state_keys[i] = cf_intern_text(names, buf);
+        state_keys[i] = cf_ctx_key(ctx, buf);
     }
 }
 
@@ -196,66 +196,66 @@ int main(void) {
     bench_result("frames_per_point", (double)FRAMES, "count");
     bench_result("frame_bytes", (double)FRAME_BYTES, "bytes");
 
-    cf_ctx ctx;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = FRAME_BYTES});
 
-    if (!cf_ctx_init(&ctx, FRAME_BYTES)) {
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
         return CF_REPORT();
     }
 
-    build_tree(&ctx.names);
+    build_tree(ctx);
 
     /* The cold build: every slot of the tree is new to the store. */
     struct timespec started;
     struct timespec finished;
 
-    cf_frame_begin(&ctx);
+    cf_frame_begin(ctx);
     timespec_get(&started, TIME_UTC);
-    const uint32_t root_slot = cf_diff(&ctx, &root);
+    const uint32_t root_slot = cf_diff(ctx, &root);
     timespec_get(&finished, TIME_UTC);
 
     CF_CHECK(root_slot != CF_NO_LINK, "the diff answers the 10k declaration");
-    CF_CHECK(cf_frame_tree(&ctx) != NULL, "the diff builds a view of it");
+    CF_CHECK(cf_frame_tree(ctx) != NULL, "the diff builds a view of it");
     bench_result("cold_build_ms", elapsed_ms(&started, &finished), "ms");
 
     /* The same declaration again and again: the idle path, where nothing
      * changes and nothing should be dirtied. */
-    const size_t idle_state = cf_state_bytes(&ctx);
-    const double diff_ms = frame_fastest_ms(&ctx, &root, FRAMES, false);
+    const size_t idle_state = cf_state_bytes(ctx);
+    const double diff_ms = frame_fastest_ms(ctx, &root, FRAMES, false);
     bench_result("idle_diff_ms", diff_ms, "ms");
 
     /* The budget a frame that changes nothing has to hit: no state asked for
      * that the frame before it did not already hold, and no node left standing
      * dirty, which is what tells the layout and the paint there is nothing to
      * do. */
-    CF_CHECK(cf_state_bytes(&ctx) == idle_state,
+    CF_CHECK(cf_state_bytes(ctx) == idle_state,
              "an idle frame holds no state the frame before it did not");
 
     uint32_t dirtied = 0u;
 
     for (uint32_t slot = 0u; slot < NODE_COUNT; ++slot) {
-        dirtied += cf_dirty(&ctx, slot) ? 1u : 0u;
+        dirtied += cf_dirty(ctx, slot) ? 1u : 0u;
     }
 
     CF_CHECK(dirtied == 0u, "an idle frame dirties no node");
 
-    const double laid_ms = frame_fastest_ms(&ctx, &root, FRAMES, true);
+    const double laid_ms = frame_fastest_ms(ctx, &root, FRAMES, true);
     bench_result("diff_plus_layout_ms", laid_ms, "ms");
 
     /* Warm-change: mutate half the cell widths, then diff+layout. The store
      * is already populated so this measures the cost of detecting and
      * processing partial invalidation. */
     perturb_cells();
-    const double change_ms = frame_fastest_ms(&ctx, &root, FRAMES, true);
+    const double change_ms = frame_fastest_ms(ctx, &root, FRAMES, true);
     bench_result("warm_change_ms", change_ms, "ms");
 
     /* Churn: replace the tree with a structurally different shape, forcing
      * retirement of surplus nodes and cold-building of new ones within an
      * already-allocated context. */
-    build_churn_tree(&ctx.names);
-    cf_frame_begin(&ctx);
+    build_churn_tree(ctx);
+    cf_frame_begin(ctx);
     timespec_get(&started, TIME_UTC);
-    const uint32_t churn_slot = cf_diff(&ctx, &churn_root);
+    const uint32_t churn_slot = cf_diff(ctx, &churn_root);
     timespec_get(&finished, TIME_UTC);
 
     CF_CHECK(churn_slot != CF_NO_LINK, "the churn diff answers the new tree");
@@ -267,7 +267,7 @@ int main(void) {
      * per-frame time across STATE_FRAMES runs so a reviewer can compare
      * what the O(S) sweep in entry_of_key costs before and after any
      * hashed-index change. */
-    seed_state_keys(&ctx.names);
+    seed_state_keys(ctx);
 
     static const uint32_t wanted[] = {50u, 250u, STATE_ROWS_MAX};
 
@@ -275,15 +275,15 @@ int main(void) {
         char key[40];
         /* Warm the entries before the measured pass so the first-touch
          * allocates are not what the number describes. */
-        (void)state_fastest_ms(&ctx, wanted[i], 1u);
-        const double ms = state_fastest_ms(&ctx, wanted[i], STATE_FRAMES);
+        (void)state_fastest_ms(ctx, wanted[i], 1u);
+        const double ms = state_fastest_ms(ctx, wanted[i], STATE_FRAMES);
         snprintf(key, sizeof key, "state_lookup_%ums", wanted[i]);
         bench_result(key, ms, "ms");
         snprintf(key, sizeof key, "state_lookup_%uns_per_key", wanted[i]);
         bench_result(key, ms * NS_PER_MS / (double)wanted[i], "ns");
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 
     return CF_REPORT();
 }

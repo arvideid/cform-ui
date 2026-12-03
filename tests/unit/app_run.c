@@ -845,7 +845,7 @@ static void the_inspector_toggles_on_f12(void) {
         .build = counting_box, .backend = backend, .theme = NULL, .fonts = &fake_fonts});
 
     CF_CHECK(frames_built == 1u, "the toggle builds the frame it lands in");
-    CF_CHECK(recorder.count == 11u, "the page's fill and the panel's ten commands arrived");
+    CF_CHECK(recorder.count == 12u, "the page's fill and the panel's eleven commands arrived");
 
     bool version_seen = false;
 
@@ -876,6 +876,19 @@ static void the_inspector_toggles_on_f12(void) {
     CF_CHECK(unthemed.length == 10u && unthemed.chars != NULL &&
                  memcmp(unthemed.chars, "contrast -", 10u) == 0,
              "a page with no theme named prints an empty reading");
+
+    /* The last line is the frame arena's high-water, the number a host sizes a scratch budget
+     * against. Nine lines arrive whether or not the figure is real, so the case reads the digits: a
+     * reading of zero would mean the panel printed a placeholder instead of what the frame reached.
+     */
+    const cf_string scratch = panel_line(&recorder, "scratch ");
+    bool counted = false;
+
+    for (uint32_t i = 8u; scratch.chars != NULL && i < scratch.length; ++i) {
+        counted = counted || (scratch.chars[i] >= '1' && scratch.chars[i] <= '9');
+    }
+
+    CF_CHECK(counted, "and the panel says what the frame's arena actually reached");
 }
 
 /*

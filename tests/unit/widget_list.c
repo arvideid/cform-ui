@@ -19,13 +19,14 @@ static cf_rect box_of(const cf_ctx *ctx, uint32_t slot) {
  * for as long as it stays visible.
  */
 
-static bool context_of(cf_ctx *ctx) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    return true;
+    return ctx;
 }
 
 /* One row: a plain box. The list holds it to the height it dealt and keys
@@ -39,10 +40,10 @@ static cf_node make_row(cf_ctx *ctx, uint32_t index, void *user_data) {
 
 /* One frame of the loop: fifty twenty-point rows under a hundred-point
  * window. The list is declared inside the frame, beside the bytes it keeps. */
-static void frame_of(cf_ctx *ctx) {
+static void frame_named(cf_ctx *ctx, const char *name) {
     cf_frame_begin(ctx);
 
-    cf_node list = cf_list(ctx, "rows", 100.0f, 20.0f, 50u, make_row, NULL);
+    cf_node list = cf_list(ctx, name, 100.0f, 20.0f, 50u, make_row, NULL);
     const cf_node roots[] = {list};
     cf_node root = {.style = cf_style_default()};
     root.style.direction = CF_DIRECTION_COLUMN;
@@ -55,6 +56,10 @@ static void frame_of(cf_ctx *ctx) {
     cf_frame_resolve(ctx);
     cf_frame_layout(ctx, (cf_available){.width = CF_PX(100.0f), .height = CF_PX(100.0f)},
                     (cf_point){.x = 0.0f, .y = 0.0f});
+}
+
+static void frame_of(cf_ctx *ctx) {
+    frame_named(ctx, "rows");
 }
 
 static uint32_t child_of(const cf_ctx *ctx, uint32_t slot, uint32_t index) {
@@ -85,122 +90,104 @@ static void wheel(cf_ctx *ctx, float notches) {
 }
 
 static void the_list_declares_only_the_rows_in_view(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
-    frame_of(&ctx);
+    frame_of(ctx);
 
-    const uint32_t list = child_of(&ctx, cf_frame_root(&ctx), 0u);
-    const uint32_t content = child_of(&ctx, list, 0u);
-    const uint32_t rows = child_count_of(&ctx, content);
+    const uint32_t list = child_of(ctx, cf_frame_root(ctx), 0u);
+    const uint32_t content = child_of(ctx, list, 0u);
+    const uint32_t rows = child_count_of(ctx, content);
 
     CF_CHECK(rows == 6u, "a hundred-point window over twenty-point rows shows six rows");
-    CF_NEAR(box_of(&ctx, list).height, 100.0f);
-    CF_NEAR(box_of(&ctx, content).y, 0.0f);
+    CF_NEAR(box_of(ctx, list).height, 100.0f);
+    CF_NEAR(box_of(ctx, content).y, 0.0f);
 
     for (uint32_t i = 0u; i < rows; ++i) {
-        CF_NEAR(box_of(&ctx, child_of(&ctx, content, i)).height, 20.0f);
+        CF_NEAR(box_of(ctx, child_of(ctx, content, i)).height, 20.0f);
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void the_wheel_turns_the_window_and_a_row_keeps_its_slot(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
-    frame_of(&ctx);
+    frame_of(ctx);
 
-    const uint32_t list = child_of(&ctx, cf_frame_root(&ctx), 0u);
-    const uint32_t content = child_of(&ctx, list, 0u);
+    const uint32_t list = child_of(ctx, cf_frame_root(ctx), 0u);
+    const uint32_t content = child_of(ctx, list, 0u);
     uint32_t before[6];
 
     for (uint32_t i = 0u; i < 6u; ++i) {
-        before[i] = child_of(&ctx, content, i);
+        before[i] = child_of(ctx, content, i);
     }
 
-    wheel(&ctx, 2.0f);
-    frame_of(&ctx);
+    wheel(ctx, 2.0f);
+    frame_of(ctx);
 
-    CF_CHECK(child_count_of(&ctx, content) == 6u, "the window stays six rows wide");
-    CF_NEAR(box_of(&ctx, content).y, 0.0f);
+    CF_CHECK(child_count_of(ctx, content) == 6u, "the window stays six rows wide");
+    CF_NEAR(box_of(ctx, content).y, 0.0f);
 
     for (uint32_t i = 0u; i < 4u; ++i) {
-        CF_CHECK(child_of(&ctx, content, i) == before[i + 2u],
+        CF_CHECK(child_of(ctx, content, i) == before[i + 2u],
                  "the rows that stayed kept the slots they held");
     }
 
     for (uint32_t i = 4u; i < 6u; ++i) {
-        CF_CHECK(child_of(&ctx, content, i) != CF_NO_LINK,
+        CF_CHECK(child_of(ctx, content, i) != CF_NO_LINK,
                  "the rows the wheel walked onto were declared");
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void the_window_clamps_at_the_list_s_end(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
-    frame_of(&ctx);
+    frame_of(ctx);
 
-    const uint32_t list = child_of(&ctx, cf_frame_root(&ctx), 0u);
+    const uint32_t list = child_of(ctx, cf_frame_root(ctx), 0u);
 
-    wheel(&ctx, 1000.0f);
-    frame_of(&ctx);
+    wheel(ctx, 1000.0f);
+    frame_of(ctx);
 
-    const uint32_t content = child_of(&ctx, list, 0u);
-    const uint32_t last = child_of(&ctx, content, 4u);
+    const uint32_t content = child_of(ctx, list, 0u);
+    const uint32_t last = child_of(ctx, content, 4u);
 
-    CF_CHECK(child_count_of(&ctx, content) == 5u,
+    CF_CHECK(child_count_of(ctx, content) == 5u,
              "at the end the window shows the rows that remain");
-    CF_NEAR(box_of(&ctx, content).y, 0.0f);
-    CF_NEAR(box_of(&ctx, last).y + box_of(&ctx, last).height, 100.0f);
+    CF_NEAR(box_of(ctx, content).y, 0.0f);
+    CF_NEAR(box_of(ctx, last).y + box_of(ctx, last).height, 100.0f);
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
-/* The key cf_list gives a row that declares none interned under the list's
- * name and its index. The node store keeps that key in the record's first
- * field, so a case can read what a slot was interned under without the
- * private record shape. cf_store_at indexes by slot; only live slots hold a
- * row. */
-static cf_name key_at(const cf_ctx *ctx, uint32_t slot) {
-    struct key_only {
-        cf_name key;
-    } *head = cf_store_at(&ctx->nodes, slot);
-
-    return head != NULL ? head->key : CF_NO_NAME;
-}
-
-/* A list named longer than the row-key buffer once interned every visible row
- * under the same truncated string, so the wheel could land a row on another
- * row's slot. The name is now capped before the index, so the suffix survives
- * and each row keeps its own key even when the prefix is shared. */
-static void long_name_rows_keep_distinct_keys(void) {
-    cf_ctx ctx;
-
-    if (!context_of(&ctx)) {
-        return;
-    }
-
-    cf_use_theme(&ctx, cf_theme_default());
-
+/*
+ * A list named longer than the row-key buffer once interned every visible row under the same
+ * truncated string, so the wheel landed a row on another row's box: the six rows shared one
+ * identity and were told apart only by the order they were declared in. The name is now capped
+ * before the index, so each row keeps a key of its own and the proof is the ordinary one - the
+ * rows the window still shows after a move are the boxes they were.
+ */
+static void long_name_rows_keep_their_boxes_across_the_wheel(void) {
     static char long_name[200];
 
     for (size_t i = 0u; i + 1u < sizeof long_name; ++i) {
@@ -208,48 +195,38 @@ static void long_name_rows_keep_distinct_keys(void) {
     }
     long_name[sizeof long_name - 1u] = '\0';
 
-    cf_frame_begin(&ctx);
-    cf_node list = cf_list(&ctx, long_name, 100.0f, 20.0f, 50u, make_row, NULL);
-    const cf_node roots[] = {list};
-    cf_node root = {.style = cf_style_default()};
-    root.style.direction = CF_DIRECTION_COLUMN;
-    root.children = roots;
-    root.child_count = 1u;
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims the long-named list");
+    cf_ctx *ctx = context_of();
 
-    const uint32_t scroll = child_of(&ctx, cf_frame_root(&ctx), 0u);
-    const uint32_t content = child_of(&ctx, scroll, 0u);
-    const uint32_t rows = child_count_of(&ctx, content);
-
-    CF_CHECK(rows == 6u, "the window shows six rows");
-
-    cf_name previous = CF_NO_NAME;
-    uint32_t distinct = 0u;
-
-    for (uint32_t i = 0u; i < rows; ++i) {
-        const cf_name key = key_at(&ctx, child_of(&ctx, content, i));
-
-        CF_CHECK(key != CF_NO_NAME, "the row interned a key");
-
-        if (i > 0u && key != previous) {
-            distinct++;
-        }
-        previous = key;
-
-        /* The truncated prefix is the same for every row: it is the index the
-         * old code truncated away that now keeps the rows apart. */
-        const cf_string text = cf_interned(&ctx.names, key);
-        char shown[256] = {0};
-
-        if (text.length < sizeof shown) {
-            memcpy(shown, text.chars, text.length);
-            CF_CHECK(strstr(shown, "xxx") != NULL, "the truncated name rides each key");
-        }
+    if (ctx == NULL) {
+        return;
     }
 
-    CF_CHECK(distinct == rows - 1u, "six rows intern six distinct keys under the long name");
+    cf_use_theme(ctx, cf_theme_default());
 
-    cf_ctx_free(&ctx);
+    frame_named(ctx, long_name);
+
+    const uint32_t list = child_of(ctx, cf_frame_root(ctx), 0u);
+    const uint32_t content = child_of(ctx, list, 0u);
+    uint32_t before[6];
+
+    CF_CHECK(child_count_of(ctx, content) == 6u, "the long name still shows six rows");
+
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        before[i] = child_of(ctx, content, i);
+    }
+
+    wheel(ctx, 2.0f);
+    frame_named(ctx, long_name);
+
+    /* Rows two through five were in the window before it moved and are in it after: a row that
+     * shares a key with its neighbours cannot make that claim, since its place is the only thing
+     * holding it up. */
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        CF_CHECK(child_of(ctx, content, i) == before[i + 2u],
+                 "the rows the wheel carried kept the boxes they held");
+    }
+
+    cf_ctx_free(ctx);
 }
 
 int main(void) {
@@ -258,7 +235,7 @@ int main(void) {
     CF_RUN(the_list_declares_only_the_rows_in_view);
     CF_RUN(the_wheel_turns_the_window_and_a_row_keeps_its_slot);
     CF_RUN(the_window_clamps_at_the_list_s_end);
-    CF_RUN(long_name_rows_keep_distinct_keys);
+    CF_RUN(long_name_rows_keep_their_boxes_across_the_wheel);
 
     return CF_REPORT();
 }

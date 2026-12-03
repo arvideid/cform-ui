@@ -17,13 +17,14 @@ static cf_rect box_of(const cf_ctx *ctx, uint32_t slot) {
  * developer reads. The visit is the bridge protocol: whole UTF-8, an identity a caller may hold,
  * and the states and actions the frame actually has behind them.
  */
-static bool context_of(cf_ctx *ctx) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    return true;
+    return ctx;
 }
 
 /* The text the label carries: the walk reads the measure slot's content,
@@ -32,9 +33,9 @@ static const cf_text_content quiet_text = {.text = {.chars = "quiet", .length = 
 static const cf_text_content typed_text = {.text = {.chars = "say hi", .length = 6u}};
 
 static void a_view_walks_as_the_roles_it_kept(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -60,13 +61,13 @@ static void a_view_walks_as_the_roles_it_kept(void) {
     page.children = page_children;
     page.child_count = 2u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the diff claims the declaration");
-    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(60.0f)},
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the diff claims the declaration");
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(60.0f)},
                     (cf_point){0.0f, 0.0f});
 
     char bytes[256];
-    CF_CHECK(cf_semantic_export(&ctx, bytes, sizeof bytes), "the view exports");
+    CF_CHECK(cf_semantic_export(ctx, bytes, sizeof bytes), "the view exports");
 
     CF_CHECK(bytes != NULL && bytes[0] == 'b' && bytes[1] == 'o' && bytes[2] == 'x',
              "the page opens the dump as a box");
@@ -75,32 +76,32 @@ static void a_view_walks_as_the_roles_it_kept(void) {
     CF_CHECK(strstr(bytes, "\n  field 'say hi'") != NULL, "the field follows with its buffer");
     CF_CHECK(strstr(bytes, " disabled") != NULL, "the field's switch closes its line");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void an_export_without_a_view_or_room_answers_false(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     char bytes[16];
 
-    CF_CHECK(!cf_semantic_export(&ctx, bytes, sizeof bytes),
+    CF_CHECK(!cf_semantic_export(ctx, bytes, sizeof bytes),
              "a context without a view exports nothing");
 
-    cf_frame_begin(&ctx);
+    cf_frame_begin(ctx);
     cf_node root = {.key = CF_NO_NAME};
     root.style = cf_style_default();
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims the declaration");
 
     CF_CHECK(!cf_semantic_export(NULL, bytes, sizeof bytes), "no context, no export");
-    CF_CHECK(!cf_semantic_export(&ctx, bytes, 0u), "no room, no export");
-    CF_CHECK(!cf_semantic_export(&ctx, bytes, 4u),
+    CF_CHECK(!cf_semantic_export(ctx, bytes, 0u), "no room, no export");
+    CF_CHECK(!cf_semantic_export(ctx, bytes, 4u),
              "a line the buffer cannot hold is refused, not cut");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* A chain deep enough that its indent overruns the 160-byte line the walk
@@ -109,9 +110,9 @@ static void an_export_without_a_view_or_room_answers_false(void) {
  * The bounded writer truncates the wide lines instead, so the export survives
  * and every node still gets a line. */
 static void a_page_deeper_than_a_line_still_exports(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -128,17 +129,17 @@ static void a_page_deeper_than_a_line_still_exports(void) {
         }
     }
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &nodes[0]) != CF_NO_LINK, "the deep page is claimed");
-    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(200.0f)},
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &nodes[0]) != CF_NO_LINK, "the deep page is claimed");
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(200.0f)},
                     (cf_point){0.0f, 0.0f});
 
     char bytes[16u * 1024u];
-    CF_CHECK(cf_semantic_export(&ctx, bytes, sizeof bytes), "a deep page exports without harm");
+    CF_CHECK(cf_semantic_export(ctx, bytes, sizeof bytes), "a deep page exports without harm");
     CF_CHECK(bytes[0] == 'b' && bytes[1] == 'o' && bytes[2] == 'x',
              "the root still opens as a box");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* cf_role is an enum but its numeric range is a caller's to send - a stale
@@ -146,9 +147,9 @@ static void a_page_deeper_than_a_line_still_exports(void) {
  * box name. A walk past CF_ROLE_LIMIT used to read one entry too far in
  * role_names and could hand back a wild pointer. */
 static void a_role_the_theme_does_not_know_reads_as_a_box(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -166,16 +167,16 @@ static void a_role_the_theme_does_not_know_reads_as_a_box(void) {
     root.children = kids;
     root.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims a wild role");
-    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(80.0f), .height = CF_PX(40.0f)},
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims a wild role");
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(80.0f), .height = CF_PX(40.0f)},
                     (cf_point){0.0f, 0.0f});
 
     char bytes[256];
-    CF_CHECK(cf_semantic_export(&ctx, bytes, sizeof bytes), "the export survives");
+    CF_CHECK(cf_semantic_export(ctx, bytes, sizeof bytes), "the export survives");
     CF_CHECK(strstr(bytes, "\n  box") != NULL, "an unknown role reads as a box");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* Every family the theme knows is a word a person reading the dump gets: the table is spelled one
@@ -185,9 +186,9 @@ static void a_role_the_theme_does_not_know_reads_as_a_box(void) {
  * frame it arrives: an empty slot is the failure, and it is the same hole the export would fall
  * into. */
 static void every_family_names_itself_in_the_export(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -217,13 +218,13 @@ static void every_family_names_itself_in_the_export(void) {
     root.children = boxes;
     root.child_count = count;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims every family");
-    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(20.0f), .height = CF_PX(20.0f)},
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims every family");
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(20.0f), .height = CF_PX(20.0f)},
                     (cf_point){0.0f, 0.0f});
 
     char bytes[1024];
-    CF_CHECK(cf_semantic_export(&ctx, bytes, sizeof bytes), "the page of roles exports");
+    CF_CHECK(cf_semantic_export(ctx, bytes, sizeof bytes), "the page of roles exports");
 
     for (uint32_t i = 0u; i < count; ++i) {
         char wanted[32];
@@ -232,7 +233,7 @@ static void every_family_names_itself_in_the_export(void) {
         CF_CHECK(strstr(bytes, wanted) != NULL, "and the family's own line opens with it");
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* A label carrying UTF-8 bytes: the export writes them through the excerpt
@@ -240,9 +241,9 @@ static void every_family_names_itself_in_the_export(void) {
  * the build handed the text content. Losing bytes here would be an
  * accessibility bug a screen reader would trip on. */
 static void a_text_excerpt_survives_the_utf_8_bytes_the_build_wrote(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -264,16 +265,16 @@ static void a_text_excerpt_survives_the_utf_8_bytes_the_build_wrote(void) {
     root.children = kids;
     root.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &root) != CF_NO_LINK, "the diff claims the UTF-8 label");
-    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(40.0f)},
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &root) != CF_NO_LINK, "the diff claims the UTF-8 label");
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(40.0f)},
                     (cf_point){0.0f, 0.0f});
 
     char bytes[256];
-    CF_CHECK(cf_semantic_export(&ctx, bytes, sizeof bytes), "the export runs");
+    CF_CHECK(cf_semantic_export(ctx, bytes, sizeof bytes), "the export runs");
     CF_CHECK(strstr(bytes, utf8) != NULL, "the export hands back the same UTF-8 bytes");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -405,9 +406,9 @@ static void lay(cf_ctx *ctx) {
 }
 
 static void a_wrapper_is_passed_through_and_a_box_that_means_something_is_announced(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -450,17 +451,17 @@ static void a_wrapper_is_passed_through_and_a_box_that_means_something_is_announ
     page.children = kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the page is claimed");
-    lay(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the page is claimed");
+    lay(ctx);
 
     announce(NULL);
     CF_CHECK(spoken_count == 0u, "no context announces nothing");
     spoken_count = 7u;
-    cf_semantic_visit(&ctx, NULL, NULL);
+    cf_semantic_visit(ctx, NULL, NULL);
     CF_CHECK(spoken_count == 7u, "no visitor walks nothing");
 
-    announce(&ctx);
+    announce(ctx);
     CF_CHECK(spoken_count == 5u, "the group, the two controls and their lines are announced");
     CF_CHECK(spoken[0].access == CF_ACCESS_GROUP,
              "the walk meets the wrapper's content before the page that never spoke");
@@ -491,17 +492,17 @@ static void a_wrapper_is_passed_through_and_a_box_that_means_something_is_announ
              "a group that was never named announces no bytes");
     CF_CHECK(group != NULL && group->actions == 0u,
              "a box with no handler and no focus declares no door to open");
-    CF_CHECK(group != NULL && group->rect.width == box_of(&ctx, group->slot).width &&
+    CF_CHECK(group != NULL && group->rect.width == box_of(ctx, group->slot).width &&
                  group->rect.width == 120.0f,
              "the rect a bridge is handed is the one this frame laid out");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_field_announces_the_words_the_build_named_and_the_bytes_it_holds(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -523,10 +524,10 @@ static void a_field_announces_the_words_the_build_named_and_the_bytes_it_holds(v
     page.children = kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the field is claimed");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the field is claimed");
+    lay(ctx);
+    announce(ctx);
 
     const said *box = spoken_as(CF_ACCESS_TEXT_BOX);
     CF_CHECK(spoken_count == 1u, "a field with no label inside it announces one box");
@@ -547,13 +548,13 @@ static void a_field_announces_the_words_the_build_named_and_the_bytes_it_holds(v
                  box->selection_start.value == 1u && box->selection_end.value == 3u,
              "the bytes a person is holding are exported as a run, low end first");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_closed_dialog_announces_nothing(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -574,23 +575,23 @@ static void a_closed_dialog_announces_nothing(void) {
     page.children = kids;
     page.child_count = 2u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the page is claimed");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the page is claimed");
+    lay(ctx);
+    announce(ctx);
 
     const said *box = spoken_as(CF_ACCESS_BUTTON);
     CF_CHECK(spoken_count == 1u, "the closed dialog and everything in it announces nothing");
     CF_CHECK(box != NULL && words_are(box->name, box->name_length, "Go"),
              "the control still on the page is the one announced");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_picture_with_no_words_is_announced_unnamed(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -603,10 +604,10 @@ static void a_picture_with_no_words_is_announced_unnamed(void) {
     page.children = kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the picture is claimed");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the picture is claimed");
+    lay(ctx);
+    announce(ctx);
 
     const said *box = spoken_as(CF_ACCESS_IMAGE);
     CF_CHECK(spoken_count == 1u, "an unnamed picture is still announced");
@@ -617,13 +618,13 @@ static void a_picture_with_no_words_is_announced_unnamed(void) {
     CF_CHECK(box != NULL && !box->selection_start.present && !box->selection_end.present,
              "a box that lays no caret states no selection rather than a zero-length one");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void an_untouched_box_keeps_its_id_while_its_words_change(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -638,10 +639,10 @@ static void an_untouched_box_keeps_its_id_while_its_words_change(void) {
     page.children = kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the first frame claims the button");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the first frame claims the button");
+    lay(ctx);
+    announce(ctx);
 
     const said *first = spoken_as(CF_ACCESS_BUTTON);
     CF_CHECK(first != NULL && spoken_count == 1u, "one box is announced");
@@ -652,13 +653,13 @@ static void an_untouched_box_keeps_its_id_while_its_words_change(void) {
     button.name = (cf_string){words, 8u};
     kids[0] = button;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the second frame claims the button");
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the second frame claims the button");
     /* A steady pointer is not a steady sentence: were the bytes not compared, a build that edits
      * its own name buffer would announce new words from a node the frame called unchanged. */
-    CF_CHECK(cf_dirty(&ctx, kept_slot), "words edited in place read as a change to the box");
-    lay(&ctx);
-    announce(&ctx);
+    CF_CHECK(cf_dirty(ctx, kept_slot), "words edited in place read as a change to the box");
+    lay(ctx);
+    announce(ctx);
 
     const said *again = spoken_as(CF_ACCESS_BUTTON);
     CF_CHECK(again != NULL && cf_id_equal(kept, again->id),
@@ -668,13 +669,13 @@ static void an_untouched_box_keeps_its_id_while_its_words_change(void) {
     CF_CHECK(again != NULL && words_are(again->name, again->name_length, "Save now"),
              "and announces what it now says");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_retired_box_leaves_the_walk_and_its_slot_answers_for_nobody(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -686,21 +687,21 @@ static void a_retired_box_leaves_the_walk_and_its_slot_answers_for_nobody(void) 
     page.children = kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the first frame claims the button");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the first frame claims the button");
+    lay(ctx);
+    announce(ctx);
 
     const said *first = spoken_as(CF_ACCESS_BUTTON);
     const cf_id kept = first != NULL ? first->id : CF_NO_ID;
 
     /* The build stops declaring it - the dialog closed, the row scrolled out. */
     cf_node bare = page_node();
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &bare) != CF_NO_LINK,
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &bare) != CF_NO_LINK,
              "the second frame declares a page with nothing on it");
-    lay(&ctx);
-    announce(&ctx);
+    lay(ctx);
+    announce(ctx);
     CF_CHECK(spoken_count == 0u, "a box the frame did not declare leaves the walk");
 
     /* A different control, met again at the page's first place: the slot the store had to give it
@@ -713,23 +714,23 @@ static void a_retired_box_leaves_the_walk_and_its_slot_answers_for_nobody(void) 
     page_again.children = new_kids;
     page_again.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page_again) != CF_NO_LINK, "the third frame claims another button");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page_again) != CF_NO_LINK, "the third frame claims another button");
+    lay(ctx);
+    announce(ctx);
 
     const said *box = spoken_as(CF_ACCESS_BUTTON);
     CF_CHECK(box != NULL && spoken_count == 1u, "the new control is announced");
     CF_CHECK(box != NULL && !cf_id_equal(kept, box->id),
              "the box that took the slot is not the box whose id the bridge kept");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void the_box_holding_the_keyboard_is_the_one_announced_focused(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -761,10 +762,10 @@ static void the_box_holding_the_keyboard_is_the_one_announced_focused(void) {
     page.children = kids;
     page.child_count = 3u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the page is claimed");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the page is claimed");
+    lay(ctx);
+    announce(ctx);
     CF_CHECK(spoken_count == 3u, "three named boxes are announced");
 
     /* Read the rows out once, both ways: `announce` rewrites the collected rows, so asking later
@@ -780,48 +781,48 @@ static void the_box_holding_the_keyboard_is_the_one_announced_focused(void) {
                  (spoken[2].actions & (uint32_t)CF_SEMANTIC_SET_FOCUS) == 0u,
              "a box that takes no focus says so and offers no ask to move it");
 
-    cf_focus(&ctx, second_id);
-    announce(&ctx);
+    cf_focus(ctx, second_id);
+    announce(ctx);
     CF_CHECK((spoken[1].states & (uint32_t)CF_SEMANTIC_FOCUSED) != 0u,
              "the box the keyboard stands on is announced focused");
     CF_CHECK((spoken[0].states & (uint32_t)CF_SEMANTIC_FOCUSED) == 0u,
              "and the one it left is not");
 
-    cf_focus(&ctx, third_id);
-    announce(&ctx);
+    cf_focus(ctx, third_id);
+    announce(ctx);
     CF_CHECK((spoken[1].states & (uint32_t)CF_SEMANTIC_FOCUSED) != 0u,
              "a box that takes no focus cannot be moved onto, so the keyboard stays");
 
     /* The press and the release are states the frame knows and a bridge cannot guess: the box under
      * a held pointer is the one wearing the pressed paint, and the hand leaving it takes that paint
      * and the resting tone with it. */
-    const cf_point on_first = {box_of(&ctx, first_slot).x + 10.0f,
-                               box_of(&ctx, first_slot).y + 10.0f};
-    const cf_point on_second = {box_of(&ctx, second_slot).x + 10.0f,
-                                box_of(&ctx, second_slot).y + 10.0f};
-    cf_input(&ctx,
+    const cf_point on_first = {box_of(ctx, first_slot).x + 10.0f,
+                               box_of(ctx, first_slot).y + 10.0f};
+    const cf_point on_second = {box_of(ctx, second_slot).x + 10.0f,
+                                box_of(ctx, second_slot).y + 10.0f};
+    cf_input(ctx,
              (cf_event){.type = CF_EVENT_POINTER_DOWN, .target = first_slot, .position = on_first});
-    announce(&ctx);
+    announce(ctx);
     CF_CHECK((spoken[0].states & (uint32_t)CF_SEMANTIC_PRESSED) != 0u,
              "a held press is announced as a state");
     CF_CHECK((spoken[1].states & (uint32_t)CF_SEMANTIC_PRESSED) == 0u,
              "and only on the box the hand is on");
 
-    cf_input(&ctx,
+    cf_input(ctx,
              (cf_event){.type = CF_EVENT_POINTER_UP, .target = first_slot, .position = on_second});
-    announce(&ctx);
+    announce(ctx);
     CF_CHECK((spoken[0].states & (uint32_t)CF_SEMANTIC_PRESSED) == 0u,
              "letting go ends the press the walk announces");
     CF_CHECK((spoken[1].states & (uint32_t)CF_SEMANTIC_HOVERED) != 0u,
              "and the pointer that came to rest on another box is announced there");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_name_keeps_every_byte_of_the_text_the_build_wrote(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -847,10 +848,10 @@ static void a_name_keeps_every_byte_of_the_text_the_build_wrote(void) {
     page.children = kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the button is claimed");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the button is claimed");
+    lay(ctx);
+    announce(ctx);
 
     const said *box = spoken_as(CF_ACCESS_BUTTON);
     CF_CHECK(box != NULL && box->name_length == length,
@@ -858,16 +859,16 @@ static void a_name_keeps_every_byte_of_the_text_the_build_wrote(void) {
     CF_CHECK(box != NULL && memcmp(box->name, words, length) == 0,
              "and holds those bytes: no rune cut, no control byte replaced");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* A live region marks an area of the page rather than a sentence: every box the walk reports inside
  * it carries the level, including the ones that stated nothing of their own, and the box that opens
  * the region is covered by it as much as any line inside. */
 static void a_live_region_covers_every_box_inside_it(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -895,10 +896,10 @@ static void a_live_region_covers_every_box_inside_it(void) {
     page.children = page_kids;
     page.child_count = 2u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the diff claims the page");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the diff claims the page");
+    lay(ctx);
+    announce(ctx);
 
     const said *held = spoken_as(CF_ACCESS_BUTTON);
     const said *outside = spoken_saying("say hi");
@@ -913,15 +914,15 @@ static void a_live_region_covers_every_box_inside_it(void) {
     CF_CHECK(held != NULL && outside != NULL && outside->announce == CF_ANNOUNCE_NONE,
              "a box outside every region is announced once and not watched for news");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* The nearest mark wins, and what a box declares reaches its own children: one status area can hold
  * a line that interrupts while the lines beside it keep waiting their turn. */
 static void the_urgent_line_inside_a_polite_region_stays_urgent(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -956,10 +957,10 @@ static void the_urgent_line_inside_a_polite_region_stays_urgent(void) {
     page.children = page_kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the diff claims the page");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the diff claims the page");
+    lay(ctx);
+    announce(ctx);
 
     const said *urgent = spoken_saying("shout");
     CF_CHECK(urgent != NULL && urgent->announce == CF_ANNOUNCE_ASSERTIVE,
@@ -974,7 +975,7 @@ static void the_urgent_line_inside_a_polite_region_stays_urgent(void) {
                  spoken_saying("later")->announce == CF_ANNOUNCE_POLITE,
              "while its sibling stays under the region that covers them both");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -986,9 +987,9 @@ static void the_urgent_line_inside_a_polite_region_stays_urgent(void) {
  * box the diff called unchanged is covered by a region it never had to hear about.
  */
 static void a_region_that_becomes_urgent_reads_as_a_changed_box(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -1009,10 +1010,10 @@ static void a_region_that_becomes_urgent_reads_as_a_changed_box(void) {
     page.children = page_kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the first frame claims the region");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the first frame claims the region");
+    lay(ctx);
+    announce(ctx);
 
     const said *held = spoken_as(CF_ACCESS_GROUP);
     const cf_id kept = held != NULL ? held->id : CF_NO_ID;
@@ -1026,14 +1027,14 @@ static void a_region_that_becomes_urgent_reads_as_a_changed_box(void) {
     const cf_node again_page_kids[] = {region};
     page.children = again_page_kids;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the second frame claims it again");
-    CF_CHECK(cf_dirty(&ctx, kept_slot),
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the second frame claims it again");
+    CF_CHECK(cf_dirty(ctx, kept_slot),
              "a level stated differently is a change the diff sees for itself");
-    CF_CHECK(!cf_dirty(&ctx, line_slot),
+    CF_CHECK(!cf_dirty(ctx, line_slot),
              "and it is the region that changed, not the line it covers");
-    lay(&ctx);
-    announce(&ctx);
+    lay(ctx);
+    announce(ctx);
 
     const said *urgent = spoken_as(CF_ACCESS_GROUP);
     const said *words = spoken_saying("later");
@@ -1044,7 +1045,7 @@ static void a_region_that_becomes_urgent_reads_as_a_changed_box(void) {
     CF_CHECK(words != NULL && words->announce == CF_ANNOUNCE_ASSERTIVE,
              "the line inside it is heard at the new level, having changed nothing");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -1054,14 +1055,14 @@ static void a_region_that_becomes_urgent_reads_as_a_changed_box(void) {
  * press will bring about.
  */
 static void a_relation_names_the_box_the_build_keyed(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name caption_key = cf_ctx_key(&ctx, "signature-caption");
-    const cf_name note_key = cf_ctx_key(&ctx, "signature-note");
+    const cf_name caption_key = cf_ctx_key(ctx, "signature-caption");
+    const cf_name note_key = cf_ctx_key(ctx, "signature-note");
 
     cf_node field = box_node(CF_ACCESS_TEXT_BOX);
     state_named(&field, "Signature");
@@ -1090,10 +1091,10 @@ static void a_relation_names_the_box_the_build_keyed(void) {
     page.children = page_kids;
     page.child_count = 4u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the frame claims the page");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the frame claims the page");
+    lay(ctx);
+    announce(ctx);
     CF_CHECK(spoken_count == 5u, "five named boxes are walked");
 
     const said *box = spoken_as(CF_ACCESS_TEXT_BOX);
@@ -1114,7 +1115,7 @@ static void a_relation_names_the_box_the_build_keyed(void) {
     CF_CHECK(group != NULL && cf_id_equal(group->controls, words != NULL ? words->id : CF_NO_ID),
              "and so is the direction it states beside that one");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -1124,13 +1125,13 @@ static void a_relation_names_the_box_the_build_keyed(void) {
  * that has not been opened yet is exactly this case.
  */
 static void a_relation_to_a_box_that_is_not_declared_yet_answers_none(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name note_key = cf_ctx_key(&ctx, "note");
+    const cf_name note_key = cf_ctx_key(ctx, "note");
 
     cf_node opener = box_node(CF_ACCESS_BUTTON);
     state_named(&opener, "Show note");
@@ -1141,10 +1142,10 @@ static void a_relation_to_a_box_that_is_not_declared_yet_answers_none(void) {
     page.children = first_kids;
     page.child_count = 1u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the first frame declares no note");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the first frame declares no note");
+    lay(ctx);
+    announce(ctx);
 
     const said *button = spoken_as(CF_ACCESS_BUTTON);
     CF_CHECK(button != NULL && cf_id_is_none(button->controls),
@@ -1160,10 +1161,10 @@ static void a_relation_to_a_box_that_is_not_declared_yet_answers_none(void) {
     again.children = again_kids;
     again.child_count = 2u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &again) != CF_NO_LINK, "the second frame brings the note in");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &again) != CF_NO_LINK, "the second frame brings the note in");
+    lay(ctx);
+    announce(ctx);
 
     const said *opened = spoken_as(CF_ACCESS_BUTTON);
     const said *words = spoken_saying("the note");
@@ -1172,7 +1173,7 @@ static void a_relation_to_a_box_that_is_not_declared_yet_answers_none(void) {
     CF_CHECK(opened != NULL && words != NULL && cf_id_equal(opened->controls, words->id),
              "and the relation now answers the note's own identity");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -1182,14 +1183,14 @@ static void a_relation_to_a_box_that_is_not_declared_yet_answers_none(void) {
  * walks.
  */
 static void a_key_held_by_a_wrapper_or_a_switched_off_box_is_no_relation(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name wrapper_key = cf_ctx_key(&ctx, "wrapper");
-    const cf_name note_key = cf_ctx_key(&ctx, "gone-note");
+    const cf_name wrapper_key = cf_ctx_key(ctx, "wrapper");
+    const cf_name note_key = cf_ctx_key(ctx, "gone-note");
 
     /* Announced by nothing: the box is in the tree and out of the reading. */
     cf_node wrapper = box_node(CF_ACCESS_NONE);
@@ -1219,10 +1220,10 @@ static void a_key_held_by_a_wrapper_or_a_switched_off_box_is_no_relation(void) {
     page.children = page_kids;
     page.child_count = 4u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the frame claims the page");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the frame claims the page");
+    lay(ctx);
+    announce(ctx);
     CF_CHECK(spoken_saying("the note") == NULL, "the switched-off note is not in the reading");
 
     const said *box = spoken_as(CF_ACCESS_TEXT_BOX);
@@ -1233,7 +1234,7 @@ static void a_key_held_by_a_wrapper_or_a_switched_off_box_is_no_relation(void) {
     CF_CHECK(button != NULL && cf_id_is_none(button->controls),
              "and a note behind a box that lays nothing is no box to control");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -1242,14 +1243,14 @@ static void a_key_held_by_a_wrapper_or_a_switched_off_box_is_no_relation(void) {
  * name rides the signature the same way the announced words do.
  */
 static void naming_another_box_is_a_change_the_diff_sees(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name first_key = cf_ctx_key(&ctx, "first-note");
-    const cf_name second_key = cf_ctx_key(&ctx, "second-note");
+    const cf_name first_key = cf_ctx_key(ctx, "first-note");
+    const cf_name second_key = cf_ctx_key(ctx, "second-note");
 
     cf_node first = box_node(CF_ACCESS_LABEL);
     state_named(&first, "first note");
@@ -1272,10 +1273,10 @@ static void naming_another_box_is_a_change_the_diff_sees(void) {
     page.children = page_kids;
     page.child_count = 4u;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the first frame claims the page");
-    lay(&ctx);
-    announce(&ctx);
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the first frame claims the page");
+    lay(ctx);
+    announce(ctx);
 
     const said *button = spoken_as(CF_ACCESS_BUTTON);
     const said *box = spoken_as(CF_ACCESS_TEXT_BOX);
@@ -1295,13 +1296,13 @@ static void naming_another_box_is_a_change_the_diff_sees(void) {
     const cf_node again_kids[] = {opener, field, first, second};
     page.children = again_kids;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the second frame claims it again");
-    CF_CHECK(cf_dirty(&ctx, field_slot),
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the second frame claims it again");
+    CF_CHECK(cf_dirty(ctx, field_slot),
              "naming another box to explain itself is a change the diff sees without being told");
-    CF_CHECK(!cf_dirty(&ctx, opener_slot), "and the box whose relation stayed put stays clean");
-    lay(&ctx);
-    announce(&ctx);
+    CF_CHECK(!cf_dirty(ctx, opener_slot), "and the box whose relation stayed put stays clean");
+    lay(ctx);
+    announce(ctx);
 
     const said *moved = spoken_as(CF_ACCESS_TEXT_BOX);
     const said *other = spoken_saying("second note");
@@ -1318,19 +1319,19 @@ static void naming_another_box_is_a_change_the_diff_sees(void) {
     const cf_node third_kids[] = {opener, field, first, second};
     page.children = third_kids;
 
-    cf_frame_begin(&ctx);
-    CF_CHECK(cf_diff(&ctx, &page) != CF_NO_LINK, "the third frame claims it once more");
-    CF_CHECK(cf_dirty(&ctx, opener_slot), "the box a press controls is a claim of its own");
-    CF_CHECK(!cf_dirty(&ctx, field_slot),
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_diff(ctx, &page) != CF_NO_LINK, "the third frame claims it once more");
+    CF_CHECK(cf_dirty(ctx, opener_slot), "the box a press controls is a claim of its own");
+    CF_CHECK(!cf_dirty(ctx, field_slot),
              "and the field that went on naming the same box stays clean");
-    lay(&ctx);
-    announce(&ctx);
+    lay(ctx);
+    announce(ctx);
 
     const said *latest = spoken_as(CF_ACCESS_BUTTON);
     CF_CHECK(latest != NULL && other != NULL && cf_id_equal(latest->controls, other->id),
              "and the button moves to the note the build names");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 int main(void) {

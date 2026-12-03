@@ -33,17 +33,17 @@ static uint32_t child_of(const cf_ctx *ctx, uint32_t slot, uint32_t index) {
 }
 
 static void the_image_declares_its_texture_and_rests_on_the_theme(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
 
-    if (!cf_ctx_init(&ctx, 64u * 1024u)) {
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
-    cf_frame_begin(&ctx);
-    cf_node image = cf_image(&ctx, "logo", &image_content);
+    cf_frame_begin(ctx);
+    cf_node image = cf_image(ctx, "logo", &image_content);
     const cf_node roots[] = {image};
     cf_node root = {.style = cf_style_default()};
     root.style.direction = CF_DIRECTION_COLUMN;
@@ -52,13 +52,13 @@ static void the_image_declares_its_texture_and_rests_on_the_theme(void) {
     root.children = roots;
     root.child_count = 1u;
 
-    cf_diff(&ctx, &root);
-    cf_frame_resolve(&ctx);
-    cf_frame_layout(&ctx, (cf_available){.width = CF_PX(100.0f), .height = CF_PX(100.0f)},
+    cf_diff(ctx, &root);
+    cf_frame_resolve(ctx);
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(100.0f), .height = CF_PX(100.0f)},
                     (cf_point){.x = 0.0f, .y = 0.0f});
 
-    const uint32_t slot = child_of(&ctx, cf_frame_root(&ctx), 0u);
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    const uint32_t slot = child_of(ctx, cf_frame_root(ctx), 0u);
+    const cf_tree *tree = cf_frame_tree(ctx);
 
     CF_CHECK(slot != CF_NO_LINK && tree != NULL, "the image took a slot in the frame");
     CF_CHECK(tree->measures[slot] == cf_image_measure, "the image carries its measure");
@@ -66,14 +66,14 @@ static void the_image_declares_its_texture_and_rests_on_the_theme(void) {
              "and the content the measure answers");
     /* The content's extent answers the main axis; the cross axis stretches
      * to the container, as a replaced element does. */
-    CF_NEAR(box_of(&ctx, slot).height, 24.0f);
-    CF_NEAR(box_of(&ctx, slot).width, 100.0f);
+    CF_NEAR(box_of(ctx, slot).height, 24.0f);
+    CF_NEAR(box_of(ctx, slot).width, 100.0f);
 
     const cf_style resting = tree->styles[slot];
 
     CF_CHECK(resting.background.present, "the theme's image box rests on its own tone");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*
@@ -123,14 +123,14 @@ static cf_node declare_loaded(cf_ctx *ctx, void *user_data) {
 }
 
 static void a_loaded_image_paints_the_texture_and_the_extent_the_loader_answered(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
 
-    if (!cf_ctx_init(&ctx, 64u * 1024u)) {
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
     uint32_t calls = 0u;
     const cf_backend backend = (cf_backend){.abi_version = CF_BACKEND_ABI_VERSION,
@@ -151,7 +151,7 @@ static void a_loaded_image_paints_the_texture_and_the_extent_the_loader_answered
              "the loader answers a texture and an extent");
 
     cf_command_list list = {0};
-    cf_frame_run(&ctx, declare_loaded, NULL, (cf_size){100.0f, 100.0f}, 0.016f, &list);
+    cf_frame_run(ctx, declare_loaded, NULL, (cf_size){100.0f, 100.0f}, 0.016f, &list);
 
     const cf_command *image = NULL;
 
@@ -171,7 +171,7 @@ static void a_loaded_image_paints_the_texture_and_the_extent_the_loader_answered
         CF_NEAR(image->rect.width, 100.0f);
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 int main(void) {

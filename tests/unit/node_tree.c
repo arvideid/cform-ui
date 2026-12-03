@@ -49,33 +49,34 @@ static cf_size fixed_measure(void *user_data, cf_available available, cf_intrins
 
 /* Every case builds in its own context so a leak or a bad state in one does
  * not dress up as a diff bug in another. */
-static bool context_of(cf_ctx *ctx) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    return true;
+    return ctx;
 }
 
 static void a_declaration_becomes_a_tree(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name alpha = cf_ctx_key(&ctx, "alpha");
-    const cf_name beta = cf_ctx_key(&ctx, "beta");
+    const cf_name alpha = cf_ctx_key(ctx, "alpha");
+    const cf_name beta = cf_ctx_key(ctx, "beta");
     const cf_node leaves[] = {node_of(alpha, 10.0f, NULL, 0u), node_of(beta, 20.0f, NULL, 0u)};
     const cf_node root = node_of(CF_NO_NAME, 30.0f, leaves, 2u);
 
-    cf_frame_begin(&ctx);
+    cf_frame_begin(ctx);
 
-    const uint32_t root_slot = cf_diff(&ctx, &root);
+    const uint32_t root_slot = cf_diff(ctx, &root);
     CF_CHECK(root_slot != CF_NO_LINK, "the root takes a slot");
 
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    const cf_tree *tree = cf_frame_tree(ctx);
     CF_CHECK(tree != NULL, "the diff answers a view");
 
     if (tree != NULL && root_slot != CF_NO_LINK) {
@@ -89,76 +90,76 @@ static void a_declaration_becomes_a_tree(void) {
         CF_CHECK(tree->styles[second].width.value == 20.0f, "the second child keeps its style");
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void an_unchanged_declaration_keeps_its_slots(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name alpha = cf_ctx_key(&ctx, "alpha");
+    const cf_name alpha = cf_ctx_key(ctx, "alpha");
     const cf_node leaves[] = {node_of(alpha, 10.0f, NULL, 0u)};
     const cf_node root = node_of(CF_NO_NAME, 30.0f, leaves, 1u);
 
-    cf_frame_begin(&ctx);
-    const uint32_t first_root = cf_diff(&ctx, &root);
+    cf_frame_begin(ctx);
+    const uint32_t first_root = cf_diff(ctx, &root);
 
-    cf_frame_begin(&ctx);
-    const uint32_t second_root = cf_diff(&ctx, &root);
+    cf_frame_begin(ctx);
+    const uint32_t second_root = cf_diff(ctx, &root);
 
     CF_CHECK(first_root == second_root, "the root keeps its slot");
-    CF_CHECK(first_child(cf_frame_tree(&ctx), second_root) ==
-                 first_child(cf_frame_tree(&ctx), first_root),
+    CF_CHECK(first_child(cf_frame_tree(ctx), second_root) ==
+                 first_child(cf_frame_tree(ctx), first_root),
              "the child keeps its slot");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_keyed_child_keeps_its_slot_when_siblings_swap(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name alpha = cf_ctx_key(&ctx, "alpha");
-    const cf_name beta = cf_ctx_key(&ctx, "beta");
+    const cf_name alpha = cf_ctx_key(ctx, "alpha");
+    const cf_name beta = cf_ctx_key(ctx, "beta");
     const cf_node before[] = {node_of(alpha, 10.0f, NULL, 0u), node_of(beta, 20.0f, NULL, 0u)};
     const cf_node after[] = {node_of(beta, 20.0f, NULL, 0u), node_of(alpha, 10.0f, NULL, 0u)};
     const cf_node first = node_of(CF_NO_NAME, 30.0f, before, 2u);
     const cf_node second = node_of(CF_NO_NAME, 30.0f, after, 2u);
 
-    cf_frame_begin(&ctx);
-    const uint32_t root = cf_diff(&ctx, &first);
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    cf_frame_begin(ctx);
+    const uint32_t root = cf_diff(ctx, &first);
+    const cf_tree *tree = cf_frame_tree(ctx);
     const uint32_t alpha_slot = find_in(tree, root, 10.0f);
     const uint32_t beta_slot = find_in(tree, root, 20.0f);
 
-    cf_frame_begin(&ctx);
-    const uint32_t rebuilt = cf_diff(&ctx, &second);
-    tree = cf_frame_tree(&ctx);
+    cf_frame_begin(ctx);
+    const uint32_t rebuilt = cf_diff(ctx, &second);
+    tree = cf_frame_tree(ctx);
 
     CF_CHECK(rebuilt == root, "the root keeps its slot");
     CF_CHECK(find_in(tree, rebuilt, 10.0f) == alpha_slot, "alpha keeps its slot");
     CF_CHECK(find_in(tree, rebuilt, 20.0f) == beta_slot, "beta keeps its slot");
     CF_CHECK(first_child(tree, rebuilt) == beta_slot, "beta now paints first");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_keyed_child_keeps_its_slot_when_it_moves_to_another_parent(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name left = cf_ctx_key(&ctx, "left");
-    const cf_name right = cf_ctx_key(&ctx, "right");
-    const cf_name moved = cf_ctx_key(&ctx, "moved");
+    const cf_name left = cf_ctx_key(ctx, "left");
+    const cf_name right = cf_ctx_key(ctx, "right");
+    const cf_name moved = cf_ctx_key(ctx, "moved");
     const cf_node under_left[] = {node_of(moved, 10.0f, NULL, 0u)};
     const cf_node under_right[] = {node_of(moved, 10.0f, NULL, 0u)};
     const cf_node before[] = {node_of(left, 30.0f, under_left, 1u),
@@ -168,29 +169,29 @@ static void a_keyed_child_keeps_its_slot_when_it_moves_to_another_parent(void) {
     const cf_node first = node_of(CF_NO_NAME, 40.0f, before, 2u);
     const cf_node second = node_of(CF_NO_NAME, 40.0f, after, 2u);
 
-    cf_frame_begin(&ctx);
-    const uint32_t root = cf_diff(&ctx, &first);
-    const uint32_t moved_slot = find_in(cf_frame_tree(&ctx), root, 10.0f);
+    cf_frame_begin(ctx);
+    const uint32_t root = cf_diff(ctx, &first);
+    const uint32_t moved_slot = find_in(cf_frame_tree(ctx), root, 10.0f);
 
-    cf_frame_begin(&ctx);
-    const uint32_t rebuilt = cf_diff(&ctx, &second);
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    cf_frame_begin(ctx);
+    const uint32_t rebuilt = cf_diff(ctx, &second);
+    const cf_tree *tree = cf_frame_tree(ctx);
 
     CF_CHECK(find_in(tree, rebuilt, 10.0f) == moved_slot, "the child keeps its slot");
     CF_CHECK(first_child(tree, find_in(tree, rebuilt, 20.0f)) == moved_slot,
              "it now hangs off the other parent");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_vanished_node_frees_its_slot_for_the_next_one(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name alpha = cf_ctx_key(&ctx, "alpha");
+    const cf_name alpha = cf_ctx_key(ctx, "alpha");
     const cf_node two[] = {node_of(alpha, 10.0f, NULL, 0u), node_of(CF_NO_NAME, 20.0f, NULL, 0u)};
     const cf_node one[] = {node_of(alpha, 10.0f, NULL, 0u)};
     const cf_node with_replacement[] = {node_of(alpha, 10.0f, NULL, 0u),
@@ -199,29 +200,29 @@ static void a_vanished_node_frees_its_slot_for_the_next_one(void) {
     const cf_node second = node_of(CF_NO_NAME, 40.0f, one, 1u);
     const cf_node third = node_of(CF_NO_NAME, 40.0f, with_replacement, 2u);
 
-    cf_frame_begin(&ctx);
-    const uint32_t root = cf_diff(&ctx, &first);
-    const uint32_t alpha_slot = find_in(cf_frame_tree(&ctx), root, 10.0f);
+    cf_frame_begin(ctx);
+    const uint32_t root = cf_diff(ctx, &first);
+    const uint32_t alpha_slot = find_in(cf_frame_tree(ctx), root, 10.0f);
 
-    cf_frame_begin(&ctx);
-    cf_diff(&ctx, &second);
+    cf_frame_begin(ctx);
+    cf_diff(ctx, &second);
 
-    cf_frame_begin(&ctx);
-    const uint32_t rebuilt = cf_diff(&ctx, &third);
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    cf_frame_begin(ctx);
+    const uint32_t rebuilt = cf_diff(ctx, &third);
+    const cf_tree *tree = cf_frame_tree(ctx);
 
     CF_CHECK(find_in(tree, rebuilt, 10.0f) == alpha_slot, "alpha keeps its slot");
     const uint32_t replacement = find_in(tree, rebuilt, 30.0f);
     CF_CHECK(replacement != CF_NO_LINK && replacement != alpha_slot,
              "the replacement takes a slot of its own");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_keyless_child_is_reidentified_by_its_ordinal(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -232,47 +233,47 @@ static void a_keyless_child_is_reidentified_by_its_ordinal(void) {
     const cf_node first = node_of(CF_NO_NAME, 30.0f, before, 2u);
     const cf_node second = node_of(CF_NO_NAME, 30.0f, after, 2u);
 
-    cf_frame_begin(&ctx);
-    const uint32_t root = cf_diff(&ctx, &first);
-    const uint32_t lead_slot = find_in(cf_frame_tree(&ctx), root, 10.0f);
+    cf_frame_begin(ctx);
+    const uint32_t root = cf_diff(ctx, &first);
+    const uint32_t lead_slot = find_in(cf_frame_tree(ctx), root, 10.0f);
 
-    cf_frame_begin(&ctx);
-    const uint32_t rebuilt = cf_diff(&ctx, &second);
+    cf_frame_begin(ctx);
+    const uint32_t rebuilt = cf_diff(ctx, &second);
 
     CF_CHECK(rebuilt == root, "the keyless root keeps its slot");
-    CF_CHECK(find_in(cf_frame_tree(&ctx), rebuilt, 20.0f) == lead_slot,
+    CF_CHECK(find_in(cf_frame_tree(ctx), rebuilt, 20.0f) == lead_slot,
              "the child at the ordinal keeps the slot, whatever it holds now");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_duplicate_key_becomes_a_second_node(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name shared = cf_ctx_key(&ctx, "shared");
+    const cf_name shared = cf_ctx_key(ctx, "shared");
     const cf_node children[] = {node_of(shared, 10.0f, NULL, 0u), node_of(shared, 20.0f, NULL, 0u)};
     const cf_node root = node_of(CF_NO_NAME, 30.0f, children, 2u);
 
-    cf_frame_begin(&ctx);
-    const uint32_t root_slot = cf_diff(&ctx, &root);
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    cf_frame_begin(ctx);
+    const uint32_t root_slot = cf_diff(ctx, &root);
+    const cf_tree *tree = cf_frame_tree(ctx);
 
     const uint32_t first = find_in(tree, root_slot, 10.0f);
     const uint32_t second = find_in(tree, root_slot, 20.0f);
     CF_CHECK(first != CF_NO_LINK && second != CF_NO_LINK && first != second,
              "both declarations are retained, each with its own slot");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void a_deep_chain_wires_every_link(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
@@ -285,9 +286,9 @@ static void a_deep_chain_wires_every_link(void) {
 
     const cf_node root = node_of(CF_NO_NAME, 60.0f, chain, 1u);
 
-    cf_frame_begin(&ctx);
-    const uint32_t root_slot = cf_diff(&ctx, &root);
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    cf_frame_begin(ctx);
+    const uint32_t root_slot = cf_diff(ctx, &root);
+    const cf_tree *tree = cf_frame_tree(ctx);
 
     uint32_t at = root_slot;
     uint32_t depth = 0u;
@@ -299,44 +300,44 @@ static void a_deep_chain_wires_every_link(void) {
 
     CF_CHECK(depth == 6u, "the chain reaches six nodes");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void an_undeclared_frame_yields_no_view(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name alpha = cf_ctx_key(&ctx, "alpha");
+    const cf_name alpha = cf_ctx_key(ctx, "alpha");
     const cf_node children[] = {node_of(alpha, 10.0f, NULL, 0u)};
     const cf_node root = node_of(CF_NO_NAME, 30.0f, children, 1u);
 
-    cf_frame_begin(&ctx);
-    cf_diff(&ctx, &root);
+    cf_frame_begin(ctx);
+    cf_diff(ctx, &root);
 
-    CF_CHECK(cf_diff(&ctx, NULL) == CF_NO_LINK, "an empty declaration declares nothing");
-    CF_CHECK(cf_frame_tree(&ctx) == NULL, "an empty frame yields no view");
+    CF_CHECK(cf_diff(ctx, NULL) == CF_NO_LINK, "an empty declaration declares nothing");
+    CF_CHECK(cf_frame_tree(ctx) == NULL, "an empty frame yields no view");
 
-    cf_frame_begin(&ctx);
-    const uint32_t rebuilt = cf_diff(&ctx, &root);
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    cf_frame_begin(ctx);
+    const uint32_t rebuilt = cf_diff(ctx, &root);
+    const cf_tree *tree = cf_frame_tree(ctx);
 
     CF_CHECK(rebuilt != CF_NO_LINK && find_in(tree, rebuilt, 10.0f) != CF_NO_LINK,
              "the tree rebuilds after an empty frame");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void layout_reads_the_diffed_tree(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
-    const cf_name box = cf_ctx_key(&ctx, "box");
+    const cf_name box = cf_ctx_key(ctx, "box");
     cf_node children[] = {node_of(box, 10.0f, NULL, 0u)};
     children[0].measure = fixed_measure;
     /* The measure answers only an auto axis; a declared width settles first. */
@@ -347,24 +348,31 @@ static void layout_reads_the_diffed_tree(void) {
     /* Auto cross sizes keep their measured extent only without the stretch. */
     root.style.align_items = CF_ALIGN_START;
 
-    cf_frame_begin(&ctx);
-    const uint32_t root_slot = cf_diff(&ctx, &root);
-    const cf_tree *tree = cf_frame_tree(&ctx);
+    cf_frame_begin(ctx);
+    const uint32_t root_slot = cf_diff(ctx, &root);
+    /* The pass publishes the view: a frame that has not measured answers no tree at all, so the
+     * reading of the laid boxes waits for the layout that wrote them. */
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(100.0f), .height = CF_AUTO},
+                    (cf_point){0.0f, 0.0f});
+    const cf_tree *tree = cf_frame_tree(ctx);
 
     if (tree != NULL && root_slot != CF_NO_LINK) {
-        cf_rect rects[8];
-
-        cf_layout(&ctx.frame, tree, root_slot,
-                  (cf_available){.width = CF_PX(100.0f), .height = CF_AUTO}, (cf_point){0.0f, 0.0f},
-                  rects);
-
         const uint32_t child = first_child(tree, root_slot);
-        CF_NEAR(rects[child].width, 30.0f); /* what the measure answered */
-        CF_NEAR(rects[child].height, 20.0f);
-        CF_NEAR(rects[root_slot].height, 20.0f); /* the column hugs it */
+        const cf_rect *child_box = cf_frame_rect(ctx, child);
+        const cf_rect *root_box = cf_frame_rect(ctx, root_slot);
+
+        if (child_box == NULL || root_box == NULL) {
+            CF_CHECK(false, "the frame laid out both boxes");
+        } else {
+            CF_NEAR(child_box->width, 30.0f); /* what the measure answered */
+            CF_NEAR(child_box->height, 20.0f);
+            CF_NEAR(root_box->height, 20.0f); /* the column hugs it */
+        }
+    } else {
+        CF_CHECK(false, "a diffed frame publishes a view to lay out");
     }
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 int main(void) {

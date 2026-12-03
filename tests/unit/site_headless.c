@@ -134,7 +134,7 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
 
 /* ---------- the recorder, and what the last frame submitted ------------------ */
 
-static cf_ctx session;
+static cf_ctx *session;
 static bool session_open;
 static cf_backend shell_backend;
 static cf_arena store;
@@ -223,22 +223,31 @@ static void check_stream(const cf_command *commands, uint32_t count, cf_rect out
  * case that went on judging an empty stream would report a page that does not scroll or
  * does not answer a link, which is a wrong diagnosis of a page that was never laid. */
 static void frame_was_laid(void) {
-    CF_CHECK(cf_error_message(&session) == NULL, "the frame the pipeline built was not refused");
+    CF_CHECK(cf_error_message(session) == NULL, "the frame the pipeline built was not refused");
 }
 
 static void start(cf_size size) {
     if (session_open) {
-        cf_ctx_free(&session);
+        cf_ctx_free(session);
+        session = NULL;
         session_open = false;
         cf_arena_free(&store);
     }
 
-    if (!cf_arena_init(&store, STORE_BYTES) || !cf_ctx_init(&session, FRAME_BYTES)) {
-        CF_CHECK(false, "the session starts");
+    if (!cf_arena_init(&store, STORE_BYTES)) {
+        CF_CHECK(false, "the recorder's store starts");
         return;
     }
 
-    cf_use_theme(&session, cf_theme_default());
+    session = cf_ctx_new((cf_ctx_config){.frame_bytes = FRAME_BYTES});
+
+    if (session == NULL) {
+        CF_CHECK(false, "the session's context starts");
+        cf_arena_free(&store);
+        return;
+    }
+
+    cf_use_theme(session, cf_theme_default());
     recorder.arena = &store;
     recorder.commands = NULL;
     recorder.count = 0u;
@@ -248,7 +257,7 @@ static void start(cf_size size) {
     viewport = (cf_rect){0.0f, 0.0f, size.width, size.height};
 
     cf_command_list list = {0};
-    cf_frame_run(&session, build, NULL, size, 1.0f / 60.0f, &list);
+    cf_frame_run(session, build, NULL, size, 1.0f / 60.0f, &list);
     check_stream(list.commands, list.count, viewport);
     frame_was_laid();
 
@@ -261,7 +270,8 @@ static void start(cf_size size) {
 
 static void end(void) {
     if (session_open) {
-        cf_ctx_free(&session);
+        cf_ctx_free(session);
+        session = NULL;
         session_open = false;
     }
 
@@ -273,7 +283,7 @@ static void end(void) {
  * next build is the thing which turns into a moved page. */
 static void frame(void) {
     cf_command_list list = {0};
-    cf_frame_run(&session, build, NULL, (cf_size){viewport.width, viewport.height}, 1.0f / 60.0f,
+    cf_frame_run(session, build, NULL, (cf_size){viewport.width, viewport.height}, 1.0f / 60.0f,
                  &list);
     check_stream(list.commands, list.count, viewport);
     frame_was_laid();
@@ -285,7 +295,7 @@ static void frame(void) {
 }
 
 static void step(cf_event event) {
-    cf_input(&session, event);
+    cf_input(session, event);
     frame();
 }
 
@@ -310,7 +320,7 @@ static bool shows(const char *needle) {
 
 /* The document's own offset, or NULL for a build that stopped carrying a scroller. */
 static cf_scroll *document_scroll(void) {
-    return cf_scroll_of(&session, cf_ctx_key(&session, SITE_PAGE_KEY));
+    return cf_scroll_of(session, cf_ctx_key(session, SITE_PAGE_KEY));
 }
 
 /*
@@ -828,7 +838,7 @@ static void watch_asking(const cf_semantic *node, void *user_data) {
 static site_asking asking_about(const char *words) {
     site_asking asking = {.words = words, .named = 0u, .actionable = false};
 
-    cf_semantic_visit(&session, watch_asking, &asking);
+    cf_semantic_visit(session, watch_asking, &asking);
 
     return asking;
 }
@@ -1068,7 +1078,7 @@ static void an_address_naming_a_section_walks_the_page_to_it(void) {
 
     frame();
 
-    CF_CHECK(cf_frame_requested(&session),
+    CF_CHECK(cf_frame_requested(session),
              "the frame that moved the page asked for the one that shows it");
 
     frame();
@@ -1078,7 +1088,7 @@ static void an_address_naming_a_section_walks_the_page_to_it(void) {
     CF_CHECK(held != NULL && held->offset > 0.0f,
              "the document walked to the section it was named");
     CF_CHECK(text_in_view("The headers"), "and the heading is where the window can read it");
-    CF_CHECK(!cf_frame_requested(&session),
+    CF_CHECK(!cf_frame_requested(session),
              "and it stops there: an address already walked asks for no more frames");
 
     /* The reader takes the wheel back. A page that re-walked its own address on every rebuild
@@ -1108,13 +1118,13 @@ static void an_address_naming_no_section_leaves_the_page_alone(void) {
     address = SITE_PREFIX "introduction#nowhere";
     start(surfaces[0]);
 
-    CF_CHECK(cf_frame_requested(&session), "a heading not yet declared is worth one more frame");
+    CF_CHECK(cf_frame_requested(session), "a heading not yet declared is worth one more frame");
 
     frame();
 
     const cf_scroll *held = document_scroll();
 
-    CF_CHECK(!cf_frame_requested(&session), "a heading the standing page does not have is not");
+    CF_CHECK(!cf_frame_requested(session), "a heading the standing page does not have is not");
     CF_CHECK(held != NULL && held->offset == 0.0f, "and the document is left where it was");
 
     end();
@@ -1160,7 +1170,7 @@ static void the_semantic_tree_names_each_page(void) {
         start(surfaces[0]);
 
         memset(out, 0, SEMANTIC_BYTES);
-        const bool fits = cf_semantic_export(&session, out, SEMANTIC_BYTES);
+        const bool fits = cf_semantic_export(session, out, SEMANTIC_BYTES);
 
         CF_CHECK(fits, "the page's tree fits the buffer");
         CF_CHECK(strstr(out, "GitHub") != NULL, "the tree carries the bar above the document");
@@ -1182,7 +1192,7 @@ static void the_semantic_tree_names_each_page(void) {
     showing = site_entry_for_route(SITE_PREFIX "installation");
     start(surfaces[0]);
     memset(out, 0, SEMANTIC_BYTES);
-    CF_CHECK(cf_semantic_export(&session, out, SEMANTIC_BYTES) && strstr(out, "list") != NULL,
+    CF_CHECK(cf_semantic_export(session, out, SEMANTIC_BYTES) && strstr(out, "list") != NULL,
              "the tree says which boxes act");
     end();
 
@@ -1210,7 +1220,7 @@ static void a_page_key_walks_the_document_it_stands_in(void) {
      * would be judging the layout's arithmetic rather than the key's. Held as a value because
      * the rects live in the frame's arena, which the next frame wipes. */
     const cf_rect *measured =
-        cf_frame_rect(&session, cf_slot_named(&session, cf_ctx_key(&session, SITE_PAGE_KEY)));
+        cf_frame_rect(session, cf_slot_named(session, cf_ctx_key(session, SITE_PAGE_KEY)));
     const float page = measured != NULL ? measured->height : 0.0f;
 
     CF_CHECK(page > 0.0f, "the pane the keys walk has been measured");

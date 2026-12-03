@@ -105,9 +105,9 @@ static bool check_frame(cf_ctx *ctx, const cf_tree *tree, uint32_t root_slot,
                         const gen_tree *generated, const cf_node *root_decl,
                         unsigned long long seed, uint32_t frame, uint32_t *out_order,
                         uint32_t *out_visited) {
-    if (ctx->nodes.alive != generated->used) {
+    if (cf_live_nodes(ctx) != generated->used) {
         printf("  seed %llu frame %u: the store holds %zu nodes for %u declared\n", seed, frame,
-               ctx->nodes.alive, generated->used);
+               cf_live_nodes(ctx), generated->used);
         CF_CHECK(false, "retirement leaves the store holding exactly the declaration");
         return false;
     }
@@ -184,7 +184,7 @@ static bool drive_frames(cf_ctx *ctx, unsigned long long seed, uint32_t same_per
 
         if (declare_nothing) {
             if (cf_diff(ctx, NULL) != CF_NO_LINK || cf_frame_tree(ctx) != NULL ||
-                ctx->nodes.alive != 0u) {
+                cf_live_nodes(ctx) != 0u) {
                 printf("  seed %llu frame %u: an empty declaration left something behind\n", seed,
                        frame);
                 CF_CHECK(false, "an empty declaration empties the tree");
@@ -253,52 +253,53 @@ static bool drive_frames(cf_ctx *ctx, unsigned long long seed, uint32_t same_per
     return true;
 }
 
-static bool context_of(cf_ctx *ctx) {
-    if (!cf_ctx_init(ctx, 64u * 1024u)) {
+static cf_ctx *context_of(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
-        return false;
     }
 
-    return true;
+    return ctx;
 }
 
 static void unchanged_rebuilds_keep_every_slot(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     /* Every frame after the first declares the same tree, so the whole run
      * is one long stability check. */
-    drive_frames(&ctx, 1u, 100u, 0u);
-    cf_ctx_free(&ctx);
+    drive_frames(ctx, 1u, 100u, 0u);
+    cf_ctx_free(ctx);
 }
 
 static void changed_rebuilds_retire_and_reclaim_cleanly(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     /* Every frame declares a fresh tree: retirement, slot reuse and keyed
      * matches across generations churn without a stable frame in between. */
-    drive_frames(&ctx, 2u, 0u, 0u);
-    cf_ctx_free(&ctx);
+    drive_frames(ctx, 2u, 0u, 0u);
+    cf_ctx_free(ctx);
 }
 
 static void mixed_rebuilds_stay_consistent(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = context_of();
 
-    if (!context_of(&ctx)) {
+    if (ctx == NULL) {
         return;
     }
 
     /* Same trees, fresh trees and empty frames interleave, the pattern a
      * real interface produces. */
-    drive_frames(&ctx, 0x9e3779b97f4a7c15ULL, 40u, 15u);
-    cf_ctx_free(&ctx);
+    drive_frames(ctx, 0x9e3779b97f4a7c15ULL, 40u, 15u);
+    cf_ctx_free(ctx);
 }
 
 int main(void) {

@@ -26,14 +26,14 @@ static cf_node cells[ROWS][ROW_CHILDREN];
 static cf_node rows[ROWS];
 static cf_node page;
 
-static void build_page(cf_interner *names) {
+static void build_page(cf_ctx *ctx) {
     page = (cf_node){.style = cf_style_default()};
     page.style.width = CF_PX(1280.0f);
     page.style.height = CF_PX(720.0f);
 
     for (uint32_t r = 0u; r < ROWS; ++r) {
         rows[r] = (cf_node){.style = cf_style_default()};
-        rows[r].key = cf_intern_text(names, "row");
+        rows[r].key = cf_ctx_key(ctx, "row");
         rows[r].style.height = CF_PX(20.0f);
         rows[r].children = cells[r];
         rows[r].child_count = ROW_CHILDREN;
@@ -80,27 +80,28 @@ int main(void) {
     bench_result("key_bytes", (double)KEY_BYTES, "bytes");
     bench_result("frame_bytes", (double)FRAME_BYTES, "bytes");
 
-    cf_ctx ctx;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = FRAME_BYTES});
 
-    if (!cf_ctx_init(&ctx, FRAME_BYTES)) {
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
         return CF_REPORT();
     }
 
-    build_page(&ctx.names);
+    build_page(ctx);
 
     /* One whole frame through the real pipeline: the arena high-water is what
      * a page of this size costs, and it is charged once per frame rather than
      * accrued across them. */
     cf_command_list list = {0};
-    cf_frame_run(&ctx, declare, NULL, (cf_size){1280.0f, 720.0f}, 0.016f, &list);
+    cf_frame_run(ctx, declare, NULL, (cf_size){1280.0f, 720.0f}, 0.016f, &list);
 
     /* The second frame, not the first, is the one a page at rest repeats: the
      * first builds the tree the second's diff has to index, so it reaches bytes
      * the steady state never asks for again. */
-    cf_frame_run(&ctx, declare, NULL, (cf_size){1280.0f, 720.0f}, 0.016f, &list);
-    const size_t steady_used = ctx.frame.used;
-    const size_t steady_peak = ctx.frame.peak;
+    cf_frame_run(ctx, declare, NULL, (cf_size){1280.0f, 720.0f}, 0.016f, &list);
+    const cf_mem_stats steady = cf_memory_of(ctx);
+    const size_t steady_used = steady.frame;
+    const size_t steady_peak = steady.frame_peak;
 
     /* A page at rest asks the arena for the same bytes every frame, so neither
      * what a frame ends holding nor the high-water it passed through moves with
@@ -108,15 +109,17 @@ int main(void) {
     bool flat = true;
 
     for (uint32_t i = 2u; i < IDLE_FRAMES; ++i) {
-        cf_frame_run(&ctx, declare, NULL, (cf_size){1280.0f, 720.0f}, 0.016f, &list);
+        cf_frame_run(ctx, declare, NULL, (cf_size){1280.0f, 720.0f}, 0.016f, &list);
+        const cf_mem_stats now = cf_memory_of(ctx);
 
-        if (ctx.frame.used != steady_used || ctx.frame.peak != steady_peak) {
+        if (now.frame != steady_used || now.frame_peak != steady_peak) {
             flat = false;
         }
     }
 
     bench_result("frame_arena_peak_kib", (double)steady_peak / BYTES_PER_KIB, "KiB");
-    bench_result("idle_frames_arena_peak_kib", (double)ctx.frame.peak / BYTES_PER_KIB, "KiB");
+    bench_result("idle_frames_arena_peak_kib", (double)cf_memory_of(ctx).frame_peak / BYTES_PER_KIB,
+                 "KiB");
     CF_CHECK(flat, "idle frames cost what the second frame costs, not more");
 
     /* The number a long session used to move: state asked for under names that
@@ -129,9 +132,10 @@ int main(void) {
     size_t store_peak = 0u;
 
     for (uint32_t round = 0u; round < SESSION_ROUNDS; ++round) {
-        const size_t held = run_round(&ctx, round);
-        const size_t interned = cf_interner_bytes(&ctx.names);
-        const size_t nodes = cf_store_bytes(&ctx.nodes) + cf_store_bytes(&ctx.states);
+        const size_t held = run_round(ctx, round);
+        const cf_mem_stats retained = cf_memory_of(ctx);
+        const size_t interned = retained.names;
+        const size_t nodes = retained.nodes + retained.states;
 
         if (held > held_peak) {
             held_peak = held;
@@ -146,11 +150,12 @@ int main(void) {
         }
     }
 
-    cf_frame_begin(&ctx);
-    cf_frame_begin(&ctx);
-    const size_t held_last = cf_state_bytes(&ctx);
-    const size_t interned_last = cf_interner_bytes(&ctx.names);
-    const size_t store_last = cf_store_bytes(&ctx.nodes) + cf_store_bytes(&ctx.states);
+    cf_frame_begin(ctx);
+    cf_frame_begin(ctx);
+    const size_t held_last = cf_state_bytes(ctx);
+    const cf_mem_stats retained_last = cf_memory_of(ctx);
+    const size_t interned_last = retained_last.names;
+    const size_t store_last = retained_last.nodes + retained_last.states;
 
     bench_result("state_peak_kib", (double)held_peak / BYTES_PER_KIB, "KiB");
     bench_result("state_last_kib", (double)held_last / BYTES_PER_KIB, "KiB");
@@ -164,6 +169,6 @@ int main(void) {
     CF_CHECK(interned_last >= interned_peak, "interned bytes never grow once the run stops");
     CF_CHECK(store_last <= store_peak, "store capacity plateaus with the working set");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
     return CF_REPORT();
 }
