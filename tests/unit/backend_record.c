@@ -234,6 +234,45 @@ static void the_recorder_keeps_the_candidate_box(void) {
     CF_CHECK(recorder.candidate.width == 0.0f, "a device that is not there is not told");
 }
 
+/*
+ * The wait is the one slot a headless run cannot be trusted to perform: a recorder that slept
+ * would make every case that reaches it take a wall clock's worth of time to say nothing. So it
+ * answers "nothing arrived" at once, and keeps the interval the shell asked for - which is how a
+ * test tells a shell that slept from one that spun, neither of them visible in the stream.
+ */
+static void the_recorder_answers_a_wait_without_sleeping(void) {
+    /* Its own arena: by the time this case runs, the recorders before it have spent
+     * the shared store, and a submit that cannot allocate would say nothing about the
+     * wait it was meant to be read beside. */
+    cf_arena arena;
+    CF_CHECK(cf_arena_init(&arena, (size_t)FIRST_CAPACITY * sizeof(cf_command)),
+             "the case needs room for one frame's store");
+    cf_recorder recorder = {.arena = &arena};
+    const cf_backend backend = cf_backend_recorder(&recorder);
+
+    CF_CHECK(backend.wait != NULL, "the scripted device offers the wait slot");
+    CF_CHECK(recorder.waits == 0u && recorder.waited == 0.0f, "and starts having never been asked");
+
+    CF_CHECK(!backend.wait(backend.user_data, 0.25f), "the wait answers that no event came");
+    CF_CHECK(recorder.waits == 1u, "and says so without sleeping");
+    CF_CHECK(recorder.waited == 0.25f, "keeping the length the shell asked to be gone for");
+
+    /* A zero ask is a real answer and not an absence of one: the shell that has no
+     * deadline is still the shell that would rather not spin. */
+    CF_CHECK(!backend.wait(backend.user_data, 0.0f), "a wait with no length comes back too");
+    CF_CHECK(recorder.waits == 2u && recorder.waited == 0.0f, "and states the length it was given");
+
+    const cf_command stream[] = {fill_at(0.0f, 0.0f, 10.0f, 10.0f, 1u)};
+    backend.submit(backend.user_data, stream, 1u);
+    CF_CHECK(recorder.count == 1u, "the frame still leaves its one command behind");
+    CF_CHECK(recorder.waits == 2u, "and the waits asked before it are no part of that stream");
+
+    CF_CHECK(!backend.wait(NULL, 1.0f), "a device that is not there cannot be waited on");
+    CF_CHECK(recorder.waits == 2u, "and is not counted as having been asked");
+
+    cf_arena_free(&arena);
+}
+
 int main(void) {
     printf("backend record\n");
     CF_CHECK(cf_arena_init(&store, 65536u), "the recorder needs an arena");
@@ -247,6 +286,7 @@ int main(void) {
     CF_RUN(the_recorder_keeps_the_shape_it_was_asked_for);
     CF_RUN(the_recorder_keeps_the_text_input_ask);
     CF_RUN(the_recorder_keeps_the_candidate_box);
+    CF_RUN(the_recorder_answers_a_wait_without_sleeping);
 
     cf_arena_free(&store);
     return CF_REPORT();

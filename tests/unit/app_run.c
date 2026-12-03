@@ -237,6 +237,20 @@ static cf_node settling_box(cf_ctx *ctx, void *user_data) {
 }
 
 /*
+ * A page that runs on a clock it can state - the caret that blinks, the ticker that ticks - says
+ * how long it wants left between looks instead of asking for every one. What the shell owes it is
+ * the wait, not the build: the interval the page named is the interval the device is asked for, and
+ * only a wait that came back empty makes the next turn a frame.
+ */
+#define TICK_SECONDS 0.4f
+
+static cf_node ticking_box(cf_ctx *ctx, void *user_data) {
+    cf_request_frame_after(ctx, TICK_SECONDS);
+
+    return counting_box(ctx, user_data);
+}
+
+/*
  * A clipboard that serves nothing, to see the wiring with: what these cases ask is
  * whether the pair the host named in its config reaches the context a build reads,
  * and a build is the only place that is visible from outside the shell.
@@ -610,6 +624,87 @@ static void a_page_that_stops_asking_stops_being_built(void) {
     CF_CHECK(frames_built == 2u, "the one ask bought exactly the frame after it");
     CF_CHECK(frames_left == 0u, "and the page spent what it had to ask with");
     CF_CHECK(presents == 4u, "the frames past it cost a present and no build");
+}
+
+/*
+ * The idle turn is where a shell either sleeps or spins, and a test cannot see a sleep - so what it
+ * can hold the loop to is that the turn asked for one, and asked for the length the page named
+ * rather than a length of the shell's own invention. A page that states nothing hands the device a
+ * zero, which is the word for "no preference: wake whenever your platform does".
+ */
+static void a_resting_page_asks_to_be_left_alone(void) {
+    cf_recorder recorder = {.arena = &store};
+    const cf_backend backend = driven_backend(&recorder);
+
+    static const fake_hand hands[] = {
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {30.0f, 20.0f}}, true},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_QUIT}, true}};
+    reset(hands, 5u);
+
+    cf_app_run(&(cf_app_config){.build = counting_box, .backend = backend, .theme = NULL});
+
+    CF_CHECK(frames_built == 1u, "the page at rest was not built again");
+    CF_CHECK(recorder.waits == 2u, "and every turn it was left to, it asked to be woken");
+    CF_CHECK(recorder.waited == 0.0f, "asking with no interval, since the page stated none");
+}
+
+/*
+ * One deadline, one wait of that length, one build when the wait came back with no event in it.
+ * The frame that ran then asks again, which is the shape of a ticking page: the builds it costs
+ * are the ticks it has, not the rate the shell happens to wake at.
+ */
+static void a_page_with_a_deadline_is_woken_for_that_deadline(void) {
+    cf_recorder recorder = {.arena = &store};
+    const cf_backend backend = driven_backend(&recorder);
+
+    /* One event the device hands and four drains it does not, the last of them
+     * standing before the quit: two of the dry turns fall due, which is what makes the
+     * count below a shape rather than a coincidence. */
+    static const fake_hand hands[] = {
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {30.0f, 20.0f}}, true},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_QUIT}, true}};
+    reset(hands, 6u);
+
+    cf_app_run(&(cf_app_config){.build = ticking_box, .backend = backend, .theme = NULL});
+
+    CF_CHECK(recorder.waits == 2u, "the shell slept twice on a page that had a deadline");
+    CF_CHECK(recorder.waited == TICK_SECONDS,
+             "for the length the page asked for and not the shell's own");
+    CF_CHECK(frames_built == 2u, "the event built one frame and an expired wait the other");
+    CF_CHECK(presents == 4u, "and a page with a deadline is still shown every turn it was not "
+                             "due to be laid out");
+}
+
+/*
+ * A device that cannot sleep is not a device the shell may stop serving: without the wait slot the
+ * run keeps the turn it always had, presenting an undamaged frame and building nothing. The
+ * deadline goes unread rather than turning into a build every spin, which is what a caller that
+ * cannot wait would pay for a page it cannot time.
+ */
+static void a_device_with_no_wait_slot_still_runs(void) {
+    cf_recorder recorder = {.arena = &store};
+    cf_backend backend = driven_backend(&recorder);
+    backend.wait = NULL;
+
+    static const fake_hand hands[] = {
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {30.0f, 20.0f}}, true},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_POINTER_MOVE, .position = {0.0f, 0.0f}}, false},
+        {{.type = CF_EVENT_QUIT}, true}};
+    reset(hands, 5u);
+
+    cf_app_run(&(cf_app_config){.build = ticking_box, .backend = backend, .theme = NULL});
+
+    CF_CHECK(frames_built == 1u, "a deadline with nowhere to be spent built no extra frame");
+    CF_CHECK(presents == 3u, "and the window was still served on every turn it was left to");
 }
 
 /*
@@ -1117,6 +1212,9 @@ int main(void) {
     CF_RUN(the_shell_skips_undamaged_frames);
     CF_RUN(the_shell_keeps_frames_a_moving_page_asks_for);
     CF_RUN(a_page_that_stops_asking_stops_being_built);
+    CF_RUN(a_resting_page_asks_to_be_left_alone);
+    CF_RUN(a_page_with_a_deadline_is_woken_for_that_deadline);
+    CF_RUN(a_device_with_no_wait_slot_still_runs);
     CF_RUN(the_inspector_toggles_on_f12);
     CF_RUN(the_inspector_reads_the_page_contrast);
     CF_RUN(the_stream_names_the_font_that_measured_each_run);

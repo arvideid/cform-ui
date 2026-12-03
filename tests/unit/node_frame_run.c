@@ -375,6 +375,73 @@ static void a_negative_or_nan_interval_clamps_to_zero(void) {
 }
 
 /*
+ * The deadline a build states is the shell's to spend and nobody else's, so what this tier can hold
+ * it to are the two rules the shell stands on: the shortest ask made in a frame is the one handed
+ * over, and an ask that names no length to wait names nothing at all.
+ */
+static float asked_first;
+static float asked_second;
+
+static cf_node two_clocks(cf_ctx *ctx, void *user_data) {
+    (void)user_data;
+    cf_request_frame_after(ctx, asked_first);
+    cf_request_frame_after(ctx, asked_second);
+
+    return one_box(ctx, NULL);
+}
+
+static void a_deadline_ask_keeps_the_shortest_and_refuses_the_rest(void) {
+    cf_ctx ctx;
+
+    if (!context_of(&ctx)) {
+        return;
+    }
+
+    cf_command_list list = {0};
+    asked_first = 0.6f;
+    asked_second = 0.2f;
+    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    cf_opt_seconds shortest = cf_frame_deadline(&ctx);
+    CF_CHECK(shortest.present, "a frame that asked is a frame with a deadline");
+    CF_NEAR(shortest.value, 0.2f);
+
+    /* The order the asks come in is not the rule, so the pair is run the other way
+     * round: a page that ticks twice a second is not held out to the slower clock. */
+    asked_first = 0.2f;
+    asked_second = 0.6f;
+    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    CF_NEAR(cf_frame_deadline(&ctx).value, 0.2f);
+
+    volatile float zero = 0.0f;
+    const float nan = zero / zero;
+
+    asked_first = 0.0f;
+    asked_second = -1.0f;
+    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    CF_CHECK(!cf_frame_deadline(&ctx).present,
+             "a length of nothing and a length behind it ask for no wait");
+
+    /* The NaN is the case the guard is written for: a comparison the other way round
+     * would let it through and hand a shell a deadline it cannot sit out. */
+    asked_first = nan;
+    asked_second = 0.0f;
+    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    CF_CHECK(!cf_frame_deadline(&ctx).present, "a number that is not a number sets no deadline");
+
+    /* And the deadline is one frame's answer, the way the frame ask is: a build that
+     * states none leaves none standing for a shell to wake for twice. */
+    asked_first = 0.0f;
+    asked_second = 0.0f;
+    cf_frame_run(&ctx, two_clocks, NULL, (cf_size){200.0f, 100.0f}, 0.05f, &list);
+    CF_CHECK(!cf_frame_deadline(&ctx).present, "the frame after an ask holds no deadline");
+
+    CF_CHECK(!cf_frame_deadline(NULL).present, "no context asked to be waited on");
+    cf_request_frame_after(NULL, 1.0f);
+
+    cf_ctx_free(&ctx);
+}
+
+/*
  * A `display: none` box and its whole subtree leave the paint stream: only the
  * container and the one child that stayed visible come back as fills.
  */
@@ -529,6 +596,7 @@ int main(void) {
     CF_RUN(a_reused_list_is_replaced_not_appended);
     CF_RUN(a_shrunk_declaration_zeroes_the_view_rows_it_leaves_behind);
     CF_RUN(a_negative_or_nan_interval_clamps_to_zero);
+    CF_RUN(a_deadline_ask_keeps_the_shortest_and_refuses_the_rest);
     CF_RUN(a_hidden_subtree_paints_nothing);
     CF_RUN(a_scratch_that_refuses_a_wide_layout_paints_no_stale_box);
 
