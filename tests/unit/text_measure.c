@@ -861,6 +861,236 @@ static void an_rtl_walk_slides_and_places_from_the_right(void) {
     CF_NEAR(cf_text_place(&ltr, along, window, plain[0].width).x, -20.0f);
 }
 
+/*
+ * The unit a line breaks between is the character a reader sees, not the codepoint written inside
+ * it: the mark on a kana, the joiner between two pictures, the second indicator of a flag and the
+ * vowel sign beside a consonant all belong to the character they are written on (UAX #14 §5.4 LB1,
+ * UAX #29 GB9/GB11/GB12). These are the breaking half of the script fixtures the text row is scored
+ * on.
+ */
+
+/* Where a laid line opens, as an offset into the content it was laid from. */
+static uint32_t line_start(const cf_text_content *content, const cf_text_line *line) {
+    return (uint32_t)(line->text.chars - content->text.chars);
+}
+
+static void a_mark_never_opens_a_line_of_its_own(void) {
+    /* "か" carrying the voicing mark that makes it "が", then "と": three codepoints of three
+     * bytes each, two characters, and a line twenty points wide. */
+    cf_text_content content = content_of(cf_string_of("\xE3\x81\x8B\xE3\x82\x99\xE3\x81\xA8"));
+    cf_text_line lines[4u];
+    const uint32_t count = cf_text_lines(&content, 20.0f, lines, 4u);
+
+    CF_CHECK(count == 2u, "the voiced kana sits on one line and the next character follows it");
+    CF_CHECK(line_start(&content, &lines[0]) == 0u, "the first line opens where the text does");
+    CF_CHECK(lines[0].text.length == 6u,
+             "and it carries the mark written on its kana rather than leaving it for the next");
+    CF_NEAR(lines[0].width, 20.0f);
+    CF_CHECK(line_start(&content, &lines[1]) == 6u, "the second line opens after the mark");
+    CF_NEAR(lines[1].width, 10.0f);
+}
+
+/*
+ * A mark says nothing about where a line may end, only about where it may not (UAX #14 §5.5 LB9),
+ * so the class that decides comes from the character's base. Take an ideograph - one that may be
+ * broken after - under a tone mark, which may not be: were the mark consulted instead, the
+ * character would lose its ideograph's right to end a line, and both walks would carry it into the
+ * next run.
+ */
+static void an_ideograph_keeps_its_break_under_a_mark(void) {
+    /* "二" with a combining macron, then two latin letters: three characters over seven bytes. */
+    const cf_text_content content = content_of(cf_string_of("\xE4\xBA\x8C\xCC\x84"
+                                                            "xx"));
+    cf_text_line lines[4u];
+
+    CF_CHECK(cf_text_lines(&content, 30.0f, lines, 4u) == 2u,
+             "the marked ideograph and the two letters make two lines");
+    CF_CHECK(lines[0].text.length == 5u,
+             "the line closes after the mark, because its ideograph is what may end one");
+    CF_NEAR(lines[0].width, 20.0f);
+    CF_CHECK(line_start(&content, &lines[1]) == 5u, "the letters follow at the byte the mark ends");
+
+    /* The minimum reads the same edge: it names a width a character can stand at whole. */
+    const cf_size tight = intrinsic(content, CF_INTRINSIC_MIN_CONTENT);
+
+    CF_NEAR(tight.width, 20.0f);
+    CF_NEAR(tight.height, 40.0f); /* the marked ideograph alone, then the two letters */
+}
+
+static void a_joined_family_stays_on_one_line(void) {
+    /* A man, a joiner, a woman - one character - then a latin letter, on a line that holds two
+     * codepoints and not the three the family costs. */
+    cf_text_content content = content_of(cf_string_of("\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9"
+                                                      "x"));
+    cf_text_line lines[4u];
+    const uint32_t count = cf_text_lines(&content, 20.0f, lines, 4u);
+
+    CF_CHECK(count == 2u, "the family takes a line and the letter follows it");
+    CF_CHECK(lines[0].text.length == 11u,
+             "the family too wide for the line overflows whole rather than as the half that fits");
+    CF_NEAR(lines[0].width, 30.0f);
+    CF_CHECK(line_start(&content, &lines[1]) == 11u,
+             "and no line opens on a joiner or on a picture beside one");
+    CF_NEAR(lines[1].width, 10.0f);
+}
+
+static void a_flag_keeps_both_indicators(void) {
+    /* The two regional indicators of a flag then a letter, on a line narrower than the flag. */
+    cf_text_content content = content_of(cf_string_of("\xF0\x9F\x87\xAB\xF0\x9F\x87\xB7"
+                                                      "x"));
+    cf_text_line lines[4u];
+    const uint32_t count = cf_text_lines(&content, 15.0f, lines, 4u);
+
+    CF_CHECK(count == 2u, "the flag holds a line of its own and the letter follows it");
+    CF_CHECK(lines[0].text.length == 8u, "both indicators ride together, because half is nothing");
+    CF_NEAR(lines[0].width, 20.0f);
+    CF_CHECK(line_start(&content, &lines[1]) == 8u, "no line opens on the second indicator");
+    CF_NEAR(lines[1].width, 10.0f);
+}
+
+static void the_minimum_keeps_a_character_whole(void) {
+    /* Min content is the widest thing a line cannot break apart, and a character is exactly that:
+     * the mark costs its kana's width whether or not the line the measure names has room for it. */
+    const cf_text_content voiced = content_of(cf_string_of("\xE3\x81\x8B\xE3\x82\x99"));
+    const cf_size min = intrinsic(voiced, CF_INTRINSIC_MIN_CONTENT);
+
+    CF_NEAR(min.width, 20.0f);
+    CF_NEAR(min.height, 20.0f); /* one unbreakable run, so one line at that width */
+
+    cf_text_line lines[4u];
+
+    CF_CHECK(cf_text_lines(&voiced, min.width, lines, 4u) == 1u,
+             "and the width the minimum names leaves the character on one line");
+}
+
+static void the_cap_closes_a_line_on_a_character_edge(void) {
+    /* A label capped to one line, wide enough for part of a family. A closing sign after a
+     * dangling joiner is a character cut in half on the edge of a box. */
+    cf_text_content content = content_of(cf_string_of("\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9"
+                                                      "xy"));
+    content.max_lines = (cf_opt_u32){.present = true, .value = 1u};
+    content.ellipsis = true;
+    cf_text_line lines[4u];
+    const uint32_t count = cf_text_lines(&content, 30.0f, lines, 4u);
+
+    CF_CHECK(count == 1u, "the cap holds the one line it closed");
+    CF_CHECK(lines[0].ellipsis, "and the line says the walk closed it");
+    CF_CHECK(lines[0].text.length == 11u,
+             "the bytes it shows end where the character it ran out of room for ends");
+    CF_NEAR(lines[0].width, 40.0f); /* the family that will not split, plus the sign */
+}
+
+/*
+ * A character that needs a face the primary lacks is the case the run split used to cut through:
+ * the letter drew from one face and its mark from the next, so the renderer received two commands -
+ * the mark in the second with no base to sit on. One face now takes the whole character whenever
+ * the stack has one that covers it, which changes the width the character costs as well.
+ */
+static void a_fallback_face_never_splits_a_character(void) {
+    cf_text_content content = {
+        .stack = {.fonts = fallback_stack, .count = 2u},
+        /* "e" with an acute, then a letter the primary draws: two characters, three codepoints. */
+        .text = cf_string_of("e\xCC\x81"
+                             "x"),
+    };
+    cf_text_line lines[4u];
+    run_sink sink = {0};
+
+    CF_CHECK(cf_text_lines(&content, 100.0f, lines, 4u) == 1u, "the pair lies on one line");
+
+    cf_text_each_run(&content, &lines[0], collect_runs, &sink);
+
+    CF_CHECK(sink.count == 2u, "the accented character is one stretch and the letter the next");
+    CF_NEAR(sink.runs[0].width,
+            16.0f); /* both of its codepoints from the face that has them, at eight each */
+    CF_NEAR(sink.runs[1].width, 10.0f);
+    CF_NEAR(lines[0].width, 26.0f);
+    CF_CHECK(sink.runs[0].text.length == 3u, "and the stretch carries the mark with its letter");
+
+    /* The carets a reader meets the character with are its own two edges. */
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 0u), 0.0f);
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 3u), 16.0f);
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 4u), 26.0f);
+    CF_CHECK(cf_text_offset_at(&content, &lines[0], 20.0f) == 3u,
+             "a click on the letter beside it answers the edge the character ends at");
+}
+
+typedef struct script_case {
+    const char *what;
+    const char *utf8;
+    cf_text_direction direction;
+} script_case;
+
+/*
+ * The clause the text row is scored on, one fixture per script a form is asked to show: the widths
+ * the line's runs report are the widths the measure counted, the runs tile the line without a hole,
+ * every run opens on a character edge (so the bytes a renderer hands its shaper are a whole
+ * character and not the half of one), and the caret of every character boundary in the line stands
+ * inside the line it belongs to.
+ */
+static void each_script_measures_draws_and_places_from_one_walk(void) {
+    static const script_case cases[] = {
+        /* "مرحب" then "ا" with the fathah written above it, read from the right. */
+        {"arabic", "\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7\xd9\x8e", CF_TEXT_RTL},
+        /* Devanagari "काज़ा": two consonants, each with the vowel sign drawn beside it. */
+        {"indic", "\xE0\xA4\x95\xE0\xA4\xBE\xE0\xA4\x9C\xE0\xA4\xBC\xE0\xA4\xBE", CF_TEXT_LTR},
+        /* Three ideographs, the middle one with a pinyin tone mark. */
+        {"cjk", "\xE4\xB8\x80\xE4\xBA\x8C\xCC\x84\xE4\xB8\x89", CF_TEXT_LTR},
+        /* An accented latin letter, a dotted capital and a combining dot below. */
+        {"combining", "e\xCC\x81 n\xCC\x83 o\xCC\x82", CF_TEXT_LTR},
+        /* A skin tone, a keycap sign, and a joined family. */
+        {"emoji",
+         "\xF0\x9F\x91\xA8\xF0\x9F\x8F\xBF\xE2\x9B\xB9\xEF\xB8\x8F"
+         "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9",
+         CF_TEXT_LTR},
+    };
+
+    for (uint32_t i = 0u; i < sizeof cases / sizeof cases[0u]; ++i) {
+        cf_text_content content = content_of(cf_string_of(cases[i].utf8));
+        cf_text_line lines[4u];
+        const uint32_t count = cf_text_lines(&content, 40.0f, lines, 4u);
+        uint32_t l;
+
+        CF_CHECK(count > 0u, cases[i].what);
+
+        for (l = 0u; l < count && l < 4u; ++l) {
+            run_sink sink = {0};
+            const cf_string bytes = lines[l].text;
+            float tiled = 0.0f;
+            uint32_t at = 0u;
+
+            cf_text_each_run(&content, &lines[l], collect_runs, &sink);
+
+            CF_CHECK(sink.count > 0u, cases[i].what);
+
+            for (uint32_t r = 0u; r < sink.count && r < 8u; ++r) {
+                tiled += sink.runs[r].width;
+                /* A run of no bytes is the sign the walk closed a capped line with, which stands
+                 * past the last character rather than inside one. */
+                if (sink.runs[r].text.length == 0u) {
+                    continue;
+                }
+                const uint32_t edge = (uint32_t)(sink.runs[r].text.chars - bytes.chars);
+
+                CF_CHECK(cf_text_prev_cluster(bytes, edge) == edge,
+                         "a run the renderer shapes as one never opens inside a character");
+            }
+
+            CF_NEAR(tiled, lines[l].width);
+
+            while (at < bytes.length) {
+                const uint32_t after = cf_text_next_cluster(bytes, at);
+                const float x =
+                    cf_text_caret_x(&content, &lines[l], line_start(&content, &lines[l]) + after);
+
+                CF_CHECK(x >= 0.0f && x <= lines[l].width + 0.001f,
+                         "the caret after a character stands on the line its own walk laid");
+                at = after;
+            }
+        }
+    }
+}
+
 int main(void) {
     printf("text measure\n");
 
@@ -899,6 +1129,14 @@ int main(void) {
     CF_RUN(a_space_between_two_arabic_words_stays_in_their_stretch);
     CF_RUN(a_line_of_more_stretches_than_the_table_holds_still_tiles);
     CF_RUN(an_rtl_walk_slides_and_places_from_the_right);
+    CF_RUN(a_mark_never_opens_a_line_of_its_own);
+    CF_RUN(an_ideograph_keeps_its_break_under_a_mark);
+    CF_RUN(a_joined_family_stays_on_one_line);
+    CF_RUN(a_flag_keeps_both_indicators);
+    CF_RUN(the_minimum_keeps_a_character_whole);
+    CF_RUN(the_cap_closes_a_line_on_a_character_edge);
+    CF_RUN(a_fallback_face_never_splits_a_character);
+    CF_RUN(each_script_measures_draws_and_places_from_one_walk);
 
     return CF_REPORT();
 }
