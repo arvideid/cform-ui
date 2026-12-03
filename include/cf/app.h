@@ -37,6 +37,13 @@ typedef struct cf_app_config {
      * of a big page raises this number rather than watching a page arrive with pieces
      * missing. */
     size_t frame_bytes;
+    /* Whether the person this run belongs to has asked for less motion. Nothing here is looked up:
+     * a desktop's animation setting, a browser's media query and a test's own answer are all the
+     * host's to read, and the config is the door they come in through. false is the absence of the
+     * ask rather than a decision against motion, which is what a struct of no preferences is for.
+     * cf_set_reduce_motion is the same word for a host that learns it later, and a page reading its
+     * own motion back asks cf_reduces_motion. */
+    bool reduce_motion;
 } cf_app_config;
 
 /*
@@ -50,7 +57,9 @@ typedef struct cf_app_config {
  * why. A context the shell's arenas cannot start is a silent no-op too - which
  * is not what a config of no frame capacity asks for, since 0 there means the
  * shell's own. The build is handed build_user_data on every frame, which is the
- * only way a driver's own data reaches a page from here.
+ * only way a driver's own data reaches a page from here - what the person asked
+ * for reaches the page through the context instead, so a build obeys it without
+ * being told where it came from.
  */
 void cf_app_run(const cf_app_config *config);
 

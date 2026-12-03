@@ -186,6 +186,26 @@ const cf_clipboard *cf_clipboard_of(const cf_ctx *ctx) {
     return ctx == NULL ? NULL : ctx->clipboard;
 }
 
+void cf_set_reduce_motion(cf_ctx *ctx, bool reduce) {
+    if (ctx == NULL) {
+        return;
+    }
+
+    ctx->reduce_motion = reduce;
+
+    if (reduce) {
+        /* A mark caught mid-blink is put back rather than left away: the ask was for less motion,
+         * not for a caret that has disappeared, and the half the clock had already run belongs to
+         * the motion nobody is asking for any more. */
+        ctx->caret_clock = 0.0f;
+        ctx->caret_dark = false;
+    }
+}
+
+bool cf_reduces_motion(const cf_ctx *ctx) {
+    return ctx != NULL && ctx->reduce_motion;
+}
+
 void cf_frame_layout(cf_ctx *ctx, cf_available available, cf_point origin) {
     if (ctx == NULL || !ctx->layout_ready || ctx->root_slot == CF_NO_LINK) {
         return;

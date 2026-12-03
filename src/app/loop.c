@@ -100,6 +100,10 @@ void cf_app_run(const cf_app_config *config) {
      * one window can still be asked to move bytes somewhere else entirely, and a
      * host that names nowhere hands NULL. */
     cf_use_clipboard(&ctx, config->clipboard);
+    /* The preference belongs to the person rather than to the page, so the shell states it once
+     * before the first frame instead of handing it to every build: a page asks its context and
+     * does not have to know which run it was built in. */
+    cf_set_reduce_motion(&ctx, config->reduce_motion);
     const cf_name inspector_key = cf_ctx_key(&ctx, INSPECTOR_KEY);
     bool painted = false;
     /* The shape the backend was last told to show. A window opens as an arrow, so

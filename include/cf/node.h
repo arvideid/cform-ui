@@ -288,6 +288,16 @@ typedef struct cf_ctx {
      * and never by one after that.
      */
     cf_name focus_key;
+    /*
+     * Whether the person on this page has asked for less motion. The engine cannot look it up -
+     * a library reading an OS setting would be a dependency and a surprise - so the host that can
+     * see one says so here, at the door cf_app_config opens or with cf_set_reduce_motion. It is
+     * the page's standing rather than one frame's, so nothing clears it but the setter.
+     *
+     * It sits last rather than beside the caret's clock because a field added in the middle of
+     * this struct moves every offset a caller compiled against.
+     */
+    bool reduce_motion;
 } cf_ctx;
 
 bool cf_ctx_init(cf_ctx *ctx, size_t frame_bytes);
@@ -499,6 +509,24 @@ void cf_request_frame_after(cf_ctx *ctx, float seconds);
  * all when the frame named none - the answer that leaves the length of the wait to the
  * platform rather than the page. */
 cf_opt_seconds cf_frame_deadline(const cf_ctx *ctx);
+
+/*
+ * Says whether the person this page runs for has asked for less motion, which is a thing a host
+ * knows and the framework cannot find out for itself: the animation setting a desktop offers, the
+ * media query a browser answers, the preference a car's manual says to leave alone. A host that
+ * never says anything gets motion exactly as its page writes it.
+ *
+ * The engine moves one thing on its own, the keyboard's caret, and this is the word that stops
+ * it: a page asked to keep still shows a mark that stands lit and leaves the shell no wake to
+ * honour. What the page moves for itself is still the page's decision, and cf_reduces_motion is
+ * the reading that lets it make the same one - a tween landed at its destination rather than run
+ * to it. A gesture a hand is still holding is not what the preference speaks about: the motion
+ * being asked for belongs to the person asking for it.
+ */
+void cf_set_reduce_motion(cf_ctx *ctx, bool reduce);
+
+/* Whether this page has been told to keep still. A context that was only zeroed moves. */
+bool cf_reduces_motion(const cf_ctx *ctx);
 
 /*
  * Asks the shell running this context to stop: the button that means "quit" has

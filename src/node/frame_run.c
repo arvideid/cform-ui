@@ -48,12 +48,20 @@ void cf_frame_run(cf_ctx *ctx, cf_build_fn build, void *user_data, cf_size offer
      * halves: each one that passes turns the caret over and leaves the remainder of the
      * count behind, so a page left open for an hour blinks at the same rate as one that
      * just opened, and no float grows large enough to stop noticing the difference.
+     *
+     * A person who asked for less motion gets a mark that stands: the clock does not run, so
+     * nothing turns over between this frame and the next and the ask below is never made. This
+     * is the only place the preference is read inside the engine, because the caret is the only
+     * thing this library moves without being told to - a pane a hand is still holding is the
+     * hand's motion rather than the page's.
      */
-    ctx->caret_clock += seconds;
+    if (!ctx->reduce_motion) {
+        ctx->caret_clock += seconds;
 
-    while (ctx->caret_clock >= CARET_HALF_SECONDS) {
-        ctx->caret_clock -= CARET_HALF_SECONDS;
-        ctx->caret_dark = !ctx->caret_dark;
+        while (ctx->caret_clock >= CARET_HALF_SECONDS) {
+            ctx->caret_clock -= CARET_HALF_SECONDS;
+            ctx->caret_dark = !ctx->caret_dark;
+        }
     }
 
     const cf_node root = build(ctx, user_data);
@@ -71,7 +79,7 @@ void cf_frame_run(cf_ctx *ctx, cf_build_fn build, void *user_data, cf_size offer
      * holding a keyboard costs the shell two frames a second, and a page holding none costs
      * it none.
      */
-    if (ctx->caret_stood) {
+    if (ctx->caret_stood && !ctx->reduce_motion) {
         cf_request_frame_after(ctx, CARET_HALF_SECONDS - ctx->caret_clock);
     }
 }
