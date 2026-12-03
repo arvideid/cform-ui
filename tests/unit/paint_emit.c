@@ -941,6 +941,57 @@ static void a_stated_caret_and_selection_paint_with_the_lines(void) {
     CF_CHECK(list.count == 3u, "without the tones the bytes stand alone");
 }
 
+/*
+ * The box before the first byte. A caret answers where typing would land, and a field is asked
+ * that question the moment it takes the keyboard - with nothing in it. The rows a content lays are
+ * what the glyphs and the bands ride on, so an empty content still owns the column its caret
+ * stands in, at the inset the style padded the box with.
+ */
+static void an_empty_content_paints_the_caret_it_states(void) {
+    fixture f;
+    begin(&f);
+    const cf_text_content fresh = {.stack = {.fonts = mono_stack, .count = 1u},
+                                   .text = {label_bytes, 0u},
+                                   .caret = (cf_opt_u32){.present = true, .value = 0u}};
+
+    f.styles[0] = cf_style_default();
+    f.styles[0].color = (cf_opt_color){.present = true, .value = (cf_color){10u, 10u, 10u, 255u}};
+    f.styles[0].caret = (cf_opt_color){.present = true, .value = (cf_color){23u, 23u, 23u, 255u}};
+    f.styles[0].padding = (cf_box){CF_PX(8.0f), CF_PX(6.0f), CF_PX(8.0f), CF_PX(6.0f)};
+    f.measures[0] = cf_text_measure;
+    f.measure_data[0] = (void *)&fresh;
+    f.node_count = 1u;
+    f.rects[0] = box_at(0.0f, 0.0f, 100.0f, 32.0f);
+
+    cf_command_list list = {0};
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+
+    CF_CHECK(list.count == 1u, "the empty box paints its caret and no row");
+    const cf_command mark = list.count == 1u ? list.commands[0] : (cf_command){0};
+    CF_CHECK(mark.kind == CF_COMMAND_FILL, "the mark is a fill");
+    CF_NEAR(mark.rect.x, 8.0f);
+    CF_NEAR(mark.rect.y, 6.0f);
+    CF_NEAR(mark.rect.width, 1.0f);
+    CF_NEAR(mark.rect.height, 20.0f);
+
+    /* A label that carries an offset is not a box holding a keyboard: with no tone stated for the
+     * mark, an empty content still lays nothing at all. */
+    f.styles[0].caret.present = false;
+    list.count = 0u;
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+    CF_CHECK(list.count == 0u, "and a content with no caret stated paints nothing");
+
+    /* The rhythm the mark is one row tall comes from the stack's first face, so a content that
+     * names no face has nothing to lay it in. */
+    const cf_text_content bare = {.text = {label_bytes, 0u},
+                                  .caret = (cf_opt_u32){.present = true, .value = 0u}};
+    f.styles[0].caret.present = true;
+    f.measure_data[0] = (void *)&bare;
+    list.count = 0u;
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+    CF_CHECK(list.count == 0u, "a stack that names no face lays no caret");
+}
+
 /* A range that crosses a line needs no case for the lines it only passes
  * through: each end clamps into the line it is read against, so a middle line
  * answers both its own edges. */
@@ -1087,6 +1138,7 @@ int main(void) {
     CF_RUN(an_image_paints_its_texture_into_its_box);
     CF_RUN(an_image_at_a_clip_names_the_clip_it_is_cut_by);
     CF_RUN(a_stated_caret_and_selection_paint_with_the_lines);
+    CF_RUN(an_empty_content_paints_the_caret_it_states);
     CF_RUN(a_range_across_lines_bands_every_one_it_touches);
     CF_RUN(a_marked_run_is_ruled_under_the_rows_it_touches);
     CF_RUN(a_caret_past_the_edge_slides_the_line_and_is_cut_at_it);

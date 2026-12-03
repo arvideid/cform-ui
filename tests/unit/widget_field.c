@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "cf/build.h"
 #include "cf/node.h"
 #include "cf/widget.h"
 
@@ -2822,6 +2823,139 @@ static void a_run_over_the_room_the_field_keeps_is_refused_whole(void) {
     cf_ctx_free(&ctx);
 }
 
+/*
+ * The caret turns over on a clock rather than on every frame the page builds: half a second lit,
+ * half a second away, and the only wake a page asks for is the one its caret lands on. These runs
+ * step the whole pipeline, because the clock belongs to the frame run - the interval it is handed
+ * is what the caret counts, and the ask it leaves behind is what a shell sleeps out.
+ */
+#define BLINK_TONE ((cf_color){99u, 99u, 99u, 255u})
+/* The half a platform names for its caret, restated here so a case says the number the page is
+ * measured against rather than trusting the one the engine keeps. */
+#define BLINK_HALF 0.53f
+/* Less than a half, so the boundary is crossed between two frames and the ask names the remainder
+ * of a half nobody has spent - which is the difference between this rule and a fixed 60 Hz tick. */
+#define BLINK_STEP 0.30f
+
+typedef struct blink_page {
+    cf_text_edit *text;
+    cf_theme theme; /* read by the context, owned by the page that named it */
+    bool holds_field;
+} blink_page;
+
+static cf_node blinking_page(cf_ctx *ctx, void *user_data) {
+    blink_page *page = user_data;
+    const cf_text_stack stack = {.fonts = &mono, .count = 1u};
+    cf_node field = cf_field(ctx, "entry", page->text, &stack, CF_FIELD_SINGLE);
+    const cf_node roots[] = {field};
+
+    cf_node root = {.style = cf_style_default()};
+    root.style.direction = CF_DIRECTION_COLUMN;
+    root.style.width = CF_PX(200.0f);
+    root.style.height = CF_PX(200.0f);
+    /* The diff reads the tree after this function is off the stack, so the child the page keeps
+     * lives in the frame's arena rather than in the array above. */
+    root.children = page->holds_field ? cf_children(ctx, roots, 1u) : NULL;
+    root.child_count = root.children != NULL ? 1u : 0u;
+
+    return root;
+}
+
+/* The box's caret, if the stream carries one: the shipped theme states the focused caret in the
+ * same ink as the text it stands beside, so a counting case has to name a tone nothing else wears.
+ */
+static bool caret_of(const cf_command_list *stream, cf_rect *out) {
+    bool found = false;
+
+    for (uint32_t i = 0u; i < stream->count; ++i) {
+        const cf_command *command = &stream->commands[i];
+
+        if (command->kind == CF_COMMAND_FILL && command->color.red == BLINK_TONE.red &&
+            command->color.green == BLINK_TONE.green && command->color.blue == BLINK_TONE.blue) {
+            *out = command->rect;
+            found = true;
+        }
+    }
+
+    return found;
+}
+
+static void the_keyboards_caret_blinks_on_a_deadline(void) {
+    char bytes[16] = {0};
+    cf_text_edit text = {.chars = bytes, .length = 0u, .capacity = 16u};
+    blink_page page = {.text = &text, .holds_field = true};
+    cf_ctx ctx;
+
+    if (!cf_ctx_init(&ctx, 64u * 1024u)) {
+        CF_CHECK(false, "the context starts");
+        return;
+    }
+
+    page.theme = *cf_theme_default();
+    page.theme.variants[CF_ROLE_FIELD].focused.caret =
+        (cf_opt_color){.present = true, .value = BLINK_TONE};
+    cf_use_theme(&ctx, &page.theme);
+
+    cf_command_list stream = {0};
+    cf_rect where = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    /* Nobody has clicked: the theme states a caret for the box holding the keyboard and this box
+     * does not hold it, so the page has nothing to blink and nothing to be woken for. */
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, 0.02f, &stream);
+    CF_CHECK(!caret_of(&stream, &where), "an unfocused field paints no caret");
+    CF_CHECK(!cf_frame_deadline(&ctx).present, "and asks the shell to wait for nothing");
+
+    press(&ctx, 10.0f, 10.0f);
+    lift(&ctx, 10.0f, 10.0f);
+
+    /* The frame that serves the click has spent 0.32 s of its half, so the ask it leaves is the
+     * 0.21 s that remains and not another whole half. */
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(caret_of(&stream, &where), "the box that took the keyboard paints its caret");
+    const cf_rect lit = where;
+    const uint32_t lit_count = stream.count;
+    const cf_opt_seconds first = cf_frame_deadline(&ctx);
+    CF_CHECK(first.present, "and it asks to be seen turn over");
+    CF_NEAR(first.value, BLINK_HALF - 0.32f);
+    CF_CHECK(!cf_frame_requested(&ctx), "the blink is a deadline, not a request for frames");
+
+    /* Past the boundary: the mark leaves and the box it stood in stays painted, one command short
+     * of the frame before it and no more. */
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(!caret_of(&stream, &where), "a half second on, the caret is away");
+    CF_CHECK(stream.count == lit_count - 1u, "and only the caret left the stream");
+    CF_NEAR(cf_frame_deadline(&ctx).value, BLINK_HALF - 0.09f);
+
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(!caret_of(&stream, &where), "the dark half lasts as long as the lit one");
+    CF_NEAR(cf_frame_deadline(&ctx).value, BLINK_HALF - 0.39f);
+
+    /* Back for the next half, standing where it stood before: the blink changes a colour and
+     * costs a mark, and lays out nothing again. */
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(caret_of(&stream, &where), "and the following half brings it back");
+    CF_CHECK(where.x == lit.x && where.y == lit.y && where.width == lit.width &&
+                 where.height == lit.height,
+             "in the column the layout had already kept for it");
+    CF_NEAR(cf_frame_deadline(&ctx).value, BLINK_HALF - 0.16f);
+
+    /* A shell that slept through several halves wakes on the one it stands in: the clock keeps a
+     * remainder and turns over as many times as the interval covers, so a window that was hidden
+     * for a second and a half comes back in step rather than a half behind. */
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, 1.60f, &stream);
+    CF_CHECK(!caret_of(&stream, &where), "three halves on, the caret is away again");
+    CF_NEAR(cf_frame_deadline(&ctx).value, BLINK_HALF - 0.17f);
+
+    /* The page stops holding the box: no caret, so no ask, so a shell with nothing else to do can
+     * sit out the whole of its idle rule without a second frame being built. */
+    page.holds_field = false;
+    cf_frame_run(&ctx, blinking_page, &page, (cf_size){200.0f, 200.0f}, BLINK_STEP, &stream);
+    CF_CHECK(!caret_of(&stream, &where), "a page that took the field back has no caret to blink");
+    CF_CHECK(!cf_frame_deadline(&ctx).present, "so it leaves the shell no wake to honour");
+
+    cf_ctx_free(&ctx);
+}
+
 int main(void) {
     printf("widget field\n");
 
@@ -2887,6 +3021,7 @@ int main(void) {
     CF_RUN(a_run_goes_back_when_the_keyboard_changes_hands);
     CF_RUN(a_run_goes_back_when_the_box_that_held_it_leaves);
     CF_RUN(a_run_over_the_room_the_field_keeps_is_refused_whole);
+    CF_RUN(the_keyboards_caret_blinks_on_a_deadline);
 
     return CF_REPORT();
 }
