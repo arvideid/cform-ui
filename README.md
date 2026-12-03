@@ -220,8 +220,15 @@ builds. Neither route remembers where the package was built: install it, move th
 else, and both still find it — the `package` job in CI moves it and builds against what landed.
 A build that wants only the layout engine needs nothing from the network either, since SDL's
 sources are the sole download and they are read only when the SDL backend is asked for.
-The SDL backend isn't installed on purpose — a program that opens a window already
-links SDL itself.
+The SDL backend is left out unless you ask for it with `CFORM_INSTALL_SDL_BACKEND=ON`, because
+it is the one floor that carries a dependency. Asking for it changes where SDL comes from: the
+build looks for `SDL3` and `SDL3_ttf` as *packages* instead of fetching sources, since a library
+installed for someone else may only name targets they can look up too. So stage SDL first —
+`cmake --install` of a build configured with `-DSDL_INSTALL=ON -DSDLTTF_INSTALL=ON` does it — then
+configure this project with that prefix in `CMAKE_PREFIX_PATH`. The package file finds the two
+dependencies again with `find_dependency`, and a consumer that asks for `cform::cf_backend_sdl`
+says nothing about SDL at all. CI walks that whole route and runs what it links under SDL's dummy
+video driver, so the proof needs no display.
 
 Before you write your own page, three examples are worth reading:
 [`examples/gallery.c`](examples/gallery.c) uses every widget,

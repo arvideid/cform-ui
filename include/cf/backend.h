@@ -199,10 +199,12 @@ cf_backend cf_backend_recorder(cf_recorder *recorder);
  * The names below - the four SDL-shaped ones (`cf_backend_sdl`,
  * `cf_sdl_install_log_sink`, `cf_clipboard_sdl`, `cf_font_sdl`), the font close
  * and the two browser-shaped route calls - belong to the source tree. cmake
- * --install packages the headless backend only, because the SDL target's
- * interface names SDL3::SDL3, a FetchContent artifact that lives inside a build
- * tree and nowhere else.
- * A consumer taking the installed package either builds cform with
+ * --install packages the headless backend by default; the SDL floor travels
+ * only when CFORM_INSTALL_SDL_BACKEND=ON, and that build reads SDL3 and SDL3_ttf
+ * as installed packages rather than FetchContent sources, because an exported
+ * target may name only a dependency its consumer can find too. A consumer of a
+ * package built that way links cform::cf_backend_sdl and says nothing about SDL;
+ * a consumer of the default package either builds cform with
  * CFORM_WITH_SDL_BACKEND=ON and links cf_backend_sdl from the same tree, or
  * writes its own backend against the cf_backend struct above. The
  * declarations stay here so the examples do not need a second header; an
