@@ -56,7 +56,7 @@ The rest of the concepts map just as directly:
 | A `<div>` in the DOM | a `cf_node` — one box, named by an integer rather than a pointer |
 | Nesting markup | nesting calls: `CF_COL(ctx, style, header, body, footer)` |
 | `useState` in a component | `cf_state(ctx, key, size)` — answers the same bytes next frame |
-| A `key` in a list | the name you hand a widget: `cf_button(ctx, "greet", ...)` |
+| A `key` in a list | two numbers rather than a string: `cf_item_key(cf_ctx_key(ctx, "mail"), index)` |
 | A CSS class / design tokens | the `cf_theme` — a resting box per widget family |
 | `:hover`, `:active`, `:focus` | `cf_variant` per state, applied by the resolver |
 | React re-rendering your tree | `build` describing the whole screen each frame, diff decides |
@@ -78,8 +78,10 @@ previous one, and changes what differs. Updating the screen means returning diff
 **Identity is a name, not a pointer.** Nodes are rebuilt as plain values, so what makes the
 button in frame 400 the *same* button as in frame 1 is the string `"greet"`. That name is
 what carries hover, keyboard focus, a scroll offset, a caret, and anything you put in
-`cf_state`. Think of it as React's `key`, except it's how every stateful widget works rather
-than an escape hatch for lists.
+`cf_state`. A list row is data rather than a word you typed, so its key is two numbers —
+the list's name and the row's index — and a window that scrolls through ten thousand rows
+never hands the framework ten thousand strings to keep. Think of it as React's `key`, except
+it's how every stateful widget works rather than an escape hatch for lists.
 
 ## The shortest program that does something
 
