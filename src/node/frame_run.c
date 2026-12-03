@@ -1,6 +1,14 @@
 #include "cf/node.h"
 
 /*
+ * How long a caret stands, and how long it stays away, in seconds. A platform picks one
+ * rate for its whole screen rather than one per box - Windows names 530 ms for a half -
+ * and a period much longer than a second reads as a caret that has stopped rather than as
+ * one that is blinking.
+ */
+#define CARET_HALF_SECONDS 0.53f
+
+/*
  * The pipeline cf_frame_begin through cf_paint, composed in the one order the
  * layers may run: the declaration is diffed while the build's page still
  * lives on this frame's stack, the resolver rewrites what the diff built, the
@@ -35,6 +43,19 @@ void cf_frame_run(cf_ctx *ctx, cf_build_fn build, void *user_data, cf_size offer
     *out = (cf_command_list){0};
     /* The begin clears it, so the run is the one that states it. */
     ctx->frame_seconds = seconds;
+    /*
+     * The caret's clock moves by the same interval every tween reads, and it moves in
+     * halves: each one that passes turns the caret over and leaves the remainder of the
+     * count behind, so a page left open for an hour blinks at the same rate as one that
+     * just opened, and no float grows large enough to stop noticing the difference.
+     */
+    ctx->caret_clock += seconds;
+
+    while (ctx->caret_clock >= CARET_HALF_SECONDS) {
+        ctx->caret_clock -= CARET_HALF_SECONDS;
+        ctx->caret_dark = !ctx->caret_dark;
+    }
+
     const cf_node root = build(ctx, user_data);
     const uint32_t root_slot = cf_diff(ctx, &root);
     cf_frame_resolve(ctx);
@@ -42,6 +63,17 @@ void cf_frame_run(cf_ctx *ctx, cf_build_fn build, void *user_data, cf_size offer
                     (cf_point){0.0f, 0.0f});
     cf_paint(&ctx->frame, cf_frame_tree(ctx), ctx->rects, root_slot,
              (cf_rect){0.0f, 0.0f, offer.width, offer.height}, out);
+
+    /*
+     * A caret that stood this frame has a next half to be seen in, and the resolver is the
+     * pass that learned whether one did. The ask is the remainder of the half rather than
+     * the whole of it, so the wake lands where the clock says the turn comes: a page
+     * holding a keyboard costs the shell two frames a second, and a page holding none costs
+     * it none.
+     */
+    if (ctx->caret_stood) {
+        cf_request_frame_after(ctx, CARET_HALF_SECONDS - ctx->caret_clock);
+    }
 }
 
 float cf_frame_seconds(const cf_ctx *ctx) {

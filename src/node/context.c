@@ -71,11 +71,14 @@ void cf_frame_begin(cf_ctx *ctx) {
     ctx->frame_id++;
     state_gc(ctx);
     ctx->layout_ready = false;
-    /* The frame's own three answers start fresh: no interval until the run
-     * states one, no ask and no deadline until a build makes one. */
+    /* The frame's own answers start fresh: no interval until the run states one, no
+     * ask and no deadline until a build makes one, and no caret until a box reaches for
+     * one. The clock itself is not frame state - it is the page's, and it turns between
+     * frames rather than at them. */
     ctx->frame_seconds = 0.0f;
     ctx->frame_requested = false;
     ctx->frame_deadline = 0.0f;
+    ctx->caret_stood = false;
     /* A refusal belongs to the frame that made it; the rects lived in the
      * arena just cleared. */
     ctx->rejection = NULL;

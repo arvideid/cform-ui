@@ -59,5 +59,19 @@ void cf_frame_resolve(cf_ctx *ctx) {
         const uint32_t states = interact_of(ctx, record, slot);
 
         styles[slot] = cf_style_varied(styles[slot], &ctx->theme->variants[record->role], states);
+
+        /* A theme states a caret colour for the box holding the keyboard and for no other,
+         * so the colour is the fact that a caret belongs on this frame's stream. Half of
+         * each blink period takes it back off: the paint's one gate on drawing it is this
+         * slot being stated, and nothing else reads it - the offsets the caret stands at
+         * stay in the box's own content, where the scroll, the selection band and the
+         * words an accessibility tree speaks all read them whether it is lit or not. */
+        if (styles[slot].caret.present) {
+            ctx->caret_stood = true;
+
+            if (ctx->caret_dark) {
+                styles[slot].caret = (cf_opt_color){0};
+            }
+        }
     }
 }

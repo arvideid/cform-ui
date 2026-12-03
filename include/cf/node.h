@@ -229,6 +229,21 @@ typedef struct cf_ctx {
      * cf_frame_deadline is the tagged read of it. The next begin clears it, the way
      * the frame ask is cleared. */
     float frame_deadline;
+    /*
+     * The caret's clock, one for the whole page rather than one per box: a platform's
+     * caret blinks at a single rate and every caret on the screen moves together, so two
+     * fields on one page disagreeing would read as a fault rather than as a style.
+     * `caret_clock` counts the seconds run into the half it is in, and each half that
+     * passes turns `caret_dark` over - the clock never grows, whatever the page does with
+     * its idle time. A context that was only zeroed has a lit caret, which is what a
+     * person who just typed expects to see.
+     */
+    float caret_clock;
+    bool caret_dark;
+    /* Whether a box reached for a caret during the frame being run. The ask to be woken
+     * for the next half belongs to a page that has a caret to blink and to no other, and
+     * like the frame ask it lives one frame. */
+    bool caret_stood;
     /* Asked for by a build that wants the run over. Unlike the frame ask, which
      * the next begin wipes, this one stands: a page that has asked to close has
      * not un-asked by the frame after, and a host that reads it late must not
