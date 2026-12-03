@@ -129,7 +129,9 @@ int main(void) {
 ```
 
 Nothing is registered, subscribed to, or torn down. `cf_app_run` opens the window and calls
-`build` as often as the screen needs.
+`build` as often as the screen needs. The font is the one thing the host holds on to and gives back: it
+belongs to the platform that opened it, so a program that wants it closed calls `cf_font_sdl_close`
+before the window goes away.
 
 ## What happens in a frame
 

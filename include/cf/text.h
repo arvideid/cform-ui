@@ -31,15 +31,28 @@ typedef struct cf_text_ops {
     bool (*has_glyph)(void *font, uint32_t codepoint);
 } cf_text_ops;
 
+/*
+ * One face a walk measures with: the metrics the host opened, and the table to read them through.
+ * The host owns the face and decides when it goes; a walk borrows it for the call and keeps no copy
+ * of its own. A renderer that defers its drawing is the one caller that has to hold on - it retains
+ * the face until the frame it drew into has been submitted, which is the rule cf_font_sdl_close in
+ * "cf/backend.h" is written against. A cf_font with no table answers nothing, so a page naming one
+ * shows blanks rather than reading through bytes that are no longer a face.
+ */
 typedef struct cf_font {
     void *handle;
     const cf_text_ops *ops;
 } cf_font;
 
 /*
- * The fonts one walk reads through, primary first. Where a font cannot draw
- * a codepoint the next one takes over glyph by glyph: kerning holds inside
- * a run and gives way only where the switch splits a pair.
+ * The fonts one walk reads through, primary first, borrowed rather than owned for as long as any
+ * page measured through them may be measured again. Where a face cannot draw a character the next
+ * one that can takes all of it - the letter together with the marks written on it, the joined
+ * family, the two indicator letters that make a flag - because a face that drew only half of one
+ * would place its marks where no mark belongs. Only a stack that holds no face able to cover the
+ * whole character falls back to the face its base needs, so a rare mark may go uninked while the
+ * letter under it stays readable. Kerning holds inside a run and gives way only where the switch
+ * splits a pair.
  */
 typedef struct cf_text_stack {
     const cf_font *fonts;
@@ -59,6 +72,8 @@ typedef enum cf_text_direction { CF_TEXT_LTR, CF_TEXT_RTL } cf_text_direction;
  * node's measure slot is cf_text_measure. A line breaks at a space, after
  * a hyphen or an east-asian glyph, and where the text itself forces one;
  * the spaces a break leaves at a line's edges are trimmed, not counted.
+ * A cut is never made inside a character, so a letter keeps the marks written on it and a joined
+ * family keeps its joiner - the boundaries cf_text_next_cluster names are the ones the walk uses.
  */
 typedef struct cf_text_content {
     cf_text_stack stack;
@@ -160,11 +175,14 @@ typedef struct cf_text_run {
  * The runs a laid line is drawn from, handed to `visit` in the order the pen travels them -
  * which for a line of one direction is the order the bytes were written in, and for a line that
  * mixes directions is the order a reader meets them in from the line's left edge. Where the
- * stack's first font cannot draw a codepoint the next one takes it, and the run ends
- * there - so the widths add up to the line's own width, and a renderer draws every glyph with
- * the font whose advance placed it rather than with the primary's. A run also ends where the
- * direction it travels in changes, which is what gives each stretch the flag above and the
- * line its visual order. Kerning holds inside a run
+ * stack's first face cannot draw a character the next one that covers all of it takes the whole
+ * character, and the run ends there - so a run never opens or closes inside one character, the
+ * widths add up to the line's own width, and a renderer draws every character with the face whose
+ * advance placed it rather than with the primary's. That is what makes a run safe to hand to a
+ * shaper as one piece of text: its bytes are a whole number of characters, and the face named with
+ * them is the one asked for each of them. A run also ends where the direction it travels in
+ * changes, which is what gives each stretch the flag above and the line its visual order. Kerning
+ * holds inside a run
  * and gives way across its edge, which is the rule the walk measured with: the distance a
  * letter stands from its line's edge is the same answer here and in cf_text_caret_x, because
  * both read the same fonts in the same order.
