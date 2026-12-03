@@ -125,13 +125,13 @@ jobs:
             -DCFORM_BUILD_TESTS=ON -DCFORM_WITH_SDL_BACKEND=ON 2>&1 | tee tidy.log
           # The amalgamated case includes a header the build generates before it
           # compiles, so it is skipped here; the same declarations are read
-          # through every other unit that includes cf/. The installed-consumer
-          # program lives beside the tests but is not built by them - it is
-          # configured by the package job against an installed tree - so its
+          # through every other unit that includes cf/. The two installed-consumer
+          # programs live beside the tests but are not built by them - they are
+          # configured by the package job against an installed tree - so their
           # compilation flags are not in build-tidy and clang-tidy's heuristic
           # fallback would miss the cf/ include path.
           mapfile -t sources < <(git ls-files 'src/*/*.c' 'tests/*/*.c' \
-            | grep -Ev '^tests/(unit/layout_amalgamated\.c|consumer/)')
+            | grep -Ev '^tests/(unit/layout_amalgamated\.c|consumer[^/]*/)')
           clang-tidy --quiet -p build-tidy --warnings-as-errors='*' "${sources[@]}" \
             2>&1 | tee -a tidy.log
 
@@ -433,6 +433,58 @@ jobs:
               -DCFORM_UI_VERSION_AT_COMPILE="\"$CFORM_VERSION\"" -o build-consumer-moved-pc
             ./build-consumer-moved-pc
           } 2>&1 | tee relocated.log
+
+      # The headless floors are the whole package a port can build against; the window
+      # is the floor that carries a dependency. Asked to ship it, the package has to
+      # leave a consumer able to find SDL without being told where it is. Two installs
+      # in one prefix, in this order, because that is the promise: CMake refuses to
+      # export a target whose dependency is a build-tree target rather than an imported
+      # one, so the packaging build takes SDL from package files, and the only way to
+      # have them is to install SDL once first (its own install rules are off when it is
+      # fetched, hence the two -D flags). Then a project whose only instruction is
+      # find_package(cform-ui) configures, builds, and runs. Running it is the half a
+      # display would normally be needed for: the dummy video driver answers the same
+      # hooks a desk does, so a window that exists nowhere is opened, measured through
+      # the backend's own surface slot, and destroyed.
+      - name: Consume the installed SDL backend
+        run: |
+          {
+            cmake -S . -B build-sdl-fetch -DCMAKE_BUILD_TYPE=Release \
+              -DCFORM_WITH_SDL_BACKEND=ON -DCFORM_BUILD_TESTS=OFF \
+              -DCFORM_BUILD_EXAMPLES=OFF -DSDL_INSTALL=ON -DSDLTTF_INSTALL=ON
+            cmake --build build-sdl-fetch --parallel
+            cmake --install build-sdl-fetch --prefix "$GITHUB_WORKSPACE/stage-sdl"
+            cmake -S . -B build-pkg-sdl -DCMAKE_BUILD_TYPE=Release \
+              -DCFORM_WITH_SDL_BACKEND=ON -DCFORM_INSTALL_SDL_BACKEND=ON \
+              -DCFORM_BUILD_TESTS=OFF -DCFORM_BUILD_EXAMPLES=OFF \
+              -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/stage-sdl" \
+              -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/stage-sdl"
+            cmake --build build-pkg-sdl --parallel
+            cmake --install build-pkg-sdl
+            cmake -S tests/consumer-sdl -B build-consumer-sdl \
+              -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/stage-sdl"
+            cmake --build build-consumer-sdl
+            SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
+              ./build-consumer-sdl/consumer_sdl
+          } 2>&1 | tee sdl-consumer.log
+
+      # The option has to say something when it was not asked for, or a consumer that
+      # links a window it never got finds out at link time. The moved headless tree is
+      # what the preceding step left behind, so this reads the same package a person
+      # unpacking an archive would. The failure is the expected outcome, so it is
+      # swallowed rather than piped: the step's shell runs with -e -o pipefail, and a
+      # cmake that refuses correctly would otherwise end the step before the message
+      # that proves it could be looked for.
+      - name: Refuse the SDL consumer where no window was packaged
+        run: |
+          cmake -S tests/consumer-sdl -B build-consumer-nosdl \
+            -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/relocated" \
+            >sdl-refusal.log 2>&1 || true
+          cat sdl-refusal.log
+          grep -q 'no SDL backend' sdl-refusal.log || {
+            echo "the windowless package did not refuse the consumer that asked for one"
+            exit 1
+          }
 
       # The same report as the build job's: a step that fails while reporting leaves
       # an exit code where the reason should be, so nothing in it may fail either.
