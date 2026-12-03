@@ -658,7 +658,7 @@ static bool tap(const char *name) {
  * would produce, just without the intermediate hit walk. The session stays open
  * at whichever step reached the needle, so the caller can tap it next. */
 #define REVEAL_STEP_PX 192.0f
-/* Enough steps to reach the last chapter a page of twenty-one prose rules runs to. The walk stops
+/* Enough steps to reach the last chapter a page of twenty-two prose rules runs to. The walk stops
  * at the needle, so a cap that is larger than the document costs nothing; one smaller than it turns
  * a chapter at the end into a case that reports its precondition instead of its claim. */
 #define REVEAL_MAX_STEPS 60u
@@ -2659,11 +2659,12 @@ static void a_bridge_hears_the_page_the_way_a_person_reads_it(void) {
                  entry->selection_start.value == 1u && entry->selection_end.value == 1u,
              "and where the caret is, as offsets into the bytes");
 
-    /* The four single-line boxes the page builds - chapter two's entry, chapter fourteen's
-     * signature, chapter fifteen's box to compose in and chapter twenty-one's blinking field -
-     * beside the one field declared to break lines. Five is the whole page: a box that takes typed
-     * text and is not one of those is claiming something it does not do. */
-    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_TEXT_BOX) == 5u,
+    /* The five single-line boxes the page builds - chapter two's entry, chapter fourteen's
+     * signature, chapter fifteen's box to compose in, chapter twenty-one's blinking field and
+     * chapter twenty-two's value that reads from the other edge - beside the one field declared to
+     * break lines. Six is the whole page: a box that takes typed text and is not one of those is
+     * claiming something it does not do. */
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_TEXT_BOX) == 6u,
              "every field the page builds answers, and no other box claims to take typed text");
     CF_CHECK(entry != NULL && entry->announce == CF_ANNOUNCE_NONE,
              "a field is not a news line: no region covers what a person is typing into");
@@ -3801,6 +3802,198 @@ static void the_bar_the_page_holds_reports_the_work_and_answers_nobody(void) {
     end_session();
 }
 
+/*
+ * Chapter twenty-two on the page a person would look at. The face the page carries draws Latin as
+ * one stretch, so its sentence arrives as a single command either way and what moves is where that
+ * command sits inside the box the column laid: the ink leaves the box's left edge and ends at its
+ * right one, while the box keeps the rect it had. The field below is the same claim with a mark
+ * attached - the buffer, the offset the caret stands at and the box around it all stay put, and
+ * only the edge the ink is measured from turns. The keys are the chapter's other half: an arrow
+ * names a side of the band and the paragraph says which way its letters lie along it.
+ */
+static bool reveal_reading(void) {
+    float above = -1.0f;
+
+    for (uint32_t n = 0u; n < 96u; ++n) {
+        bool found = false;
+        const cf_rect band = box_keyed("rtl-words", &found);
+        const cf_rect entry = box_keyed("rtl-entry", &found);
+        const cf_rect flip = box_keyed("rtl-flip", &found);
+
+        if (found && reaches_pointer(band) && reaches_pointer(entry) && reaches_pointer(flip) &&
+            page_reads("the value holds") && page_reveals("turn the reading round")) {
+            return true;
+        }
+
+        if (above >= 0.0f && band.y >= above) {
+            return false;
+        }
+
+        above = band.y;
+
+        if (!page_scroll_to((float)(n + 1u) * REVEAL_STEP_PX)) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
+/* The one text command that carries `chars` whole, which is what a line of a single stretch costs.
+ */
+static cf_command command_holding(const char *chars) {
+    const size_t want = strlen(chars);
+
+    for (uint32_t i = 0u; i < recorded_count; ++i) {
+        const cf_command command = recorded[i];
+
+        if (command.kind == CF_COMMAND_TEXT && command.text.chars != NULL &&
+            command.text.length == (uint32_t)want && memcmp(command.text.chars, chars, want) == 0) {
+            return command;
+        }
+    }
+
+    return (cf_command){0};
+}
+
+/*
+ * One claim checked five ways: the rect the column laid, the command the frame painted inside it,
+ * the bytes the driver's block holds, the line the page writes under the box and the order two
+ * arrows take. Nothing here needs the letters to travel - the paragraph's edge, the mark's edge and
+ * the keys all follow the same stated direction.
+ */
+static void the_paragraph_the_page_turns_keeps_its_box_and_moves_its_ink(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    if (!reveal_reading()) {
+        CF_CHECK(false,
+                 "the chapter's line, box, switch and report can all be reached on the page");
+        end_session();
+        return;
+    }
+
+    bool found = false;
+    const cf_rect band = box_keyed("rtl-words", &found);
+    const cf_rect entry = box_keyed("rtl-entry", &found);
+    CF_CHECK(found && band.width > 100.0f && entry.width > 100.0f,
+             "the sentence and the box under it are both laid wide enough to have two edges");
+
+    const uint32_t bytes = host.rtl.length;
+    const uint32_t mark = host.rtl.caret;
+    CF_CHECK(bytes == 10u && mark == bytes,
+             "the chapter opens on a seeded value with its mark past the last byte");
+
+    const cf_command sentence = command_holding(rtl_words);
+    const cf_command value = command_holding(rtl_value);
+    CF_CHECK(sentence.text.chars != NULL, "the page paints the sentence as one run of one face");
+    CF_CHECK(value.text.chars != NULL && rect_inside(value.rect, entry),
+             "and the field's value inside the box the widget was given");
+    CF_CHECK(!sentence.rtl && !value.rtl,
+             "a paragraph the page has not turned yet carries no letter that travels to the left");
+    CF_CHECK(fabsf(sentence.rect.x - band.x) < 0.5f,
+             "the ink begins at the box's left edge while the page reads to the right");
+    /* The insets agree rather than the numbers matching: the box the field paints in carries the
+     * padding its family states, and which side of it the ink stands off is the claim. */
+    CF_CHECK(fabsf((value.rect.x - entry.x) -
+                   (entry.x + entry.width - (value.rect.x + value.rect.width))) > 1.0f,
+             "so the value stands at the near edge of its box rather than between the two");
+
+    CF_CHECK(
+        page_reads("the value holds 10 bytes with its mark at 10, and the paragraph runs to the "
+                   "right"),
+        "the line under the box states the buffer, the offset and the edge together");
+
+    /* Turn the reading. The press lands on the square by its key: the caption beside it belongs to
+     * the card rather than to the box. */
+    const cf_rect flip = box_keyed("rtl-flip", &found);
+    CF_CHECK(found && reaches_pointer(flip), "the box that turns the paragraph is in reach");
+    step(press_at(flip.x + flip.width / 2.0f, flip.y + flip.height / 2.0f));
+    step(release_at(flip.x + flip.width / 2.0f, flip.y + flip.height / 2.0f));
+
+    CF_CHECK(*rtl_page(session), "and a hand flipped the bit the page holds");
+
+    const cf_rect turned = box_keyed("rtl-words", &found);
+    CF_CHECK(fabsf(turned.x - band.x) < 0.01f && fabsf(turned.width - band.width) < 0.01f,
+             "the box the column laid did not move by a point");
+
+    const cf_command now = command_holding(rtl_words);
+    CF_CHECK(now.text.chars != NULL && fabsf(now.rect.width - sentence.rect.width) < 0.01f,
+             "the sentence is still one command, measured to the width it had");
+    CF_CHECK(!now.rtl,
+             "and its letters still travel to the right, inside a paragraph that does not");
+    CF_CHECK(fabsf(now.rect.x + now.rect.width - (turned.x + turned.width)) < 0.5f,
+             "while its ink ends at the box's right edge, which is where that paragraph begins");
+
+    const cf_command held = command_holding(rtl_value);
+    CF_CHECK(held.text.chars != NULL, "the turned page still paints the value as one command");
+    CF_CHECK(rect_inside(held.rect, entry), "and still inside the box the widget was given");
+    /* The box's own inset, read off the frame that ran before the turn: the theme gives the field
+     * the same padding on both sides, so an inset that matches across the turn is the ink standing
+     * off the edge the paragraph starts at rather than the edge it happens to be near. */
+    CF_CHECK(
+        fabsf((entry.x + entry.width - (held.rect.x + held.rect.width)) -
+              (value.rect.x - entry.x)) < 0.5f,
+        "and its inset from the edge the paragraph now starts at is the one it had from the edge "
+        "it used to");
+    CF_CHECK(held.rect.x > value.rect.x + 1.0f,
+             "while the ink itself crossed the box to the edge that turned");
+
+    CF_CHECK(host.rtl.length == bytes && host.rtl.caret == mark,
+             "while the buffer and the offset the caret stands at are untouched");
+    CF_CHECK(
+        page_reads("the value holds 10 bytes with its mark at 10, and the paragraph runs to the "
+                   "left"),
+        "and only the last reading in the line moved");
+
+    /* The keyboard goes in by the box's key: where a press would land is a story about the glyph,
+     * and this one is about which way the keys reach along the value. */
+    cf_focus_key(session, cf_ctx_key(session, "rtl-entry"));
+    run_frame(1.0f / 60.0f);
+    const cf_id box = cf_node_id(session, cf_slot_named(session, cf_ctx_key(session, "rtl-entry")));
+    CF_CHECK(cf_focused(session, box), "the keyboard stands on the box the page keyed");
+
+    /* The mark sits past the last byte, so the key naming the end of an RTL line has nowhere
+     * further to go and the one naming its start steps back along the buffer. */
+    step(key_down(CF_KEY_LEFT));
+    CF_CHECK(host.rtl.caret == mark,
+             "a key toward the end of the value asks for nothing it does not have");
+    step(key_down(CF_KEY_RIGHT));
+    CF_CHECK(
+        host.rtl.caret == mark - 1u,
+        "while the key naming the band's right side reaches back toward the start of the bytes");
+
+    /* And the erase key travels with its arrow rather than naming a side: the mark stands before
+     * the last byte, and the letter that goes is the one the reading says is behind it. */
+    step(key_down(CF_KEY_BACKSPACE));
+    CF_CHECK(
+        host.rtl.length == bytes - 1u && host.rtl.caret == bytes - 1u,
+        "backspace drops the letter ahead of the mark, which is the one a hand walking left has "
+        "been leaving behind");
+    CF_CHECK(host.rtl_chars[host.rtl.length - 1u] != '6',
+             "so what the buffer ends with now is not the letter that was there");
+
+    /* Turn it back and the same key reaches the other way along the same bytes. */
+    step(press_at(flip.x + flip.width / 2.0f, flip.y + flip.height / 2.0f));
+    step(release_at(flip.x + flip.width / 2.0f, flip.y + flip.height / 2.0f));
+    CF_CHECK(!*rtl_page(session), "the same press turns the reading back");
+
+    /* The press that turned the switch was aimed at a box that answers, so it took the keyboard
+     * with it; the arrows below are about the paragraph and go back in by the box's key. */
+    cf_focus_key(session, cf_ctx_key(session, "rtl-entry"));
+    run_frame(1.0f / 60.0f);
+    CF_CHECK(cf_focused(session, box), "the keyboard stands on the value's box again");
+
+    step(key_down(CF_KEY_LEFT));
+    CF_CHECK(host.rtl.caret == bytes - 2u,
+             "and with the paragraph reading to the right again, that key steps toward the start");
+
+    const cf_command back = command_holding(rtl_words);
+    CF_CHECK(back.text.chars != NULL && fabsf(back.rect.x - band.x) < 0.5f,
+             "the sentence is laid at the box's left edge again, with no byte of it rewritten");
+
+    end_session();
+}
+
 /* The page is declared from the block its driver handed the run: the faces it
  * measures with, the buffers its fields write into and the line a handler says
  * back all live there. A frame handed nothing instead states no page at all - a
@@ -3876,6 +4069,7 @@ int main(void) {
     CF_RUN(the_range_the_page_holds_moves_under_both_hands);
     CF_RUN(the_group_the_page_holds_is_one_answer_with_three_faces);
     CF_RUN(the_bar_the_page_holds_reports_the_work_and_answers_nobody);
+    CF_RUN(the_paragraph_the_page_turns_keeps_its_box_and_moves_its_ink);
     CF_RUN(a_page_handed_no_host_states_nothing);
 
     end_sessions();
