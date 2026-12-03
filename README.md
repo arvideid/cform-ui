@@ -64,7 +64,9 @@ The rest of the concepts map just as directly:
 | Layout → paint → composite | `cf_layout` → `cf_paint` → a `cf_backend` |
 
 What you *don't* get: no markup, no selectors, no cascade, no media queries. Styles are
-structs in C, which is what keeps the engine readable and the binary small.
+structs in C, which is what keeps the engine readable and the binary small. A thing the machine
+knows about — whether its person wants less motion — reaches the framework only when the host
+says so, at `cf_app_config` or `cf_set_reduce_motion`.
 
 ## Two habits to swap
 
@@ -188,7 +190,10 @@ that prints them and the machine they were printed on.
 - **Layout that is right, not approximately right.** Flexbox follows the
   [CSS specification](https://www.w3.org/TR/css-flexbox-1/) and is scored against
   [Yoga](https://github.com/facebook/yoga)'s own test cases rather than ours.
-- **Doing nothing cheaply.** A screen that hasn't changed skips the frame whole.
+- **Doing nothing cheaply.** A screen that hasn't changed skips the frame whole. The one thing
+  the engine moves by itself, the caret in the field holding the keyboard, asks a resting shell for
+  a wake at the end of each half-second rather than a frame every sixtieth — and a person who asked
+  for less motion gets a mark that stands lit and no wake at all.
 - **Staying readable.** C17, no templates, no generated code, one layer per directory.
 - **Going where C goes**, browser tabs included.
 
