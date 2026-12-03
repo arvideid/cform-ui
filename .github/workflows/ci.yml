@@ -42,6 +42,26 @@ jobs:
       - name: Layer graph
         run: python3 tools/check_includes.py
 
+      # What the README promises to someone who wants the layout engine alone: the
+      # library builds without SDL, and SDL's sources are the only thing this project
+      # downloads. Forbidden fetches make that an assertion rather than a hope - the
+      # configure has to succeed with the download machinery turned off, and the layer
+      # still has to compile, because `cf_layout` is the target that claims to link
+      # nothing else. The log is searched too: a FetchContent that ran anyway would
+      # still leave the tree configured, and only its output says so.
+      - name: A headless configure downloads nothing
+        run: |
+          rm -rf build-offline
+          cmake -S . -B build-offline -DCMAKE_BUILD_TYPE=Release \
+            -DCFORM_WITH_SDL_BACKEND=OFF -DCFORM_BUILD_TESTS=OFF \
+            -DFETCHCONTENT_FULLY_DISCONNECTED=ON 2>&1 | tee offline.log
+          cmake --build build-offline --target cf_layout
+          if grep -qiE 'downloading|cloning into|fetchcontent.*populate' offline.log; then
+            echo "a headless configure reached for the network"
+            exit 1
+          fi
+          echo "configured and built cf_layout with downloads refused"
+
       # One number, written down once. The header is read before project() runs,
       # so a build tree and a source tree cannot hold different versions - but a
       # CMakeLists that stopped asking the header for it would be invisible from
@@ -384,6 +404,35 @@ jobs:
               -o build-consumer-pc
             ./build-consumer-pc
           } 2>&1 | tee pkgconfig.log
+
+      # Found at the prefix it was installed to is the easy half. Whoever unpacks an
+      # archive somewhere else is the case the discovery files have to survive, and it
+      # is the one an install rule cannot see: a config file or a `.pc` that remembered
+      # the directory it was written in resolves to nothing after the move, and nothing
+      # short of moving the tree says so. Both routes are taken from the moved tree -
+      # the CMake floor resolves its own paths, and the pkg-config floor is the file
+      # that carries a prefix inside its text.
+      - name: Consume the package after it has been moved
+        run: |
+          {
+            mv "$GITHUB_WORKSPACE/stage" "$GITHUB_WORKSPACE/relocated"
+            cmake -S tests/consumer -B build-consumer-moved \
+              -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/relocated" \
+              -DCFORM_CONSUMER_VERSION="$CFORM_VERSION"
+            cmake --build build-consumer-moved
+            ./build-consumer-moved/consumer
+            pcfile="$(find "$GITHUB_WORKSPACE/relocated" -name cform.pc -print -quit)"
+            test -n "$pcfile" || {
+              echo "no cform.pc survived the move"
+              exit 1
+            }
+            cat "$pcfile"
+            export PKG_CONFIG_PATH="$(dirname "$pcfile")"
+            pkg-config --exists --print-errors "cform >= $CFORM_VERSION"
+            cc tests/consumer/main.c $(pkg-config --cflags --libs cform) \
+              -DCFORM_UI_VERSION_AT_COMPILE="\"$CFORM_VERSION\"" -o build-consumer-moved-pc
+            ./build-consumer-moved-pc
+          } 2>&1 | tee relocated.log
 
       # The same report as the build job's: a step that fails while reporting leaves
       # an exit code where the reason should be, so nothing in it may fail either.
