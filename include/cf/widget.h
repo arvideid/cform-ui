@@ -219,6 +219,11 @@ cf_node cf_image(cf_ctx *ctx, const char *name, const cf_image_content *content)
  * room left" watches this number instead of a caret that stopped moving. A build
  * that writes the bytes itself leaves it alone - it is the field's refusals, not the
  * buffer's history.
+ *
+ * `direction` is which way the value's letters travel. It moves the caret's steps and the edge the
+ * rows begin from; it does not touch the bytes or the offsets, so a build that reads the value back
+ * sees the sentence in the order it was written in either way. CF_TEXT_LTR (the zero value) is the
+ * field this API shipped with.
  */
 typedef struct cf_text_edit {
     char *chars;
@@ -227,6 +232,7 @@ typedef struct cf_text_edit {
     uint32_t caret;
     uint32_t mark;
     uint32_t refusals;
+    cf_text_direction direction;
 } cf_text_edit;
 
 /*

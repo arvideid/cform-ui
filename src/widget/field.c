@@ -375,7 +375,8 @@ static cf_text_content content_of(const field_data *field) {
                                                 .text = {text->chars, text->length},
                                                 .caret = {.present = true, .value = text->caret},
                                                 .mark = {.present = true, .value = text->mark},
-                                                .nowrap = field->mode == CF_FIELD_SINGLE};
+                                                .nowrap = field->mode == CF_FIELD_SINGLE,
+                                                .direction = text->direction};
 
     if (field->marked.length == 0u) {
         return content;
@@ -802,6 +803,17 @@ static bool walk_of(const cf_ctx *ctx, const field_data *field, uint32_t slot, f
 }
 
 /*
+ * Where a row's ink begins inside the box, as an offset from the box's own content corner: the
+ * slide the caret demanded and the edge the paragraph travels from. The paint reads the same pair
+ * for the same row, which is what lets a click land on the glyph a person aimed at rather than on
+ * its mirror in the row.
+ */
+static cf_point row_origin(const field_walk *walk, cf_point slide, uint32_t row) {
+    return cf_text_place(&walk->content, slide, (cf_size){walk->wrap, walk->visible},
+                         row < walk->rows ? walk->lines[row].width : 0.0f);
+}
+
+/*
  * One arrow between the rows: the caret keeps the distance it had travelled across the row
  * it stands on, which is the same question a click answers in reverse and the reason a
  * walk down a column of words lands under the word the eye was reading rather than at the
@@ -851,17 +863,22 @@ static cf_rect run_offset(const field_data *field, uint32_t slot) {
     const uint32_t across = field->marked.from + field->marked.length;
     const uint32_t row = cf_text_line_of(&walk.content, walk.lines, walk.rows, across);
     const cf_text_line *line = &walk.lines[row];
+    const cf_point at = row_origin(&walk, slide, row);
     /* The row's own first byte, read off the bytes the row points into: a run a narrow box
      * broke across rows is placed on the row its end sits, and what that row shows of the run
      * begins where the row begins. */
     const uint32_t start = (uint32_t)(line->text.chars - walk.content.text.chars);
-    const float left = cf_text_caret_x(&walk.content, line,
+    const float here = cf_text_caret_x(&walk.content, line,
                                        field->marked.from > start ? field->marked.from : start);
-    const float right = cf_text_caret_x(&walk.content, line, across);
+    const float there = cf_text_caret_x(&walk.content, line, across);
+    /* The pair bound whatever interval they span: letters that travel the other way stand between
+     * the two offsets backwards, and a candidate window belongs beside the whole of them. */
+    const float left = here < there ? here : there;
+    const float right = here < there ? there : here;
 
-    return (cf_rect){walk.origin.x - walk.box.x - slide.x + left,
-                     walk.origin.y - walk.box.y - slide.y + (float)row * walk.line_height,
-                     right > left ? right - left : 0.0f, walk.line_height};
+    return (cf_rect){walk.origin.x - walk.box.x + at.x + left,
+                     walk.origin.y - walk.box.y + at.y + (float)row * walk.line_height,
+                     right - left, walk.line_height};
 }
 
 /*
@@ -940,6 +957,20 @@ static void mark_run(field_data *field, uint32_t slot, cf_string run) {
                         cf_node_id(ctx, slot), run_offset(field, slot));
 }
 
+/*
+ * Whether a key reaches toward the start of the bytes. An arrow names a side of the band and the
+ * paragraph says which way its letters run along it, so in a field that travels to the left the key
+ * pointing left steps toward the end of the value. Backspace and delete travel with their arrow -
+ * they are the keys that reach behind the caret rather than ones that erase a named side, which is
+ * why a person who has been stepping back gets the letter they stepped away from. A caret standing
+ * inside an embedded stretch that runs the other way still steps along the bytes, the order the
+ * value was written in: the paragraph's direction is the build's word, not a reading of the
+ * letters.
+ */
+static bool toward_start(const cf_text_edit *text, bool toward_left) {
+    return text->direction == CF_TEXT_RTL ? !toward_left : toward_left;
+}
+
 static void field_key(cf_event *event, void *user_data) {
     field_data *field = user_data;
     cf_text_edit *text = field->text;
@@ -1012,7 +1043,7 @@ static void field_key(cf_event *event, void *user_data) {
     switch ((cf_key)event->key) {
     case CF_KEY_LEFT:
     case CF_KEY_RIGHT: {
-        const bool back = event->key == (uint32_t)CF_KEY_LEFT;
+        const bool back = toward_start(text, event->key == (uint32_t)CF_KEY_LEFT);
 
         /* Nothing held, an arrow collapses a selection to the end it points at
          * rather than stepping away from where the caret already stands. The
@@ -1048,14 +1079,22 @@ static void field_key(cf_event *event, void *user_data) {
     case CF_KEY_BACKSPACE:
         if (sel_from(text) != sel_to(text)) {
             cut(field, sel_from(text), sel_to(text));
-        } else if (text->caret > 0u) {
-            cut(field, back_cluster(text, text->caret), text->caret);
+        } else if (toward_start(text, true)) {
+            if (text->caret > 0u) {
+                cut(field, back_cluster(text, text->caret), text->caret);
+            }
+        } else if (text->caret < text->length) {
+            cut(field, text->caret, forward_cluster(text, text->caret));
         }
         break;
 
     case CF_KEY_DELETE:
         if (sel_from(text) != sel_to(text)) {
             cut(field, sel_from(text), sel_to(text));
+        } else if (toward_start(text, false)) {
+            if (text->caret > 0u) {
+                cut(field, back_cluster(text, text->caret), text->caret);
+            }
         } else if (text->caret < text->length) {
             cut(field, text->caret, forward_cluster(text, text->caret));
         }
@@ -1138,7 +1177,9 @@ static bool offset_at(const cf_ctx *ctx, const field_data *field, uint32_t slot,
         row = walk.rows - 1u; /* below the last row the walk laid */
     }
 
-    *out = cf_text_offset_at(&walk.content, &walk.lines[row], where.x - (walk.origin.x - slide.x));
+    const cf_point at = row_origin(&walk, slide, row);
+
+    *out = cf_text_offset_at(&walk.content, &walk.lines[row], where.x - (walk.origin.x + at.x));
     return true;
 }
 
