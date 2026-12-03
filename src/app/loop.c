@@ -117,6 +117,10 @@ void cf_app_run(const cf_app_config *config) {
     bool told_candidates = false;
     cf_rect asked_candidates = {0.0f, 0.0f, 0.0f, 0.0f};
     cf_size offer = {0.0f, 0.0f};
+    /* Whether the page's own deadline has run out, which is the one thing that makes a
+     * frame with no event in it worth building. Set when a wait sleeps past the interval
+     * the last build asked for and cleared by the build that reads it. */
+    bool due = false;
     struct timespec last;
     timespec_get(&last, TIME_UTC);
 
@@ -160,13 +164,34 @@ void cf_app_run(const cf_app_config *config) {
          * another. The ask is the door a build steps through when its own state
          * is what is moving - a tween it runs, content that landed - and it is
          * re-asked every frame the motion lasts, so a page at rest still costs
-         * one present and no build. */
-        if (painted && !woke && !cf_frame_requested(&ctx) && now.width == offer.width &&
+         * one present and no build.
+         *
+         * A page whose state moves on a clock it can state - a caret, a ticker -
+         * asks to be looked at in so many seconds instead, and this is where that
+         * ask is spent: the frame is shown again, the wait is taken, and only a
+         * wait that ran the whole interval makes the next turn a build. A shell
+         * with no wait to take keeps the turn it always had, presenting each time
+         * its backend's queue says it is dry. */
+        if (painted && !woke && !cf_frame_requested(&ctx) && !due && now.width == offer.width &&
             now.height == offer.height) {
             config->backend.present(config->backend.user_data);
+
+            if (config->backend.wait != NULL) {
+                const cf_opt_seconds ask = cf_frame_deadline(&ctx);
+                /* The wait is taken whether the page named a length or not - a shell that
+                 * only slept when it was told to would be the busy-spin this door exists to
+                 * end. A wait that came back with no event in it is the interval having run
+                 * out, which is the page's own word for "look again now"; a page that named
+                 * no interval is owed no frame for a wake it never asked for. */
+                const bool took_event =
+                    config->backend.wait(config->backend.user_data, ask.present ? ask.value : 0.0f);
+                due = ask.present && !took_event;
+            }
+
             continue;
         }
 
+        due = false;
         offer = now;
         cf_command_list list = {0};
         struct timespec started;

@@ -60,6 +60,32 @@ bool cf_frame_requested(const cf_ctx *ctx) {
     return ctx != NULL && ctx->frame_requested;
 }
 
+void cf_request_frame_after(cf_ctx *ctx, float seconds) {
+    /* NaN, a negative and zero all ask for nothing: a deadline a shell cannot sit out
+     * is a wake with nothing to say, and the build that meant "soon" has the frame ask
+     * for that. The test is written against seconds so a NaN fails it rather than
+     * comparing its way past a `seconds < 0` guard. */
+    if (ctx == NULL || !(seconds > 0.0f)) {
+        return;
+    }
+
+    /* The shortest ask wins, so one ticking row on a page cannot hold the whole shell
+     * out to the interval of the slowest. */
+    if (ctx->frame_deadline <= 0.0f || seconds < ctx->frame_deadline) {
+        ctx->frame_deadline = seconds;
+    }
+}
+
+cf_opt_seconds cf_frame_deadline(const cf_ctx *ctx) {
+    /* The tag is made here rather than kept beside the number: a shortest ask can only
+     * ever be positive, so the one length no ask reaches is the one that means none. */
+    if (ctx == NULL || !(ctx->frame_deadline > 0.0f)) {
+        return (cf_opt_seconds){0};
+    }
+
+    return (cf_opt_seconds){.present = true, .value = ctx->frame_deadline};
+}
+
 void cf_request_quit(cf_ctx *ctx) {
     if (ctx == NULL) {
         return;

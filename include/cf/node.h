@@ -222,6 +222,13 @@ typedef struct cf_ctx {
      * one frame: the begin of the next clears them. */
     float frame_seconds;
     bool frame_requested;
+    /* The soonest a build wants to be looked at again, in seconds from the frame that
+     * asked - the shortest of every ask made during it, since the page that needs
+     * waking first is the page a late wake would show stale. A frame that named no
+     * length leaves it at zero, which is the state no nameable ask can reach, and
+     * cf_frame_deadline is the tagged read of it. The next begin clears it, the way
+     * the frame ask is cleared. */
+    float frame_deadline;
     /* Asked for by a build that wants the run over. Unlike the frame ask, which
      * the next begin wipes, this one stands: a page that has asked to close has
      * not un-asked by the frame after, and a host that reads it late must not
@@ -457,6 +464,26 @@ void cf_request_frame(cf_ctx *ctx);
 
 /* Whether this frame's build asked for the one after it. */
 bool cf_frame_requested(const cf_ctx *ctx);
+
+/*
+ * Asks the shell to look again in about `seconds`, rather than at the next turn:
+ * the caret that blinks once a second, the countdown that ticks, the row that lands
+ * at a known time. A page that asks nothing else keeps its frame count to the number
+ * of ticks it actually has, where cf_request_frame would have it rebuild at whatever
+ * rate the shell wakes.
+ *
+ * The interval is counted from the frame that asked, so a build that keeps asking
+ * every frame walks the deadline forward rather than resetting it. The shortest ask
+ * in a frame wins, and a build that wants both doors asks once: a continuous ask
+ * leaves the shell no sleep to take. Zero, a negative and a number that is not a
+ * number at all ask for nothing, which is what cf_request_frame is for.
+ */
+void cf_request_frame_after(cf_ctx *ctx, float seconds);
+
+/* When a resting shell should build again: the shortest ask this frame made, and no ask at
+ * all when the frame named none - the answer that leaves the length of the wait to the
+ * platform rather than the page. */
+cf_opt_seconds cf_frame_deadline(const cf_ctx *ctx);
 
 /*
  * Asks the shell running this context to stop: the button that means "quit" has

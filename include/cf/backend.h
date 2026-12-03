@@ -24,8 +24,12 @@
  *
  * 12 added the candidate box: where an input method should stand its answers while a
  * run is being decided, which a device with no input method can leave unanswered.
+ *
+ * 13 added the wait: how long a shell at rest may sleep before it looks again, which an
+ * output that cannot sleep - a recorder, a host that owns its own waiting - leaves
+ * unanswered and goes on asking poll_event every turn.
  */
-#define CF_BACKEND_ABI_VERSION 12u
+#define CF_BACKEND_ABI_VERSION 13u
 
 typedef struct cf_backend {
     uint32_t abi_version;
@@ -119,6 +123,21 @@ typedef struct cf_backend {
      * that places its own window - leaves the slot NULL and is no worse for it.
      */
     void (*set_candidate_rect)(void *user_data, cf_rect rect);
+    /*
+     * Sleeps until an event is pending or `seconds` have passed, and answers whether an
+     * event is what woke it. The caller then reads the queue through `poll_event` as
+     * often as it likes: nothing is taken here, so a wait cannot lose an event to a
+     * translation it does not know about.
+     *
+     * `seconds` is the page's ask, not a promise: a backend may wake on an event, or
+     * sooner than asked when it bounds its own sleeps, and answering false then costs the
+     * page one look it did not strictly need rather than a frame it missed. When the
+     * caller states no ask at all - zero - the wait is the backend's own bound, short
+     * enough that a lost wake costs a stutter rather than a stuck frame. A host that has
+     * no way to sleep leaves this NULL and its caller keeps the turn it has always run,
+     * asking poll_event and presenting again.
+     */
+    bool (*wait)(void *user_data, float seconds);
 } cf_backend;
 
 /*
@@ -144,7 +163,11 @@ typedef struct cf_backend {
  * answer" from "someone read the frame's answer", and it keeps the last
  * text-input ask for the same reason. It keeps the last candidate box too, where a
  * zero-extent rect is the answer that says the page stopped deciding - the state the
- * recorder starts in, and the one a test reads after the run takes the field away.
+ * recorder starts in, and the one a test reads after the run takes the field away. It
+ * keeps the waits too, since a run that never slept and a run that slept a second are the
+ * same page to look at and a different load to measure: `waits` counts the asks and
+ * `waited` the interval of the last one. The wait itself answers false at once, because a
+ * test that blocked on a clock could not say what it had run.
  */
 typedef struct cf_recorder {
     cf_arena *arena;
@@ -157,6 +180,9 @@ typedef struct cf_recorder {
     bool text_input;
     /* Where the shell last asked this device to stand an input method's answers. */
     cf_rect candidate;
+    /* How often a resting shell asked to be woken, and what it asked to wait for. */
+    uint32_t waits;
+    float waited;
 } cf_recorder;
 
 /* A backend that records instead of draws. A NULL recorder submits nothing. */

@@ -139,6 +139,16 @@ typedef struct cf_opt_u32 {
 } cf_opt_u32;
 
 /*
+ * An interval a caller may decline to state. A page that asked the shell to look again in
+ * so many seconds and a page that asked nothing are two answers a shell acts on
+ * differently, so the ask carries its own tag rather than a length that stands in for one.
+ */
+typedef struct cf_opt_seconds {
+    bool present;
+    float value;
+} cf_opt_seconds;
+
+/*
  * Borrowed text. The chars are not guaranteed null-terminated, which is what
  * lets a substring of a larger buffer be a key without copying it first.
  * Nothing stores a cf_string as a key: interning copies the bytes (see base.h).

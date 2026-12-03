@@ -21,6 +21,16 @@
 #define IDLE_WAIT_MS 16
 
 /*
+ * The longest sleep taken on a page's word. A wait that runs to its own end is a promise
+ * about an event queue, not about a clock: a wake the platform loses would leave the page
+ * unread for as long as it had asked to be left alone, and a second is the most a person
+ * can be shown a stale frame before the next one arrives on its own. A page woken before
+ * its ask is built once, asks again for what is left, and so loses a frame to the bound
+ * rather than losing the minutes it might otherwise have slept.
+ */
+#define WAIT_CEILING_MS 1000
+
+/*
  * One entry per shape cf_cursor names. The count is written here rather than read
  * off the enum because the array is what a stale shape would run past, and the
  * bound in sdl_set_cursor is what keeps it inside; the assert below is what keeps
@@ -689,6 +699,30 @@ static bool sdl_poll(void *user_data, cf_event *out) {
 }
 
 /*
+ * The wait a resting shell asked for. Nothing is taken from the queue here: the event that
+ * wakes this call is still there for the poll above to translate, which is what lets a
+ * backend sleep without knowing anything about the events it is sleeping through.
+ */
+static bool sdl_wait(void *user_data, float seconds) {
+    const sdl_state *state = user_data;
+
+    if (state == NULL) {
+        return false;
+    }
+
+    /* No ask at all, or one shorter than a millisecond, is this backend's own bound:
+     * the shell had nothing in mind, and the number that keeps a lost wake cheap is
+     * already the one the poll waits on. */
+    const int requested = seconds >= 0.001f ? (int)(seconds * 1000.0f) : IDLE_WAIT_MS;
+    const int took =
+        SDL_WaitEventTimeout(NULL, requested > WAIT_CEILING_MS ? WAIT_CEILING_MS : requested);
+
+    /* One for an event, zero for a wait that ran out, negative for an error - and an
+     * error is not an event, whatever else the caller may make of it. */
+    return took > 0;
+}
+
+/*
  * The shape the frame asked for, put under the pointer. Both halves are
  * answers the desk may refuse: a driver with no cursor makes none, and one that
  * cannot show the shape keeps the one it has. Nothing logs either refusal, for
@@ -925,5 +959,6 @@ cf_backend cf_backend_sdl(const cf_sdl_config *config) {
                         .set_cursor = sdl_set_cursor,
                         .set_text_input = sdl_set_text_input,
                         .set_candidate_rect = sdl_set_candidate_rect,
+                        .wait = sdl_wait,
                         .destroy = sdl_destroy};
 }

@@ -125,6 +125,24 @@ static void record_set_candidate_rect(void *user_data, cf_rect rect) {
     recorder->candidate = rect;
 }
 
+/*
+ * How long a resting shell was willing to wait, kept rather than slept. A headless run has
+ * no clock worth blocking on - a test would finish at the speed of the timer rather than the
+ * speed of the page - so the answer is "nothing arrived" at once, and what the shell asked
+ * for is the part a test can read back.
+ */
+static bool record_wait(void *user_data, float seconds) {
+    cf_recorder *recorder = user_data;
+
+    if (recorder == NULL) {
+        return false;
+    }
+
+    recorder->waits++;
+    recorder->waited = seconds;
+    return false;
+}
+
 cf_backend cf_backend_recorder(cf_recorder *recorder) {
     return (cf_backend){.abi_version = CF_BACKEND_ABI_VERSION,
                         .size = sizeof(cf_backend),
@@ -133,5 +151,6 @@ cf_backend cf_backend_recorder(cf_recorder *recorder) {
                         .present = record_present,
                         .set_cursor = record_set_cursor,
                         .set_text_input = record_set_text_input,
-                        .set_candidate_rect = record_set_candidate_rect};
+                        .set_candidate_rect = record_set_candidate_rect,
+                        .wait = record_wait};
 }
