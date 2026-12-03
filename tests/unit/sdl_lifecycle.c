@@ -1,3 +1,5 @@
+#include <SDL3_ttf/SDL_ttf.h>
+
 #include "cf/backend.h"
 #include "cform_test.h"
 
@@ -30,7 +32,10 @@
  * A drawn word is the third thing a device has to take without losing its next frame: a run with
  * bytes, a run that carries only the sign a fallback font closes a capped line with, and a run with
  * neither. Which of those stand under each other on screen is a person's call in the gallery window
- * - what a headless run can say is that none of them costs the device its renderer.
+ * - what a headless run can say is that none of them costs the device its renderer. A run that
+ * travels to the left is the fourth, and it borrows the face it draws with: the order belongs to
+ * the command, so the case reads the direction back off the handle to be sure it was handed over
+ * and given back.
  */
 
 /* A shape cf_cursor does not name: what a host built against a wider list would
@@ -254,6 +259,62 @@ static void a_run_of_text_never_loses_the_next_frame(const cf_backend *backend) 
     backend->release_texture(backend->user_data, live);
 }
 
+/*
+ * The order a run travels in belongs to the run and not to the face, so the adapter takes it for
+ * the length of a rasterization and hands it back. A face that came back still pointing left would
+ * draw every later command through the same handle the wrong way round, and a library built
+ * without shaping refuses the ask outright - which is the other half of what a headless run can
+ * say: neither answer costs the device a complaint or the frame after it.
+ */
+static void an_rtl_run_hands_the_face_back_as_it_was_found(const cf_backend *backend) {
+    FILE *probe = fopen(CFORM_FONT_PATH, "rb");
+
+    if (probe == NULL) {
+        printf("      skipped: no font at " CFORM_FONT_PATH "\n");
+        return;
+    }
+    fclose(probe);
+
+    cf_font font = cf_font_sdl(CFORM_FONT_PATH, 16.0f);
+
+    if (font.ops == NULL) {
+        printf("      skipped: no font this backend can open\n");
+        return;
+    }
+
+    /* Three Arabic letters, two bytes each. */
+    static const char word[] = "\xd9\x85\xd8\xb1\xd8\xad";
+    TTF_Font *const face = (TTF_Font *)font.handle;
+    const TTF_Direction found = TTF_GetFontDirection(face);
+    cf_command commands[2u] = {0};
+
+    for (uint32_t at = 0u; at < 2u; ++at) {
+        commands[at].kind = CF_COMMAND_TEXT;
+        commands[at].rect = (cf_rect){0.0f, 0.0f, 40.0f, 16.0f};
+        commands[at].font = font;
+    }
+
+    commands[0u].text = (cf_string){word, 6u};
+    commands[0u].rtl = true;
+    commands[1u].text = (cf_string){"run", 3u};
+
+    backend_words = 0u;
+    cf_log_install(count_backend_words, NULL);
+    backend->submit(backend->user_data, commands, 2u);
+    backend->present(backend->user_data);
+    cf_log_install(NULL, NULL);
+
+    CF_CHECK(backend_words == 0u, "the right-to-left run draws without a word");
+    CF_CHECK(TTF_GetFontDirection(face) == found, "and the face keeps the order it was found in");
+
+    const uint32_t live = upload(backend);
+    CF_CHECK(live != 0u, "the frame after the RTL run still uploads");
+    draw_texture(backend, live);
+    backend->release_texture(backend->user_data, live);
+
+    cf_font_sdl_close(&font);
+}
+
 /* Every ask that names nothing the backend holds: a host should not have to know
  * which of these it is, and none of them may reach a texture to destroy. */
 static void a_release_naming_nothing_changes_nothing(cf_backend *backend) {
@@ -337,6 +398,7 @@ int main(void) {
     asking_for_a_shape_survives_a_desk_that_has_none(&backend);
     the_keyboard_takes_both_asks(&backend);
     a_run_of_text_never_loses_the_next_frame(&backend);
+    an_rtl_run_hands_the_face_back_as_it_was_found(&backend);
 
     /* Last, because nothing may be submitted through a destroyed backend: what a
      * teardown that skips this leaves behind is bytes the host has no way to reach

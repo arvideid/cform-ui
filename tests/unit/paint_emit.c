@@ -1103,6 +1103,101 @@ static void a_caret_past_the_edge_slides_the_line_and_is_cut_at_it(void) {
     CF_NEAR(list.commands[1].rect.width, 1.0f);
 }
 
+/*
+ * A line the paragraph travels to the left is laid from the band's right edge, and each stretch
+ * carries the sign the walk resolved for it: the rect says where a stretch stands, the flag says
+ * which way the letters inside it go. The bytes stay in the order they were written, so a renderer
+ * that draws run by run needs nothing else to place them.
+ */
+static void an_rtl_line_paints_its_stretches_from_the_right_edge(void) {
+    /* "مر" then "12": the word travels left, the digits turn back out of it. */
+    static const char bytes[] = "\xd9\x85\xd8\xb1"
+                                "12";
+    static const cf_text_content value = {.stack = {.fonts = mono_stack, .count = 1u},
+                                          .text = {bytes, (uint32_t)(sizeof bytes - 1u)},
+                                          .direction = CF_TEXT_RTL};
+    fixture f;
+
+    begin(&f);
+    f.styles[0] = cf_style_default();
+    f.styles[0].color = (cf_opt_color){.present = true, .value = (cf_color){10u, 10u, 10u, 255u}};
+    f.measures[0] = cf_text_measure;
+    f.measure_data[0] = (void *)&value;
+    f.node_count = 1u;
+    f.rects[0] = box_at(10.0f, 10.0f, 100.0f, 30.0f);
+
+    cf_command_list list = {0};
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+
+    CF_CHECK(list.count == 2u, "two stretches, two commands");
+    CF_NEAR(list.commands[0].rect.x, 70.0f); /* the ink ends at the band's right edge, at 110 */
+    CF_NEAR(list.commands[0].rect.width, 20.0f);
+    CF_CHECK(list.commands[0].text.chars[0] == '1' && list.commands[0].text.length == 2u,
+             "the digits come first, the way a reader meets them");
+    CF_CHECK(list.commands[0].rtl == false, "and read their own way");
+    CF_NEAR(list.commands[1].rect.x, 90.0f);
+    CF_NEAR(list.commands[1].rect.width, 20.0f);
+    CF_CHECK(list.commands[1].rtl, "the word holds the right edge");
+    CF_NEAR(list.commands[1].rect.x + list.commands[1].rect.width, 110.0f);
+}
+
+/*
+ * The marks an editor states read the same geometry the glyphs do. Two offsets that fall on either
+ * side of a direction change are the caret distances the walk answers, in whichever order they came
+ * - so a band over a run of digits inside an Arabic value covers the digits rather than nothing.
+ */
+static void a_mark_on_an_rtl_line_lands_where_the_letters_stand(void) {
+    static const char bytes[] = "\xd9\x85\xd8\xb1"
+                                "12";
+    cf_text_content value = {.stack = {.fonts = mono_stack, .count = 1u},
+                             .text = {bytes, (uint32_t)(sizeof bytes - 1u)},
+                             .direction = CF_TEXT_RTL};
+    fixture f;
+
+    begin(&f);
+    f.styles[0] = cf_style_default();
+    f.styles[0].color = (cf_opt_color){.present = true, .value = (cf_color){10u, 10u, 10u, 255u}};
+    f.styles[0].selection =
+        (cf_opt_color){.present = true, .value = (cf_color){200u, 200u, 200u, 255u}};
+    f.styles[0].clips_content = true;
+    f.measures[0] = cf_text_measure;
+    f.node_count = 1u;
+    f.rects[0] = box_at(10.0f, 10.0f, 100.0f, 30.0f);
+
+    /* The digits, as the editor's own pair: mark at the word's end, caret past them. */
+    value.caret = (cf_opt_u32){.present = true, .value = 6u};
+    value.mark = (cf_opt_u32){.present = true, .value = 4u};
+    f.measure_data[0] = (void *)&value;
+
+    cf_command_list list = {0};
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+
+    CF_CHECK(list.count == 3u, "the band goes down under the two stretches");
+    CF_CHECK(list.commands[0].kind == CF_COMMAND_FILL, "a selection is a fill");
+    CF_NEAR(list.commands[0].rect.x, 70.0f);
+    CF_NEAR(list.commands[0].rect.width, 20.0f); /* the digits, though the caret came after them */
+
+    /* Between the two stretches, on the edge they share. */
+    value.mark = (cf_opt_u32){.present = false, .value = 0u};
+    value.caret = (cf_opt_u32){.present = true, .value = 4u};
+    f.styles[0].selection.present = false;
+    f.styles[0].caret = (cf_opt_color){.present = true, .value = (cf_color){23u, 23u, 23u, 255u}};
+    list.count = 0u;
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+
+    CF_CHECK(list.count == 3u, "two stretches and the caret in the row");
+    CF_NEAR(list.commands[2].rect.x, 90.0f);
+    CF_NEAR(list.commands[2].rect.width, 1.0f);
+
+    /* The paragraph's own start is the band's right edge, where a cut would erase the caret - so
+     * the column is pulled inside, the rule the trailing edge already applies to an LTR row. */
+    value.caret = (cf_opt_u32){.present = true, .value = 0u};
+    list.count = 0u;
+    paint(&f, box_at(0.0f, 0.0f, 200.0f, 200.0f), &list);
+
+    CF_NEAR(list.commands[2].rect.x, 109.0f);
+}
+
 int main(void) {
     printf("paint emit\n");
     CF_CHECK(cf_arena_init(&scratch, 65536u), "paint needs scratch");
@@ -1142,6 +1237,8 @@ int main(void) {
     CF_RUN(a_range_across_lines_bands_every_one_it_touches);
     CF_RUN(a_marked_run_is_ruled_under_the_rows_it_touches);
     CF_RUN(a_caret_past_the_edge_slides_the_line_and_is_cut_at_it);
+    CF_RUN(an_rtl_line_paints_its_stretches_from_the_right_edge);
+    CF_RUN(a_mark_on_an_rtl_line_lands_where_the_letters_stand);
 
     cf_arena_free(&scratch);
     return CF_REPORT();

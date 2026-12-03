@@ -604,6 +604,263 @@ static void a_line_this_content_never_laid_opens_no_run(void) {
     CF_CHECK(sink.count == 0u, "a walk with no visitor is asked nothing");
 }
 
+/* The widths a line's runs add up to, and the last run the walk handed over - the pair a line
+ * with more stretches than the run table holds has to keep honest about. */
+typedef struct tile_sink {
+    float total;
+    uint32_t count;
+    cf_text_run last;
+} tile_sink;
+
+static void add_run(void *user_data, const cf_text_run *run) {
+    tile_sink *sink = user_data;
+
+    sink->count++;
+    sink->total += run->width;
+    sink->last = *run;
+}
+
+/*
+ * A paragraph that travels to the left keeps its own order: the bytes lie along the line in the
+ * order they were written, and the only thing the direction changes is which edge the ink and the
+ * carets begin from.
+ */
+static void an_rtl_line_begins_at_the_right_edge(void) {
+    /* "مرح": three Arabic letters, two bytes each. */
+    cf_text_content content = content_of(cf_string_of("\xd9\x85\xd8\xb1\xd8\xad"));
+    content.direction = CF_TEXT_RTL;
+    cf_text_line lines[4u];
+    run_sink sink = {0};
+
+    CF_CHECK(cf_text_lines(&content, 100.0f, lines, 4u) == 1u, "the word lies on one line");
+    CF_NEAR(lines[0].width, 30.0f);
+
+    cf_text_each_run(&content, &lines[0], collect_runs, &sink);
+
+    CF_CHECK(sink.count == 1u, "one script, one stretch");
+    CF_CHECK(sink.runs[0].rtl, "and the stretch says it travels to the left");
+    CF_NEAR(sink.runs[0].x, 0.0f);
+    CF_NEAR(sink.runs[0].width, 30.0f);
+
+    /* The first letter stands at the right, so the caret before it is past the last one's. */
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 0u), 30.0f);
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 2u), 20.0f);
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 4u), 10.0f);
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 6u), 0.0f);
+    /* An offset past the bytes is clamped to the end of the line, which an RTL line ends at. */
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 99u), 0.0f);
+
+    CF_CHECK(cf_text_offset_at(&content, &lines[0], 25.0f) == 2u,
+             "the far half of the first letter is still before it");
+    CF_CHECK(cf_text_offset_at(&content, &lines[0], 10.0f) == 4u,
+             "and the near half of the last letter is after it");
+    CF_CHECK(cf_text_offset_at(&content, &lines[0], 40.0f) == 0u,
+             "a click past the right edge lands before the word");
+    CF_CHECK(cf_text_offset_at(&content, &lines[0], -5.0f) == 6u,
+             "and one past the left lands after it");
+}
+
+/*
+ * Where two stretches meet, the caret sits on the edge they share rather than on whichever run
+ * happens to hold the offset. The old rule - the first run whose range contains the offset -
+ * traded the two carets beside a Latin letter inside an RTL line, so an arrow step moved the bar
+ * back over the word it had just left.
+ */
+static void carets_keep_the_reading_order_across_a_level_edge(void) {
+    /* "אב" then a Latin "c": the letters travel left, the letter travels right. The Hebrew
+     * closes the literal it ends, or its last byte would swallow the following letter. */
+    cf_text_content content = content_of(cf_string_of("\xd7\xa0\xd7\x91"
+                                                      "c"));
+    content.direction = CF_TEXT_RTL;
+    cf_text_line lines[4u];
+    run_sink sink = {0};
+
+    CF_CHECK(cf_text_lines(&content, 100.0f, lines, 4u) == 1u, "the whole value lies on one line");
+
+    cf_text_each_run(&content, &lines[0], collect_runs, &sink);
+
+    CF_CHECK(sink.count == 2u, "the Latin letter turns out of the stretch it sits in");
+    CF_NEAR(sink.runs[0].x, 0.0f);
+    CF_NEAR(sink.runs[0].width, 10.0f);
+    CF_CHECK(sink.runs[0].rtl == false, "and it comes to the line's left edge");
+    CF_NEAR(sink.runs[1].x, 10.0f);
+    CF_NEAR(sink.runs[1].width, 20.0f);
+    CF_CHECK(sink.runs[1].rtl, "the Hebrew keeps the right");
+
+    /* A reader meets the letters right to left, so every step forward moves the caret left. */
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 0u), 30.0f);
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 2u), 20.0f);
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 4u), 10.0f);
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 5u), 0.0f);
+
+    /* The boundary is one number, and it is the edge the left-hand stretch ends at. */
+    CF_NEAR(cf_text_caret_x(&content, &lines[0], 4u), sink.runs[0].x + sink.runs[0].width);
+    CF_CHECK(cf_text_offset_at(&content, &lines[0], 15.0f) == 4u,
+             "a click between the two lands on the edge between them");
+    /* The edge itself belongs to the stretch on its right, which is the choice the header states
+     * and the offset the left-hand stretch would have named there is the one past the last byte. */
+    CF_CHECK(cf_text_offset_at(&content, &lines[0], sink.runs[1].x) == 4u,
+             "a click on the shared edge answers the byte the right-hand stretch carries there");
+}
+
+/*
+ * Digits and Latin inside a right-to-left sentence are turned out of the sentence and back
+ * (UAX #9 L2 run twice), which is what keeps a phone number readable in an Arabic label. In a
+ * left-to-right paragraph the same bytes need no second turn, so nothing swaps.
+ */
+static void a_number_inside_an_arabic_sentence_keeps_its_own_order(void) {
+    /* "مر12": two Arabic letters, then two digits. */
+    cf_string value = cf_string_of("\xd9\x85\xd8\xb1"
+                                   "12");
+    cf_text_content rtl = content_of(value);
+    cf_text_line lines[4u];
+    run_sink arabic = {0};
+
+    rtl.direction = CF_TEXT_RTL;
+    CF_CHECK(cf_text_lines(&rtl, 100.0f, lines, 4u) == 1u, "one line either way");
+
+    cf_text_each_run(&rtl, &lines[0], collect_runs, &arabic);
+
+    CF_CHECK(arabic.count == 2u, "the digits turn out of the word");
+    CF_NEAR(arabic.runs[0].x, 0.0f);
+    CF_NEAR(arabic.runs[0].width, 20.0f);
+    CF_CHECK(arabic.runs[0].rtl == false, "and read left to right at the line's left edge");
+    CF_NEAR(arabic.runs[1].x, 20.0f);
+    CF_CHECK(arabic.runs[1].rtl, "the word holds the right");
+    /* Between the two stretches, the edge they share rather than either one's own end. */
+    CF_NEAR(cf_text_caret_x(&rtl, &lines[0], 4u), 20.0f);
+
+    run_sink latin = {0};
+    cf_text_content ltr = content_of(value);
+
+    CF_CHECK(cf_text_lines(&ltr, 100.0f, lines, 4u) == 1u, "the same bytes in an LTR page");
+
+    cf_text_each_run(&ltr, &lines[0], collect_runs, &latin);
+
+    CF_CHECK(latin.count == 2u, "the word still splits from the digits");
+    CF_NEAR(latin.runs[0].x, 0.0f);
+    CF_CHECK(latin.runs[0].rtl, "but the word keeps the order it was written in");
+    CF_NEAR(latin.runs[1].x, 20.0f);
+    CF_CHECK(latin.runs[1].rtl == false, "and the digits need no second turn");
+    CF_NEAR(cf_text_caret_x(&ltr, &lines[0], 4u), 20.0f);
+}
+
+/*
+ * A space carries no direction of its own, so it goes with the letters around it (UAX #9 L1) -
+ * which for a line of one script means the whole line stays one command. Read as strong
+ * left-to-right text, the blank would split every Arabic sentence at every space and bury each one
+ * at an embedded level.
+ */
+static void a_space_between_two_arabic_words_stays_in_their_stretch(void) {
+    /* "م ر": two letters with a blank between them. */
+    cf_text_content content = content_of(cf_string_of("\xd9\x85 \xd8\xb1"));
+    content.direction = CF_TEXT_RTL;
+    cf_text_line lines[4u];
+    run_sink sink = {0};
+
+    CF_CHECK(cf_text_lines(&content, 100.0f, lines, 4u) == 1u, "the pair lies on one line");
+
+    cf_text_each_run(&content, &lines[0], collect_runs, &sink);
+
+    CF_CHECK(sink.count == 1u, "the blank joins the letters around it");
+    CF_CHECK(sink.runs[0].rtl, "and travels with them");
+    CF_CHECK(sink.runs[0].text.length == 5u, "the whole run, the space included");
+    CF_NEAR(sink.runs[0].width, 30.0f);
+}
+
+/*
+ * A line is cut into at most thirty-two stretches. Past the table a stretch joins the one before
+ * it, which costs that stretch its own order and sign but not a single point of width: the runs
+ * still tile to the line the measure paid for, so the box under them does not move.
+ */
+static void a_line_of_more_stretches_than_the_table_holds_still_tiles(void) {
+    /* "A" and an Arabic letter, twenty times over: forty stretches, each its own literal so no
+     * escape swallows the letter that follows it. */
+    cf_text_content content = content_of(cf_string_of("A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"
+                                                      "A\xd9\x85"));
+    cf_text_line lines[4u];
+    tile_sink sink = {0};
+
+    CF_CHECK(cf_text_lines(&content, 1000.0f, lines, 4u) == 1u, "forty stretches, one line");
+    CF_NEAR(lines[0].width, 400.0f);
+
+    cf_text_each_run(&content, &lines[0], add_run, &sink);
+
+    CF_CHECK(sink.count == 32u, "the walk stops handing over stretches at the table's end");
+    CF_NEAR(sink.total, lines[0].width);
+    CF_CHECK(sink.last.text.chars + sink.last.text.length ==
+                 lines[0].text.chars + lines[0].text.length,
+             "and the last one still reaches the end of the line");
+}
+
+/*
+ * A window slides an RTL walk along the way its text travels - the caret runs past the left, and
+ * the row's ink is placed so that it ends at the band's right edge. The two answers are the pair a
+ * field needs: the paint places a row from cf_text_place and a click reads the caret back through
+ * the same slide.
+ */
+static void an_rtl_walk_slides_and_places_from_the_right(void) {
+    /* "مرحبا" measures 50 at the mono stack. */
+    cf_text_content content = content_of(cf_string_of("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7"));
+    cf_text_line lines[4u];
+    const cf_size window = {30.0f, 20.0f};
+
+    content.direction = CF_TEXT_RTL;
+    CF_CHECK(cf_text_lines(&content, 100.0f, lines, 4u) == 1u, "one line of all five letters");
+    CF_NEAR(lines[0].width, 50.0f);
+
+    content.caret = (cf_opt_u32){.present = true, .value = 0u};
+    cf_point held = cf_text_scroll(&content, lines, 1u, window);
+
+    /* The caret at the paragraph's start sits at the right, where the window already shows it, and
+     * the ink ends at the band's right edge. */
+    CF_NEAR(held.x, 0.0f);
+    CF_NEAR(cf_text_place(&content, held, window, lines[0].width).x, -20.0f);
+
+    content.caret = (cf_opt_u32){.present = true, .value = 10u};
+    cf_point past = cf_text_scroll(&content, lines, 1u, window);
+
+    /* The caret past the left moves the ink by what it overflows, and the row then begins at the
+     * band's left edge. */
+    CF_NEAR(past.x, 20.0f);
+    CF_NEAR(cf_text_place(&content, past, window, lines[0].width).x, 0.0f);
+
+    cf_text_content ltr = content_of(cf_string_of("aaaaa"));
+    cf_text_line plain[4u];
+
+    CF_CHECK(cf_text_lines(&ltr, 100.0f, plain, 4u) == 1u, "the same size, written the other way");
+
+    ltr.caret = (cf_opt_u32){.present = true, .value = 0u};
+    /* An LTR row answers the slide alone: no room left over at the left. */
+    CF_NEAR(cf_text_scroll(&ltr, plain, 1u, window).x, 0.0f);
+    CF_NEAR(cf_text_place(&ltr, (cf_point){0.0f, 0.0f}, window, plain[0].width).x, 0.0f);
+
+    ltr.caret = (cf_opt_u32){.present = true, .value = 5u};
+    cf_point along = cf_text_scroll(&ltr, plain, 1u, window);
+
+    /* Its caret runs past the right instead, and the ink slides off to the left. */
+    CF_NEAR(along.x, 20.0f);
+    CF_NEAR(cf_text_place(&ltr, along, window, plain[0].width).x, -20.0f);
+}
+
 int main(void) {
     printf("text measure\n");
 
@@ -636,6 +893,12 @@ int main(void) {
     CF_RUN(a_run_edge_gives_way_to_the_kerning_a_pair_would_have_had);
     CF_RUN(the_sign_that_closes_a_line_belongs_to_the_font_that_draws_it);
     CF_RUN(a_line_this_content_never_laid_opens_no_run);
+    CF_RUN(an_rtl_line_begins_at_the_right_edge);
+    CF_RUN(carets_keep_the_reading_order_across_a_level_edge);
+    CF_RUN(a_number_inside_an_arabic_sentence_keeps_its_own_order);
+    CF_RUN(a_space_between_two_arabic_words_stays_in_their_stretch);
+    CF_RUN(a_line_of_more_stretches_than_the_table_holds_still_tiles);
+    CF_RUN(an_rtl_walk_slides_and_places_from_the_right);
 
     return CF_REPORT();
 }
