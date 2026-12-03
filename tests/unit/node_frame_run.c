@@ -589,6 +589,126 @@ static void a_scratch_that_refuses_a_wide_layout_paints_no_stale_box(void) {
     cf_ctx_free(ctx);
 }
 
+/*
+ * A reader's text size is a preference the host owns rather than a style the page re-declares: the
+ * diff borrows measure_data and never reads the bytes behind it, so a swapped face is invisible to
+ * every dirty bit in the frame. The pipeline has to follow it anyway, because a page that grew its
+ * letters and kept its boxes is a page that clips them.
+ */
+static cf_text_metrics small_metrics(void *font) {
+    (void)font;
+    return (cf_text_metrics){.line_height = 20.0f};
+}
+
+static float small_advance(void *font, uint32_t codepoint, uint32_t previous) {
+    (void)font;
+    (void)codepoint;
+    (void)previous;
+    return 10.0f;
+}
+
+static bool any_glyph(void *font, uint32_t codepoint) {
+    (void)font;
+    (void)codepoint;
+    return true;
+}
+
+static cf_text_metrics large_metrics(void *font) {
+    (void)font;
+    return (cf_text_metrics){.line_height = 32.0f};
+}
+
+static float large_advance(void *font, uint32_t codepoint, uint32_t previous) {
+    (void)font;
+    (void)codepoint;
+    (void)previous;
+    return 16.0f;
+}
+
+static const cf_text_ops small_ops = {
+    .metrics = small_metrics, .advance = small_advance, .has_glyph = any_glyph};
+static const cf_text_ops large_ops = {
+    .metrics = large_metrics, .advance = large_advance, .has_glyph = any_glyph};
+
+typedef struct face_host {
+    cf_font faces[2];
+    cf_text_stack stack;
+} face_host;
+
+/* One word, one line, no ellipsis: the box it needs is the box the face measures. */
+static cf_node sized_word(cf_ctx *ctx, void *user_data) {
+    face_host *const host = user_data;
+    cf_node node = {.style = cf_style_default()};
+    cf_text_content *content = cf_frame_alloc(ctx, sizeof *content);
+
+    if (content == NULL) {
+        return node;
+    }
+
+    *content = (cf_text_content){
+        .stack = host->stack,
+        .text = cf_string_of("abcd"),
+        .max_lines = (cf_opt_u32){.present = true, .value = 1u},
+    };
+    node.measure = cf_text_measure;
+    node.measure_data = content;
+    node.style.color = (cf_opt_color){.present = true, .value = CF_COLOR(9, 9, 9)};
+
+    return node;
+}
+
+static void a_face_the_host_swapped_reaches_the_frame_that_follows(void) {
+    cf_ctx *ctx = context_of();
+
+    if (ctx == NULL) {
+        return;
+    }
+
+    face_host host = {0};
+    host.faces[0] = (cf_font){.handle = NULL, .ops = &small_ops};
+    host.faces[1] = (cf_font){.handle = NULL, .ops = &large_ops};
+    host.stack = (cf_text_stack){.fonts = &host.faces[0], .count = 1u};
+
+    cf_command_list small_list = {0};
+    cf_frame_run(ctx, sized_word, &host, (cf_size){200.0f, 100.0f}, 0.0f, &small_list);
+
+    const cf_rect *small = cf_frame_rect(ctx, cf_frame_root(ctx));
+
+    CF_CHECK(small != NULL, "the word's box is there to read");
+    CF_NEAR(small->width, 40.0f); /* four letters at the small face's ten */
+    CF_NEAR(small->height, 20.0f);
+    CF_CHECK(small_list.count == 1u && small_list.commands[0].kind == CF_COMMAND_TEXT,
+             "and it reaches the stream as one line of text");
+    CF_CHECK(small_list.commands[0].font.ops == &small_ops,
+             "drawn with the face whose advance placed the letters");
+
+    /* The reader asks for bigger letters. Nothing about the declaration changes: the same measure
+     * slot, the same style, the same bytes, and a signature the diff cannot see through. */
+    host.stack = (cf_text_stack){.fonts = &host.faces[1], .count = 1u};
+
+    cf_command_list large_list = {0};
+    cf_frame_run(ctx, sized_word, &host, (cf_size){200.0f, 100.0f}, 0.0f, &large_list);
+
+    const cf_rect *grown = cf_frame_rect(ctx, cf_frame_root(ctx));
+
+    CF_NEAR(grown->width, 64.0f);
+    CF_NEAR(grown->height, 32.0f);
+    CF_NEAR(large_list.commands[0].rect.width, 64.0f);
+    CF_CHECK(large_list.commands[0].font.ops == &large_ops,
+             "the command carries the face the line was measured with, not the one it opened on");
+
+    /* And the preference is a route rather than a door that only opens one way. */
+    host.stack = (cf_text_stack){.fonts = &host.faces[0], .count = 1u};
+
+    cf_command_list back_list = {0};
+    cf_frame_run(ctx, sized_word, &host, (cf_size){200.0f, 100.0f}, 0.0f, &back_list);
+
+    CF_NEAR(cf_frame_rect(ctx, cf_frame_root(ctx))->width, 40.0f);
+    CF_NEAR(back_list.commands[0].rect.width, 40.0f);
+
+    cf_ctx_free(ctx);
+}
+
 int main(void) {
     printf("node frame run\n");
     CF_RUN(a_frame_runs_the_whole_pipeline_in_one_call);
@@ -603,6 +723,7 @@ int main(void) {
     CF_RUN(a_deadline_ask_keeps_the_shortest_and_refuses_the_rest);
     CF_RUN(a_hidden_subtree_paints_nothing);
     CF_RUN(a_scratch_that_refuses_a_wide_layout_paints_no_stale_box);
+    CF_RUN(a_face_the_host_swapped_reaches_the_frame_that_follows);
 
     return CF_REPORT();
 }
