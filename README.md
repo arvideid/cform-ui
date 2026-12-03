@@ -214,7 +214,11 @@ target_link_libraries(my_app PRIVATE cform::cf_app)   # or cform::cf_layout alon
 ```
 
 `add_subdirectory` works the same way; `pkg-config --cflags --libs cform` covers non-CMake
-builds. The SDL backend isn't installed on purpose — a program that opens a window already
+builds. Neither route remembers where the package was built: install it, move the tree somewhere
+else, and both still find it — the `package` job in CI moves it and builds against what landed.
+A build that wants only the layout engine needs nothing from the network either, since SDL's
+sources are the sole download and they are read only when the SDL backend is asked for.
+The SDL backend isn't installed on purpose — a program that opens a window already
 links SDL itself.
 
 Before you write your own page, three examples are worth reading:
