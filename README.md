@@ -223,6 +223,11 @@ Before you write your own page, three examples are worth reading:
 links nothing else, and [`examples/host_loop.c`](examples/host_loop.c) is the toolkit without
 its loop, for when you already have one.
 
+That last one asks for its page-keeping the way the shell does: `cf_ctx_new` takes a small
+config — how big a frame may start, which theme, where copied text goes, whether less motion
+was asked for — and `cf_ctx_free` gives the whole thing back. A host that wants the storage
+inside a struct of its own can still declare one and prepare it with `cf_ctx_init`.
+
 ## Contributing
 
 Issues are more use to me than pull requests, especially for anything that looks wrong on
