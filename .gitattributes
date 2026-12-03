@@ -6,6 +6,9 @@
 *.h    text eol=lf
 *.txt  text eol=lf
 *.cmake text eol=lf
+# The package templates are read by cmake's configure_file and written back out
+# as the installed config file, so they are CMake scripts under the same rule.
+*.cmake.in text eol=lf
 *.md   text eol=lf
 
 # Golden snapshots are judged byte for byte against what the recorder held; a
