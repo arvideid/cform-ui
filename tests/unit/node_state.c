@@ -487,6 +487,105 @@ static void a_borrowed_pair_is_named_through_the_context(void) {
     cf_ctx_free(&ctx);
 }
 
+/*
+ * The door for a host that does not want to know the context's size: a config names what the
+ * page starts with, the context comes back cut from the heap the base layer owns, and every
+ * field of the config is answered from the context rather than being remembered beside it.
+ *
+ * The frame the context serves is the real proof - the store, the interner and the arena all
+ * have to have been started inside the block for a diff to answer a root, a key to open a
+ * state block and a layout to hand out a box. And nothing the caller did not name is filled
+ * in: a context that came back with someone else's bytes in it would report a box under every
+ * point and a keyboard standing somewhere.
+ */
+static void a_context_created_from_a_config_answers_what_it_was_given(void) {
+    static const cf_theme plain = {0};
+    static const cf_clipboard board = {0};
+
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){
+        .frame_bytes = 64u * 1024u, .theme = &plain, .clipboard = &board, .reduce_motion = true});
+
+    CF_CHECK(ctx != NULL, "a config that names a capacity makes a context");
+
+    if (ctx == NULL) {
+        return;
+    }
+
+    CF_CHECK(cf_theme_of(ctx) == &plain,
+             "the design system the config named is the one the page wears");
+    CF_CHECK(cf_clipboard_of(ctx) == &board, "and so is the board the copy chords reach for");
+    CF_CHECK(cf_reduces_motion(ctx), "and the ask for less motion stands from the first frame");
+
+    CF_CHECK(cf_frame_root(ctx) == CF_NO_LINK, "a context that has diffed nothing names no root");
+    CF_CHECK(cf_id_is_none(cf_hit_test(ctx, (cf_point){10.0f, 10.0f})),
+             "and no point is over a box before a page has been declared");
+
+    /* A whole frame through the pipeline, which is the only way to see that what the block was
+     * filled with is a started context rather than the heap's leftovers. */
+    cf_node kids[] = {sized(60.0f, 20.0f)};
+    cf_node root = sized(200.0f, 100.0f);
+    root.children = kids;
+    root.child_count = 1u;
+
+    cf_frame_begin(ctx);
+    const cf_name clicks = cf_ctx_key(ctx, "clicks");
+    uint32_t *held = cf_state(ctx, clicks, sizeof *held);
+    CF_CHECK(held != NULL, "the interner and the state store inside the block both serve a frame");
+
+    if (held != NULL) {
+        *held = 3u;
+    }
+
+    const uint32_t answered = cf_diff(ctx, &root);
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(100.0f)},
+                    (cf_point){0.0f, 0.0f});
+
+    const cf_rect *page = cf_frame_rect(ctx, answered);
+    CF_CHECK(page != NULL && page->width == 200.0f,
+             "and a page declared into it is laid out and answered like any other");
+
+    /* The frame after, the block the key opened is still the page's own: the context the door
+     * made retains across frames rather than being one frame's storage with a longer name. */
+    cf_frame_begin(ctx);
+    const uint32_t *again = cf_state(ctx, cf_ctx_key(ctx, "clicks"), sizeof *again);
+    CF_CHECK(again != NULL && *again == 3u,
+             "the state a created context opened outlives its frame");
+
+    /* The capacity is the config's, not a number the door picked for itself. */
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_frame_alloc(ctx, 32u * 1024u) != NULL, "the frame is as big as the config said");
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_frame_alloc(ctx, 64u * 1024u + 1024u) == NULL,
+             "and a page past the named size is refused at the same door as any other");
+
+    cf_ctx_free(ctx);
+}
+
+/* The other end of the door: a host that decided nothing. The capacity is the library's own,
+ * no design system styles the page, no board answers a copy, and the caret blinks - each one
+ * the absence of the ask rather than an answer the config was made to give. */
+static void a_context_from_a_config_of_nothing_is_a_valid_start(void) {
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){0});
+
+    CF_CHECK(ctx != NULL, "a config of nothing still makes a context");
+
+    if (ctx == NULL) {
+        return;
+    }
+
+    CF_CHECK(cf_theme_of(ctx) == NULL, "no design system was named, so every box styles itself");
+    CF_CHECK(cf_clipboard_of(ctx) == NULL, "no board was named, so a copy is asked for nowhere");
+    CF_CHECK(!cf_reduces_motion(ctx), "and no motion was asked less of");
+
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_frame_alloc(ctx, 4u * 1024u) != NULL,
+             "the capacity the host did not name serves a frame");
+    cf_frame_begin(ctx);
+    CF_CHECK(cf_ctx_key(ctx, "page") != CF_NO_NAME, "and the page can name its boxes");
+
+    cf_ctx_free(ctx);
+}
+
 int main(void) {
     printf("node state\n");
 
@@ -504,6 +603,8 @@ int main(void) {
     CF_RUN(the_context_answers_its_own_key_and_frame_bytes);
     CF_RUN(the_frame_answers_its_root_its_box_and_its_claim);
     CF_RUN(a_borrowed_pair_is_named_through_the_context);
+    CF_RUN(a_context_created_from_a_config_answers_what_it_was_given);
+    CF_RUN(a_context_from_a_config_of_nothing_is_a_valid_start);
 
     return CF_REPORT();
 }

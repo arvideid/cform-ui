@@ -335,8 +335,9 @@ static void the_frame_the_host_laid_reflects_the_offer_it_was_handed(void) {
 
     session_starts(&host);
 
-    const uint32_t slot = cf_slot_named(&host.ctx, cf_ctx_key(&host.ctx, "count"));
-    const cf_rect *before = cf_frame_rect(&host.ctx, slot);
+    /* The example's own door to a laid box: a tier that reached into the context would be the last
+     * thing keeping it public. */
+    const cf_rect *before = host_app_rect_of(&host, "count");
 
     CF_CHECK(before != NULL, "the box the build keyed is one the frame laid a rect for");
     CF_CHECK(before->width > 0.0f && before->height > 0.0f, "and the rect has room in it");
@@ -349,12 +350,16 @@ static void the_frame_the_host_laid_reflects_the_offer_it_was_handed(void) {
     host_app_resize(&host, (cf_size){HOST_WIDTH * 2.0f, HOST_HEIGHT});
     host_app_frame(&host, STEP_SECONDS);
 
-    const cf_rect *after = cf_frame_rect(&host.ctx, slot);
+    const cf_rect *after = host_app_rect_of(&host, "count");
 
     /* The control stretches across the column, so the wider offer has to reach the rect the host
      * reads back - the numbers it draws from are the ones this frame computed. */
-    CF_NEAR(after->width, width * 2.0);
-    CF_NEAR(after->height, height);
+    CF_CHECK(after != NULL, "and the resized frame still lays a box where the key names one");
+
+    if (after != NULL) {
+        CF_NEAR(after->width, width * 2.0);
+        CF_NEAR(after->height, height);
+    }
 
     host_app_close(&host);
 }
