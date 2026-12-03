@@ -163,6 +163,12 @@ typedef struct gallery_host {
     char blink_chars[48];
     cf_text_edit blink;
 
+    /* The buffer of the field that reads from the other edge. Its value is seeded below, because
+     * the chapter is about where a line's ink comes from and an empty box states nothing about the
+     * letters that would fill it. */
+    char rtl_chars[48];
+    cf_text_edit rtl;
+
     /* Eight panel boxes and eight list rows are ever named at once, and a ring of eight
      * each never rewrites bytes a label in the same frame still points at. The two keep
      * separate rings because both declare in one frame. */
@@ -207,6 +213,9 @@ typedef struct gallery_host {
     /* The caret chapter's line: which way the ask stands, and how often the page has been built in
      * the meantime. */
     char caret_bytes[128];
+    /* The direction chapter's line: what the value holds, where its mark stands, and which edge the
+     * paragraph travels from - three readings of the same buffer, one of which the switch moves. */
+    char rtl_bytes[128];
 } gallery_host;
 
 /* An optional colour is a stated flag and a value; a design system names the value and means
@@ -304,6 +313,17 @@ static cf_theme other_system(void) {
 }
 
 /*
+ * The value chapter twenty-two seeds into its box, and the sentence it lays above the box. Both are
+ * Latin on purpose: the face this page downloads carries Latin, so what a person sees when the
+ * switch flips is the paragraph's edge moving under letters that keep their own order - which is
+ * the whole of what the direction says about text the face can draw. The letters that travel left
+ * of their own accord are measured, laid and careted in the tiers, where the walk is judged against
+ * numbers instead of a face.
+ */
+static const char rtl_words[] = "cform lays 2026 lines of text";
+static const char rtl_value[] = "cform 2026";
+
+/*
  * The faces become the stacks, and the fallback pixels get drawn.
  *
  * A driver opens the two faces it wants - the window reads files, the headless tier
@@ -325,6 +345,16 @@ static void gallery_host_open(gallery_host *host, cf_font body_font, cf_font tit
     host->related =
         (cf_text_edit){.chars = host->related_chars, .capacity = sizeof host->related_chars};
     host->blink = (cf_text_edit){.chars = host->blink_chars, .capacity = sizeof host->blink_chars};
+
+    /* Written once, into the extent the host owns: the field edits these bytes in place, so what
+     * the chapter shows is a value a person is adding to rather than one the frame keeps resetting.
+     */
+    const int seeded = snprintf(host->rtl_chars, sizeof host->rtl_chars, "%s", rtl_value);
+
+    host->rtl = (cf_text_edit){.chars = host->rtl_chars,
+                               .capacity = sizeof host->rtl_chars,
+                               .length = seeded > 0 ? (uint32_t)seeded : 0u,
+                               .caret = seeded > 0 ? (uint32_t)seeded : 0u};
 
     for (uint32_t i = 0u; i < 64u; ++i) {
         uint8_t *pixel = &host->checker[i * 4u];
@@ -396,6 +426,12 @@ static uint32_t *picked_ease(cf_ctx *ctx) {
  * to look the name up in. */
 static uint32_t *answered_chip(cf_ctx *ctx) {
     return cf_state(ctx, cf_ctx_key(ctx, "answered"), sizeof(uint32_t));
+}
+
+/* Which edge chapter twenty-two's paragraphs travel from. Held by the page rather than by the
+ * widget: the direction is a word about the text, and the text belongs to whoever wrote it. */
+static bool *rtl_page(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "rtl"), sizeof(bool));
 }
 
 /* Whether the keyboard chapter has a second control in its row. One press adds it
@@ -2137,10 +2173,74 @@ static cf_node make_caret_demo(gallery_host *host, cf_ctx *ctx) {
                        3u);
 }
 
+/*
+ * A paragraph that travels from the edge the page names: the same walk make_prose declares, one
+ * field more. The direction lives in the text and not in the style, so the box the column places is
+ * the box it already was and only the ink inside it changes hands.
+ */
+static cf_node make_reading(gallery_host *host, cf_ctx *ctx, const char *chars, bool rtl) {
+    cf_text_content *content = cf_frame_alloc(ctx, sizeof *content);
+
+    if (content == NULL) {
+        return (cf_node){.style = cf_style_default()};
+    }
+
+    *content = (cf_text_content){.stack = host->body,
+                                 .text = cf_string_of(chars),
+                                 .direction = rtl ? CF_TEXT_RTL : CF_TEXT_LTR};
+
+    cf_style style = cf_style_default();
+    style.width = CF_PERCENT(100.0f);
+    style.color = (cf_opt_color){.present = true, .value = host->theme->ink};
+
+    /* Keyed, because the tier below has to put a pointer and a keyboard near it without knowing how
+     * wide the card's column laid it. */
+    return (cf_node){.key = cf_ctx_key(ctx, "rtl-words"),
+                     .style = style,
+                     .measure = cf_text_measure,
+                     .measure_data = content};
+}
+
+/* Chapter twenty-two: the edge a line comes from, and the keys that follow it. */
+static cf_node make_reading_demo(gallery_host *host, cf_ctx *ctx) {
+    const bool *const turned = rtl_page(ctx);
+    const bool reads_left = turned != NULL && *turned;
+
+    /* The field's paragraph is the page's own word about the buffer it handed the widget, so it is
+     * stated in the same breath as the line above it: the walk reads the direction off the edit, so
+     * a person typing sees the mark come from the other edge from the next frame onward, with the
+     * value and the offset inside it untouched. */
+    host->rtl.direction = reads_left ? CF_TEXT_RTL : CF_TEXT_LTR;
+
+    cf_node entry = cf_field(ctx, "rtl-entry", &host->rtl, &host->body, CF_FIELD_SINGLE);
+    entry.name = (cf_string){"Value read from the other edge",
+                             sizeof("Value read from the other edge") - 1u};
+    entry.style.width = CF_PERCENT(100.0f);
+    entry.style.height = CF_PX(FIELD_HEIGHT);
+    entry.style.align_items = CF_ALIGN_CENTER;
+
+    cf_node box = cf_checkbox(ctx, "rtl-flip", rtl_page(ctx), NULL, NULL);
+    box.name = cf_string_of("Travel the other way");
+
+    /* Three readings of one buffer, only one of which the switch moves: the byte count, the offset
+     * the caret stands at, and the edge the paragraph runs from. */
+    const int length =
+        snprintf(host->rtl_bytes, sizeof host->rtl_bytes,
+                 "the value holds %u bytes with its mark at %u, and the paragraph runs to the %s",
+                 host->rtl.length, host->rtl.caret, reads_left ? "left" : "right");
+
+    return demo_column(ctx, 8.0f,
+                       (cf_node[]){make_reading(host, ctx, rtl_words, reads_left), entry,
+                                   make_switch_pair(host, ctx, box, "turn the reading round"),
+                                   cf_label(ctx, (cf_string){host->rtl_bytes, (uint32_t)length},
+                                            &host->body, host->theme->muted)},
+                       4u);
+}
+
 static cf_node make_header(gallery_host *host, cf_ctx *ctx) {
     const cf_node name =
         cf_label(ctx, cf_string_of("cform gallery"), &host->title, host->theme->ink);
-    const cf_node note = cf_label(ctx, cf_string_of("twenty-one rules, each with something to try"),
+    const cf_node note = cf_label(ctx, cf_string_of("twenty-two rules, each with something to try"),
                                   &host->body, host->theme->muted);
 
     cf_style row = cf_style_default();
@@ -2576,6 +2676,41 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
             "mark stays, and the field takes every key it took before - less motion is not less "
             "keyboard, and a gesture a hand is still holding is not what the word speaks about.",
             make_caret_demo(host, ctx)),
+        make_chapter(
+            host, ctx, "22", "The edge a line comes from",
+            "Which side a paragraph starts from is a word about the text and not about the bytes, "
+            "so "
+            "flipping it costs one field of the walk a box measures: the value keeps its order, "
+            "the "
+            "mark keeps its offset and the layout under the line is laid again to the same "
+            "numbers, "
+            "while the ink inside the box changes hands. The letters themselves keep the order "
+            "they "
+            "came in - digits and Latin words read forward even inside a paragraph that travels "
+            "the "
+            "other way, which is why a number in a translated page does not arrive backwards. "
+            "Press "
+            "the switch and read the sentence above the box: its ink leaves the card's left edge "
+            "and "
+            "ends at the right one, and the line under the box states the same byte count and the "
+            "same mark either way. Click into the box and press the left arrow with the switch on. "
+            "The key names a side of the band and the paragraph says which way its letters lie "
+            "along "
+            "it, so the mark steps toward the end of the value rather than its start, which is the "
+            "same rule that makes backspace erase the letter a person has been walking away from. "
+            "A "
+            "page states the direction because it knows what it is showing: nothing is guessed "
+            "from "
+            "the letters, because a guess would turn round a page of English that happens to carry "
+            "one foreign name. The face this page downloads carries Latin only, so the sentence "
+            "here "
+            "travels as a unit - a stack that holds the leftward letters sees them move on their "
+            "own, "
+            "and the tiers are where that walk is checked against numbers rather than against a "
+            "font. "
+            "What a bridge is handed stays the sentence: the bytes in the order they were written, "
+            "with the direction kept for whoever draws them.",
+            make_reading_demo(host, ctx)),
         make_note(host, ctx,
                   "F12 lays the frame's numbers over the page - the nodes it built, the slots that "
                   "were dirty, the commands it painted, the offer it laid out against, the "
