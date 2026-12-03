@@ -47,10 +47,41 @@ bool cf_ctx_init(cf_ctx *ctx, size_t frame_bytes) {
     return true;
 }
 
+cf_ctx *cf_ctx_new(cf_ctx_config config) {
+    cf_ctx *ctx = cf_alloc_block(sizeof *ctx);
+
+    if (ctx == NULL) {
+        cf_logf(CF_LOG_CORE, "node: the heap refused a context");
+        return NULL;
+    }
+
+    const size_t frame_bytes = config.frame_bytes != 0u ? config.frame_bytes : CTX_FRAME_BYTES;
+
+    if (!cf_ctx_init(ctx, frame_bytes)) {
+        /* The refusal already zeroed the storage, so nothing is left holding a half-started
+         * arena whose bytes this call never took back. */
+        cf_free_block(ctx);
+        return NULL;
+    }
+
+    /* After the init, which zeroes the storage and would wipe the claim that the block is
+     * this context's to give back. */
+    ctx->owned = true;
+    ctx->theme = config.theme;
+    ctx->clipboard = config.clipboard;
+    cf_set_reduce_motion(ctx, config.reduce_motion);
+
+    return ctx;
+}
+
 void cf_ctx_free(cf_ctx *ctx) {
     if (ctx == NULL) {
         return;
     }
+
+    /* Read before the zeroing: the flag says who cut the block this context stands in, and
+     * once the storage is cleared nothing can be read out of it again. */
+    const bool owned = ctx->owned;
 
     /* The blocks outlive the store that indexes them, so they go first: after
      * cf_store_free the records are gone and nothing remembers them. */
@@ -60,6 +91,11 @@ void cf_ctx_free(cf_ctx *ctx) {
     cf_interner_free(&ctx->names);
     cf_arena_free(&ctx->frame);
     *ctx = (cf_ctx){0};
+
+    /* Last, because writing to freed memory is not giving it back. */
+    if (owned) {
+        cf_free_block(ctx);
+    }
 }
 
 void cf_frame_begin(cf_ctx *ctx) {

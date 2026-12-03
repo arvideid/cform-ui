@@ -291,15 +291,73 @@ typedef struct cf_ctx {
     /*
      * Whether the person on this page has asked for less motion. The engine cannot look it up -
      * a library reading an OS setting would be a dependency and a surprise - so the host that can
-     * see one says so here, at the door cf_app_config opens or with cf_set_reduce_motion. It is
-     * the page's standing rather than one frame's, so nothing clears it but the setter.
+     * see one says so here: at the door cf_app_config opens, at the one cf_ctx_config opens, or
+     * later with cf_set_reduce_motion. It is the page's standing rather than one frame's, so
+     * nothing clears it but the setter.
      *
-     * It sits last rather than beside the caret's clock because a field added in the middle of
-     * this struct moves every offset a caller compiled against.
+     * It sits near the end rather than beside the caret's clock because a field added in the
+     * middle of this struct moves every offset a caller compiled against - which is the rule the
+     * ownership flag under it follows too.
      */
     bool reduce_motion;
+    /*
+     * Whether this context is the bytes cf_ctx_new cut, or storage the caller declared
+     * itself. The distinction decides what cf_ctx_free gives back: an owned context
+     * returns the block it stands in along with everything inside it, a borrowed one only
+     * what it holds. cf_ctx_new is the only writer, and nothing a caller does to a
+     * context it declared can set it - the flag describes who cut the bytes, not what the
+     * page asked for.
+     */
+    bool owned;
 } cf_ctx;
 
+/*
+ * What a host already knows about a page before its first frame: how much storage one
+ * frame starts with, which design system its roles are styled from, where bytes a person
+ * asked out of the page may go, and whether that person wants less motion. Each one is a
+ * borrowing or a starting size, so the config is read once, at creation, and never kept -
+ * the theme and the board stay the host's, and can be replaced later through
+ * cf_use_theme and cf_use_clipboard.
+ *
+ * A config of nothing is a valid start: the arena takes the library's own capacity, no
+ * theme styles the page, no board answers a copy, and the caret blinks until the host
+ * says otherwise.
+ */
+typedef struct cf_ctx_config {
+    /*
+     * Bytes one frame's page is cut from, and 0 for the library's own start. A page that
+     * needs more than it was given is not painted whole: the frame is refused and the
+     * reason read back with cf_error_message, so a host with a big page names a bigger
+     * number rather than shipping a page that arrives with pieces missing.
+     */
+    size_t frame_bytes;
+    const cf_theme *theme;
+    const cf_clipboard *clipboard;
+    bool reduce_motion;
+} cf_ctx_config;
+
+/*
+ * A context cut from the heap the base layer owns, configured as named, with the
+ * interaction ids pointing at nothing. NULL answers a config whose bytes were refused,
+ * which is the one failure mode every door here has; the reason is on the log.
+ *
+ * This is the door for a host that keeps a context across frames and does not want to
+ * know its size - the struct becomes private the moment examples stop declaring one,
+ * and cf_ctx_free is all the storage a caller ever has to think about again.
+ */
+cf_ctx *cf_ctx_new(cf_ctx_config config);
+
+/*
+ * Prepares storage the caller declared, so a context can live inside a host's own
+ * struct or on the stack of a loop that outlives no frame. Returns false when a starting
+ * allocation was refused, leaving the storage zeroed - which is a valid start for the
+ * next attempt and never a half-built context.
+ *
+ * cf_ctx_free gives back everything the context holds, and for a context from
+ * cf_ctx_new the block it stands in as well. A context the caller declared keeps its own
+ * storage, so freeing one on the stack leaves the bytes the caller allocated to the
+ * scope that made them.
+ */
 bool cf_ctx_init(cf_ctx *ctx, size_t frame_bytes);
 void cf_ctx_free(cf_ctx *ctx);
 

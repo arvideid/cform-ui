@@ -4,6 +4,15 @@
 #include "cf/node.h"
 
 /*
+ * The frame a context starts with when its host named no capacity: a few hundred boxes'
+ * worth of declarations, views and commands, which is what a host that has never measured
+ * its own page wants. A page that needs more than this is refused whole rather than painted
+ * in pieces, so the number is a starting point and not a limit - naming a bigger one is
+ * what the config's field is for.
+ */
+#define CTX_FRAME_BYTES (256u * 1024u)
+
+/*
  * One retained node, addressed by store slot. Identity is the (depth, key)
  * pair - or, without a key, the ordinal under the parent - so depth strictly
  * increases along every parent chain and the root's parent is CF_NO_LINK: a

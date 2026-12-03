@@ -82,7 +82,9 @@ static const cf_text_ops host_face_ops = {
  * inspector panel this route has no use for.
  */
 typedef struct host_app {
-    cf_ctx ctx;
+    /* Cut by cf_ctx_new and given back by cf_ctx_free: a host that owns its loop owns the
+     * frames, not the context's size, which is what lets the struct go private behind the door. */
+    cf_ctx *ctx;
     /* The struct the framework reads. The host fills it once, before the first frame. */
     cf_backend out;
     const cf_theme *theme;
@@ -264,12 +266,16 @@ static inline bool host_app_open(host_app *host, cf_size surface) {
      * lifetime stay the host's, which is why it is filled here and not in a frame. */
     host->typed = (cf_text_edit){.chars = host->typed_bytes, .capacity = sizeof host->typed_bytes};
 
-    if (!cf_ctx_init(&host->ctx, HOST_FRAME_BYTES)) {
+    host->theme = cf_theme_default();
+    /* The frame capacity and the design system are what this host knows before its first frame,
+     * so they go in through the door that makes the context rather than being set on one that
+     * already exists. A refused context leaves the pointer NULL, and cf_ctx_free of that is the
+     * no-op the close below is content to call whatever happened. */
+    host->ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = HOST_FRAME_BYTES, .theme = host->theme});
+
+    if (host->ctx == NULL) {
         return false;
     }
-
-    host->theme = cf_theme_default();
-    cf_use_theme(&host->ctx, host->theme);
 
     /* No clipboard is named. The field's cut, copy and paste chords reach for it and get nothing
      * back, which is the shape a route that serves no clipboard has to take: the keys are refused,
@@ -305,7 +311,7 @@ static inline void host_app_send(host_app *host, cf_event event) {
     }
 
     host->woke = true;
-    cf_input(&host->ctx, event);
+    cf_input(host->ctx, event);
 }
 
 /* An output that changed shape. No event arrives for a resize, which is why the surface is
@@ -348,6 +354,20 @@ static inline void host_app_compose(host_app *host, const char *chars) {
 }
 
 /*
+ * Where the last layout put the box a key names, or NULL for a box the frame laid no rect for. A
+ * host drawing an overlay of its own needs this number, and so does the tier that asks whether the
+ * page got the offer it was handed - both without reaching into the context, which is the one thing
+ * the creation door exists to make unnecessary.
+ */
+static inline const cf_rect *host_app_rect_of(host_app *host, const char *key) {
+    if (host == NULL || host->ctx == NULL) {
+        return NULL;
+    }
+
+    return cf_frame_rect(host->ctx, cf_slot_named(host->ctx, cf_ctx_key(host->ctx, key)));
+}
+
+/*
  * Aiming a click at the box a key names. A host with a pointer gets these coordinates from
  * its device; a program with no pointer finds the box by the name its build declared and
  * asks where the last layout put it - the same two doors a deep link and the Tab key use,
@@ -358,8 +378,7 @@ static inline void host_app_click(host_app *host, const char *key) {
         return;
     }
 
-    const uint32_t slot = cf_slot_named(&host->ctx, cf_ctx_key(&host->ctx, key));
-    const cf_rect *rect = cf_frame_rect(&host->ctx, slot);
+    const cf_rect *rect = host_app_rect_of(host, key);
 
     if (rect == NULL) {
         return;
@@ -388,7 +407,7 @@ static inline bool host_app_frame(host_app *host, float seconds) {
 
     /* The shortcut, and the three things that defeat it: something arrived, the page asked for
      * the next frame because its own state is moving, or the output changed shape under it. */
-    if (host->painted && !host->woke && !cf_frame_requested(&host->ctx) &&
+    if (host->painted && !host->woke && !cf_frame_requested(host->ctx) &&
         now.width == host->offered.width && now.height == host->offered.height) {
         host->out.present(host->out.user_data);
 
@@ -400,24 +419,24 @@ static inline bool host_app_frame(host_app *host, float seconds) {
     host->builds++;
 
     cf_command_list list = {0};
-    cf_frame_run(&host->ctx, host_build, host, now, seconds, &list);
+    cf_frame_run(host->ctx, host_build, host, now, seconds, &list);
     host->painted = true;
 
     /* The three asks, sent only when they moved. A device that is told the same shape every
      * frame is a device that gets worked for nothing. */
-    const cf_cursor asked = cf_frame_cursor(&host->ctx);
+    const cf_cursor asked = cf_frame_cursor(host->ctx);
 
     if (asked != host->cursor) {
         host->out.set_cursor(host->out.user_data, asked);
     }
 
-    const bool takes_text = cf_frame_takes_text(&host->ctx);
+    const bool takes_text = cf_frame_takes_text(host->ctx);
 
     if (takes_text != host->taking_text) {
         host->out.set_text_input(host->out.user_data, takes_text);
     }
 
-    const cf_rect box = cf_frame_composition_rect(&host->ctx);
+    const cf_rect box = cf_frame_composition_rect(host->ctx);
 
     if (box.width != host->candidate.width || box.height != host->candidate.height ||
         box.x != host->candidate.x || box.y != host->candidate.y) {
@@ -436,7 +455,7 @@ static inline bool host_app_frame(host_app *host, float seconds) {
  * stream went out would lose the press that asked.
  */
 static inline bool host_app_should_quit(const host_app *host) {
-    return host != NULL && cf_quit_requested(&host->ctx);
+    return host != NULL && cf_quit_requested(host->ctx);
 }
 
 /*
@@ -451,7 +470,7 @@ static inline void host_app_close(host_app *host) {
         return;
     }
 
-    cf_ctx_free(&host->ctx);
+    cf_ctx_free(host->ctx);
     host->out.destroy(host->out.user_data);
 }
 

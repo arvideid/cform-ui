@@ -86,25 +86,26 @@ void cf_app_run(const cf_app_config *config) {
         return;
     }
 
-    cf_ctx ctx;
     /* 0 is the absence of a preference, not a capacity: an arena of no bytes cannot
-     * start, so a host that named nothing gets the shell's own number. */
+     * start, so a host that named nothing gets the shell's own number.
+     *
+     * The theme, the board and the motion ask belong to the person rather than to the page, so
+     * the shell states them once at the door the context is cut from instead of handing them to
+     * every build: a page asks its context and does not have to know which run it was built in.
+     * All three are the host's, borrowed for the length of the run - the clipboard least of all
+     * the backend's, since a shell that draws through one window can still be asked to move bytes
+     * somewhere else entirely. */
     const size_t frame_bytes = config->frame_bytes != 0u ? config->frame_bytes : APP_FRAME_BYTES;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = frame_bytes,
+                                             .theme = config->theme,
+                                             .clipboard = config->clipboard,
+                                             .reduce_motion = config->reduce_motion});
 
-    if (!cf_ctx_init(&ctx, frame_bytes)) {
+    if (ctx == NULL) {
         return;
     }
 
-    cf_use_theme(&ctx, config->theme);
-    /* The clipboard is the host's, not the backend's: a shell that draws through
-     * one window can still be asked to move bytes somewhere else entirely, and a
-     * host that names nowhere hands NULL. */
-    cf_use_clipboard(&ctx, config->clipboard);
-    /* The preference belongs to the person rather than to the page, so the shell states it once
-     * before the first frame instead of handing it to every build: a page asks its context and
-     * does not have to know which run it was built in. */
-    cf_set_reduce_motion(&ctx, config->reduce_motion);
-    const cf_name inspector_key = cf_ctx_key(&ctx, INSPECTOR_KEY);
+    const cf_name inspector_key = cf_ctx_key(ctx, INSPECTOR_KEY);
     bool painted = false;
     /* The shape the backend was last told to show. A window opens as an arrow, so
      * that is what the shell believes it has until a frame says otherwise. */
@@ -136,7 +137,7 @@ void cf_app_run(const cf_app_config *config) {
         while (config->backend.poll_event != NULL &&
                config->backend.poll_event(config->backend.user_data, &event)) {
             if (event.type == CF_EVENT_QUIT) {
-                cf_ctx_free(&ctx);
+                cf_ctx_free(ctx);
                 return;
             }
 
@@ -145,7 +146,7 @@ void cf_app_run(const cf_app_config *config) {
              * numbers over the page better than this one can. */
 #ifndef __EMSCRIPTEN__
             if (event.type == CF_EVENT_KEY_DOWN && event.key == CF_KEY_F12) {
-                bool *shown = cf_state(&ctx, inspector_key, sizeof *shown);
+                bool *shown = cf_state(ctx, inspector_key, sizeof *shown);
 
                 if (shown != NULL) {
                     *shown = !*shown;
@@ -153,7 +154,7 @@ void cf_app_run(const cf_app_config *config) {
             } else
 #endif
             {
-                cf_input(&ctx, event);
+                cf_input(ctx, event);
             }
 
             woke = true;
@@ -176,12 +177,12 @@ void cf_app_run(const cf_app_config *config) {
          * wait that ran the whole interval makes the next turn a build. A shell
          * with no wait to take keeps the turn it always had, presenting each time
          * its backend's queue says it is dry. */
-        if (painted && !woke && !cf_frame_requested(&ctx) && !due && now.width == offer.width &&
+        if (painted && !woke && !cf_frame_requested(ctx) && !due && now.width == offer.width &&
             now.height == offer.height) {
             config->backend.present(config->backend.user_data);
 
             if (config->backend.wait != NULL) {
-                const cf_opt_seconds ask = cf_frame_deadline(&ctx);
+                const cf_opt_seconds ask = cf_frame_deadline(ctx);
                 /* The wait is taken whether the page named a length or not - a shell that
                  * only slept when it was told to would be the busy-spin this door exists to
                  * end. A wait that came back with no event in it is the interval having run
@@ -206,15 +207,15 @@ void cf_app_run(const cf_app_config *config) {
          * rather than by a guess at the display's rate. */
         const float seconds = frame_interval(&last, &started);
         last = started;
-        cf_frame_run(&ctx, config->build, config->build_user_data, offer, seconds, &list);
+        cf_frame_run(ctx, config->build, config->build_user_data, offer, seconds, &list);
         timespec_get(&finished, TIME_UTC);
         const uint32_t frame_us = elapsed_us(&started, &finished);
         painted = true;
 
-        const bool *shown = cf_state(&ctx, inspector_key, sizeof *shown);
+        const bool *shown = cf_state(ctx, inspector_key, sizeof *shown);
 
         if (shown != NULL && *shown) {
-            app_inspector_append(&ctx, config->fonts, list.count, frame_us, &list);
+            app_inspector_append(ctx, config->fonts, list.count, frame_us, &list);
         }
 
         /* What the hand is over is the frame's answer, and the shell is the one
@@ -222,7 +223,7 @@ void cf_app_run(const cf_app_config *config) {
          * itself asks in its own loop. Only a moved answer is worth a call, so a
          * page the pointer is resting on costs the backend nothing. */
         if (config->backend.set_cursor != NULL) {
-            const cf_cursor asked = cf_frame_cursor(&ctx);
+            const cf_cursor asked = cf_frame_cursor(ctx);
 
             if (asked != applied_cursor) {
                 applied_cursor = asked;
@@ -235,7 +236,7 @@ void cf_app_run(const cf_app_config *config) {
          * input method should show it for the field this frame placed the keyboard
          * on, and hide it when the keyboard has moved somewhere text cannot go. */
         if (config->backend.set_text_input != NULL) {
-            const bool wants_text = cf_frame_takes_text(&ctx);
+            const bool wants_text = cf_frame_takes_text(ctx);
 
             if (!told_text || wants_text != asked_text) {
                 told_text = true;
@@ -250,7 +251,7 @@ void cf_app_run(const cf_app_config *config) {
          * than one that never asked. A rect of no extent travels the same door to say the
          * page has finished deciding. */
         if (config->backend.set_candidate_rect != NULL) {
-            const cf_rect box = cf_frame_composition_rect(&ctx);
+            const cf_rect box = cf_frame_composition_rect(ctx);
 
             if (!told_candidates || !rect_is(box, asked_candidates)) {
                 told_candidates = true;
@@ -265,8 +266,8 @@ void cf_app_run(const cf_app_config *config) {
         /* The other way a run ends: the window's close button reports an event, and
          * a control inside the page has no event to send, so it asks here. After the
          * present, so the press that asked is drawn before the loop is gone. */
-        if (cf_quit_requested(&ctx)) {
-            cf_ctx_free(&ctx);
+        if (cf_quit_requested(ctx)) {
+            cf_ctx_free(ctx);
             return;
         }
     }
