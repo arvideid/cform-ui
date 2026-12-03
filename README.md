@@ -199,9 +199,13 @@ that prints them and the machine they were printed on.
   a wake at the end of each half-second rather than a frame every sixtieth — and a person who asked
   for less motion gets a mark that stands lit and no wake at all.
 - **Staying readable.** C17, no templates, no generated code, one layer per directory.
-- **Text that reads either way.** A paragraph states which edge its lines begin from, so a page
-  written to the left keeps its layout when its direction is turned; the bytes stay in the order
-  they were written, and Latin and digits inside a right-to-left paragraph keep their own order.
+- **Text that reads either way, and breaks where a person would.** A paragraph states which edge its
+  lines begin from, so a page written to the left keeps its layout when its direction is turned; the
+  bytes stay in the order they were written, and Latin and digits inside a right-to-left paragraph
+  keep their own order. A line is cut between characters rather than between the bytes of one, so a
+  letter keeps the marks written on it, a joined family stays one family, and the face that draws a
+  character draws all of it. A reader who wants bigger letters changes the fonts the host holds, and
+  the next frame is measured with them.
 - **Going where C goes**, browser tabs included.
 
 It is not a CSS engine, not a widget catalog, not an application framework. The widgets are

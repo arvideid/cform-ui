@@ -508,9 +508,8 @@ bool cf_quit_requested(const cf_ctx *ctx);
  * Whether this frame changed the node - a fresh slot, or a declaration
  * whose style, measure, handlers or child count differs from the one the
  * slot held. The bit lives one frame: the next begin clears it, whether
- * or not anything read it. The bytes behind measure_data are borrowed and
- * unread, so a change behind them is the callback's to report, by changing
- * what it answers rather than by setting bits.
+ * or not anything read it. The bytes behind measure_data are borrowed and never hashed, so a change
+ * made there turns no bit - see cf_dirty_subtree for the passes a bit drives.
  *
  * Asked of this frame's slot, the way a build reads the view it just made: the
  * slot is only good until the next diff, which is what `cf_node_id` is for.
@@ -518,9 +517,15 @@ bool cf_quit_requested(const cf_ctx *ctx);
 bool cf_dirty(const cf_ctx *ctx, uint32_t slot);
 
 /*
- * Marks a node's whole subtree dirty by hand, the way a change behind a
- * measure callback asks for. The walk follows the child chains, so it
- * costs the subtree it marks.
+ * Marks a node's whole subtree dirty by hand, for a change the frame cannot see at all: a measure
+ * callback that answers differently for a box whose declaration it did not touch, or a value the
+ * page keeps somewhere the diff never looks. The walk follows the child chains, so it costs the
+ * subtree it marks.
+ *
+ * A text face is not such a change. Every frame lays the tree out again from the measure_data each
+ * box names, so a host that swaps the fonts a label measures with - a reader asking for bigger
+ * letters, a page changing language - has only to name the new stack in the next build: the boxes
+ * that follow are measured with it, and no bit needs setting for them to do so.
  */
 void cf_dirty_subtree(cf_ctx *ctx, uint32_t slot);
 
