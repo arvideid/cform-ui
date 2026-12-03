@@ -128,11 +128,11 @@ typedef struct gallery_host {
      * theme has to stand for every frame after the swap, and a cf_state block is free to move
      * when it grows. */
     cf_theme dense;
-    /* A preference the driver holds rather than one the page looks up. Nothing in the framework
-     * reads an OS setting - a page is laid in points and drawn by whoever asked for it - so this
-     * is the shape a real program fills from its own platform: the build is the place that can
-     * still change its mind about motion, since it is the place that asks for the next frame. */
-    bool less_motion;
+    /* A preference the person holds rather than the page, so it lives in the context the engine
+     * reads and not in a block this file keeps: chapter nine's tween lands at its destination on
+     * the strength of it, and chapter twenty-one's mark stops turning over on the same word. The
+     * host that opens a real run fills cf_app_config's field from its own platform - nothing in
+     * this framework reads an OS setting - and this page's button says the same word by hand. */
     cf_font body_font;
     cf_font title_font;
     cf_text_stack body;
@@ -157,6 +157,11 @@ typedef struct gallery_host {
     /* The buffer of the field that has a caption named rather than drawn inside it. */
     char related_chars[48];
     cf_text_edit related;
+
+    /* The buffer of the field the caret chapter opens: the mark belongs to whoever holds the
+     * keyboard, so the chapter needs a box of its own rather than a second reader of another's. */
+    char blink_chars[48];
+    cf_text_edit blink;
 
     /* Eight panel boxes and eight list rows are ever named at once, and a ring of eight
      * each never rewrites bytes a label in the same frame still points at. The two keep
@@ -199,6 +204,9 @@ typedef struct gallery_host {
     /* The bar chapter's line: the number the page's own block holds and whether the page is still
      * reporting it. */
     char work_bytes[96];
+    /* The caret chapter's line: which way the ask stands, and how often the page has been built in
+     * the meantime. */
+    char caret_bytes[128];
 } gallery_host;
 
 /* An optional colour is a stated flag and a value; a design system names the value and means
@@ -316,6 +324,7 @@ static void gallery_host_open(gallery_host *host, cf_font body_font, cf_font tit
         (cf_text_edit){.chars = host->composed_chars, .capacity = sizeof host->composed_chars};
     host->related =
         (cf_text_edit){.chars = host->related_chars, .capacity = sizeof host->related_chars};
+    host->blink = (cf_text_edit){.chars = host->blink_chars, .capacity = sizeof host->blink_chars};
 
     for (uint32_t i = 0u; i < 64u; ++i) {
         uint8_t *pixel = &host->checker[i * 4u];
@@ -661,6 +670,14 @@ static void flip(cf_ctx *ctx, cf_id node, void *user_data) {
     if (held != NULL) {
         *held = !*held;
     }
+}
+
+/* The one switch on the page that holds no block of its own: the ask is the person's rather than
+ * the page's, so it goes where the engine reads it. Both chapters that move obey the same word -
+ * the mark stops turning over in twenty-one, and the trip below lands at its destination. */
+static void ask_for_stillness(cf_ctx *ctx, cf_id node, void *user_data) {
+    (void)node, (void)user_data;
+    cf_set_reduce_motion(ctx, !cf_reduces_motion(ctx));
 }
 
 /* The keyboard chapter's way in. It writes the flag instead of turning it because a
@@ -1430,7 +1447,8 @@ static cf_node make_motion_demo(gallery_host *host, cf_ctx *ctx) {
          * the build runs in is handed the whole length the tween still had. Nothing else moves:
          * the press still aims at the far end, because the preference is about the travel and not
          * about where the person was going. */
-        const float seconds = host->less_motion ? tween->duration : cf_frame_seconds(ctx);
+        const bool still = cf_reduces_motion(ctx);
+        const float seconds = still ? tween->duration : cf_frame_seconds(ctx);
         at = cf_tween_step(tween, seconds);
 
         /* The step clamps what it advances, so the only reading left is whether
@@ -1497,12 +1515,12 @@ static cf_node make_motion_demo(gallery_host *host, cf_ctx *ctx) {
      * keyboard that loses its place. The line below carries which way it stands. */
     const cf_node sends[] = {
         make_button(host, ctx, aimed_far(tween) ? "bring it back" : "send it", send_it, NULL),
-        make_button(host, ctx, "less motion", flip, &host->less_motion),
+        make_button(host, ctx, "less motion", ask_for_stillness, NULL),
     };
 
     const int length =
         snprintf(host->motion_bytes, sizeof host->motion_bytes, "%s%.0f of %.0f points, %s",
-                 host->less_motion ? "settled at once: " : "", at, SLIDE_TRAVEL,
+                 cf_reduces_motion(ctx) ? "settled at once: " : "", at, SLIDE_TRAVEL,
                  travelling ? "and the page asked for another frame" : "and the page is at rest");
 
     const cf_node parts[] = {
@@ -2080,10 +2098,49 @@ static cf_node make_work_demo(gallery_host *host, cf_ctx *ctx) {
                        6u);
 }
 
+/* How many frames this page has been built in. The chapter's evidence is a count rather than a
+ * reading of the clock: the caret's half belongs to the engine and is not asked of it from outside
+ * src/node, while the number of builds is the thing the preference is supposed to move. */
+static uint32_t *frames_seen(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "frames"), sizeof(uint32_t));
+}
+
+/* Chapter twenty-one: the mark the keyboard leaves behind, and the two clocks it can be on. */
+static cf_node make_caret_demo(gallery_host *host, cf_ctx *ctx) {
+    cf_node entry = cf_field(ctx, "caret-entry", &host->blink, &host->body, CF_FIELD_SINGLE);
+    entry.name = (cf_string){"Field that blinks", sizeof("Field that blinks") - 1u};
+    entry.style.width = CF_PERCENT(100.0f);
+    entry.style.height = CF_PX(FIELD_HEIGHT);
+    entry.style.align_items = CF_ALIGN_CENTER;
+
+    uint32_t *built = frames_seen(ctx);
+
+    if (built != NULL) {
+        *built += 1u;
+    }
+
+    const bool still = cf_reduces_motion(ctx);
+    const int length = snprintf(host->caret_bytes, sizeof host->caret_bytes,
+                                "less motion is %s, and the page has been built %u times",
+                                still ? "asked for" : "not asked for", built != NULL ? *built : 0u);
+
+    const cf_style row = wrap_row(8.0f);
+
+    return demo_column(ctx, 8.0f,
+                       (cf_node[]){entry,
+                                   cf_row(ctx, row,
+                                          (cf_node[]){make_button(host, ctx, "keep it still",
+                                                                  ask_for_stillness, NULL)},
+                                          1u),
+                                   cf_label(ctx, (cf_string){host->caret_bytes, (uint32_t)length},
+                                            &host->body, host->theme->muted)},
+                       3u);
+}
+
 static cf_node make_header(gallery_host *host, cf_ctx *ctx) {
     const cf_node name =
         cf_label(ctx, cf_string_of("cform gallery"), &host->title, host->theme->ink);
-    const cf_node note = cf_label(ctx, cf_string_of("twenty rules, each with something to try"),
+    const cf_node note = cf_label(ctx, cf_string_of("twenty-one rules, each with something to try"),
                                   &host->body, host->theme->muted);
 
     cf_style row = cf_style_default();
@@ -2495,6 +2552,30 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
             "still going has to be the thing that asks, which is why the page's own float is the "
             "one number a host has to read.",
             make_work_demo(host, ctx)),
+        make_chapter(
+            host, ctx, "21", "The mark that keeps its own time",
+            "A field the keyboard stands in paints a mark, and the mark does not wait for the page "
+            "to be rebuilt in order to change: the engine keeps one clock for the whole screen and "
+            "turns every caret over on it, the way a platform's do. A field holding no bytes still "
+            "owns the column the mark stands in, which is where a person is about to type - a mark "
+            "that appeared only once there was something to write over it would say nothing about "
+            "where the writing would land. What a blinking page asks of the shell is not a frame "
+            "but "
+            "a length: the remainder of the half it is standing in, so a caret costs about two "
+            "frames "
+            "a second and a page with no field open costs none at all. A person who would rather "
+            "it "
+            "stood still has said so somewhere a library cannot read - an animation setting, a "
+            "media "
+            "query - so the word comes in at the config a run opens with or at "
+            "cf_set_reduce_motion, "
+            "and a page that was told shows a mark that stays lit and a shell it never wakes. "
+            "Click "
+            "into the box and watch the line: it counts the frames the page has been built in, and "
+            "the count moves while the mark turns over. Press the button and the count stops, the "
+            "mark stays, and the field takes every key it took before - less motion is not less "
+            "keyboard, and a gesture a hand is still holding is not what the word speaks about.",
+            make_caret_demo(host, ctx)),
         make_note(host, ctx,
                   "F12 lays the frame's numbers over the page - the nodes it built, the slots that "
                   "were dirty, the commands it painted, the offer it laid out against, the "
