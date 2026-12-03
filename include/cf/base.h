@@ -123,21 +123,43 @@ uint32_t cf_hash_bytes(const void *bytes, size_t length);
 uint32_t cf_hash_fold(uint32_t seed, const void *bytes, size_t length);
 
 /*
- * Text identity by value. Keys are stable indices into the interned table, so
- * a cache keyed on cf_name survives the caller rebuilding its string — the
- * pointer-identity key it replaces silently missed on every rebuild.
+ * Identity by value. A name is what the tree matches a box on, what cf_state
+ * hands a block back under, and what a scroll offset, a tween and a composition
+ * are held by. Two kinds exist, and every door takes either: an interned
+ * string's index, or the pair cf_item_key composes from an owner and one of its
+ * values. A name survives the caller rebuilding its string - the
+ * pointer-identity key it replaces silently missed on every rebuild - and an
+ * item key survives the value it names never being spelled out at all.
  *
- * Zero names nothing and issued names start at one, so a zeroed structure
- * holds no name and the interner never hands out the zero it begins with.
+ * Zero names nothing and the interner issues names from one, so a zeroed
+ * structure holds no key. Names stay inside the range a uint32 can count, and an
+ * item key always sets a bit above it, so the two kinds never read as each
+ * other and neither is ever mistaken for the other's bytes.
  */
-typedef uint32_t cf_name;
+typedef uint64_t cf_name;
 
 #define CF_NO_NAME 0u
 
 /*
- * buckets[] and chains[] both hold name + 1, and 0 ends a chain. A name is an
- * index into texts[], so doubling the table or rehashing the buckets never
- * invalidates one a caller is holding.
+ * The key of one value inside one owner: the row of a list, the entry of a
+ * table, whatever a build can name by number rather than by text. Composing it
+ * costs nothing and retains nothing, so a virtualized list that walks a
+ * thousand data items keys a thousand boxes without minting a thousand strings
+ * the interner would own until it was destroyed.
+ *
+ * `owner` is the key of the box that holds the values - a list's own name - and
+ * `item` is whichever number the build uses to tell two of them apart. CF_NO_NAME
+ * answers an owner that names nothing, because a value with nobody holding it is
+ * not an identity any frame could find again.
+ */
+cf_name cf_item_key(cf_name owner, uint32_t item);
+
+/*
+ * buckets[] and chains[] both hold a storage index + 1, and 0 ends a chain. An
+ * interned name is one above the index that holds it, so doubling the table or
+ * rehashing the buckets never invalidates one a caller is holding. The storage
+ * stays counted in uint32s whatever a key can name, which is why the interner
+ * refuses a name it could not still reach rather than issuing a wide one.
  */
 typedef struct cf_interner {
     cf_string *texts;
@@ -154,6 +176,9 @@ void cf_interner_free(cf_interner *interner);
 /* CF_NO_NAME if the bytes could not be copied. */
 cf_name cf_intern(cf_interner *interner, cf_string text);
 cf_name cf_intern_text(cf_interner *interner, const char *chars);
+
+/* The bytes an interned name was made from. A key cf_item_key composed names no
+ * text, so it answers empty - as does a name this table never issued. */
 cf_string cf_interned(const cf_interner *interner, cf_name name);
 
 /* Bytes the interner owns until destruction: every issued name's characters

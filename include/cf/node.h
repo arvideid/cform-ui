@@ -93,9 +93,10 @@ typedef enum cf_announce {
  * array, and every event dispatched before the next cf_frame_begin hands the
  * data pointers back to their callbacks.
  *
- * `key` is the node's identity, an interned name that every build meaning
- * the same node reuses. A node without a key is reidentified by position:
- * the child that sat at its ordinal under the same parent keeps the slot.
+ * `key` is the node's identity, which every build meaning the same node
+ * reuses: an interned name, or the pair cf_item_key composes from an owner and
+ * one of its values. A node without a key is reidentified by position: the
+ * child that sat at its ordinal under the same parent keeps the slot.
  */
 typedef struct cf_node {
     cf_name key;
@@ -245,6 +246,10 @@ void cf_frame_begin(cf_ctx *ctx);
  * life of the context rather than the frame, because a number handed to a stored
  * record has to outlive the call that made it.
  *
+ * A key a build can count instead of spelling out is cf_item_key's: it needs no
+ * text and keeps none, so a page that walks a thousand rows holds the one name
+ * its owner carries rather than a thousand strings.
+ *
  * CF_NO_NAME answers a context that was not given, an empty string, or an interner
  * the heap refused.
  */
@@ -294,7 +299,8 @@ const cf_theme *cf_theme_of(const cf_ctx *ctx);
 const cf_clipboard *cf_clipboard_of(const cf_ctx *ctx);
 
 /*
- * A block of build state keyed by an interned name. Every request under the
+ * A block of build state keyed by a name, or by one of an owner's values as
+ * cf_item_key composes them. Every request under the
  * same name answers the same memory, whatever the declaration around it
  * does, and the block starts zeroed. A request larger than the one before
  * it moves the block and keeps the bytes it already held, so a pointer into
@@ -527,6 +533,12 @@ void cf_dirty_subtree(cf_ctx *ctx, uint32_t slot);
  * against the slots they share, so duplicates keep the slots they kept and
  * one beyond them is new.
  *
+ * A key reaches the whole tree rather than the parent under it: two boxes at one
+ * depth carrying one key are the same box to the diff, wherever they sit. The
+ * pairs cf_item_key composes are scoped by their owner, so rows of two lists
+ * named differently never read as each other - and two lists declared under one
+ * name do, exactly as two plain boxes carrying one key do.
+ *
  * Returns the root's slot, CF_NO_LINK when nothing was declared or the
  * frame arena could not serve the walk - the frame then yields no view.
  */
@@ -555,7 +567,8 @@ const cf_rect *cf_frame_rect(const cf_ctx *ctx, uint32_t slot);
  * The slot the retained tree carries a box keyed `name` at, or CF_NO_LINK when no live box is
  * keyed that way - the way back from a word a caller owns (an address's fragment, a chapter
  * number, the title of a dialog) to the box that word named. A key is what the build interned
- * with cf_ctx_key and declared on a node, and the tree this reads is the store's rather than one
+ * with cf_ctx_key or composed with cf_item_key and declared on a node, and the tree this reads
+ * is the store's rather than one
  * frame's, so a box the build before this one declared is found here even while the coming frame
  * is still being written. A box the last diff retired answers none: the store stops handing out
  * its slot, so a key some page held and no longer declares reads as absent instead of as

@@ -9,9 +9,13 @@
  * typical UI never pays for the first doubling. */
 #define INTERNER_INITIAL_CAPACITY 64
 
+/* The first number an item key holds, and one past the last name this can
+ * issue: the two kinds of key therefore never read as each other. */
+#define ITEM_NAME_LIMIT 0x100000000ull
+
 /* Marks a lookup that started at the bucket head; the storage indices it
  * walks from there begin at zero, so none of them can double as the mark. */
-#define NO_PREVIOUS UINT32_MAX
+#define NO_PREVIOUS SIZE_MAX
 
 static bool text_equal(cf_string stored, cf_string other) {
     if (stored.length != other.length) {
@@ -59,13 +63,13 @@ static void interned_rehash(cf_interner *interner, size_t bucket_count) {
         return;
     }
 
-    for (cf_name name = 0; name < interner->count; ++name) {
+    for (size_t index = 0; index < interner->count; ++index) {
         const uint32_t hash =
-            cf_hash_bytes(interner->texts[name].chars, interner->texts[name].length);
+            cf_hash_bytes(interner->texts[index].chars, interner->texts[index].length);
         uint32_t *slot = &buckets[hash % bucket_count];
 
-        interner->chains[name] = *slot;
-        *slot = name + 1u;
+        interner->chains[index] = *slot;
+        *slot = (uint32_t)(index + 1u);
     }
 
     free(interner->buckets);
@@ -101,8 +105,8 @@ void cf_interner_free(cf_interner *interner) {
         return;
     }
 
-    for (cf_name name = 0; name < interner->count; ++name) {
-        free((void *)interner->texts[name].chars);
+    for (size_t index = 0; index < interner->count; ++index) {
+        free((void *)interner->texts[index].chars);
     }
 
     free(interner->texts);
@@ -119,16 +123,24 @@ cf_name cf_intern(cf_interner *interner, cf_string text) {
     const uint32_t hash = cf_hash_bytes(text.chars, text.length);
     const size_t head = hash % interner->bucket_count;
 
-    cf_name previous = NO_PREVIOUS;
+    size_t previous = NO_PREVIOUS;
     uint32_t *link = &interner->buckets[head];
 
     while (*link != 0u) {
-        const cf_name existing = *link - 1u;
+        const size_t existing = *link - 1u;
         if (text_equal(interner->texts[existing], text)) {
-            return existing + 1u;
+            return (cf_name)existing + 1u;
         }
         previous = existing;
         link = &interner->chains[existing];
+    }
+
+    /* A name is one above the storage index that holds it, and an item key
+     * begins at the first number past a uint32, so the last name the table can
+     * issue is the one below that range. Beyond it the two kinds would start
+     * reading as each other, which is a refusal rather than a collision. */
+    if (interner->count >= ITEM_NAME_LIMIT) {
+        return CF_NO_NAME;
     }
 
     if (interner->count == interner->capacity &&
@@ -144,7 +156,7 @@ cf_name cf_intern(cf_interner *interner, cf_string text) {
     memcpy(owned, text.chars, text.length);
     owned[text.length] = '\0';
 
-    const cf_name fresh = (cf_name)interner->count;
+    const size_t fresh = interner->count;
     interner->texts[fresh] = (cf_string){.chars = owned, .length = text.length};
     interner->chains[fresh] = 0u;
     interner->count++;
@@ -153,7 +165,7 @@ cf_name cf_intern(cf_interner *interner, cf_string text) {
      * found again by index rather than through the pointer held before it. */
     uint32_t *slot =
         previous == NO_PREVIOUS ? &interner->buckets[head] : &interner->chains[previous];
-    *slot = fresh + 1u;
+    *slot = (uint32_t)(fresh + 1u);
 
     if (interner->count * 100u > interner->bucket_count * INTERNER_LOAD_FACTOR_PERCENT) {
         interned_rehash(interner, interner->bucket_count * 2);
@@ -161,7 +173,18 @@ cf_name cf_intern(cf_interner *interner, cf_string text) {
 
     /* The storage indexes names from zero, so the name a caller holds sits
      * one above its storage index and zero stays free to name nothing. */
-    return fresh + 1u;
+    return (cf_name)fresh + 1u;
+}
+
+cf_name cf_item_key(cf_name owner, uint32_t item) {
+    if (owner == CF_NO_NAME || owner >= ITEM_NAME_LIMIT) {
+        return CF_NO_NAME;
+    }
+
+    /* The owner is an interned name, so it fits under the shift and every key
+     * this returns sits at or above the range the interner can reach: the pair
+     * is exact, needs no table, and no two owners share a value. */
+    return ((cf_name)owner << 32) | item;
 }
 
 cf_name cf_intern_text(cf_interner *interner, const char *chars) {

@@ -1,5 +1,3 @@
-#include <stdio.h>
-
 #include "cf/widget.h"
 
 /* The bytes one list keeps for the dispatch it drives: the context to read
@@ -12,12 +10,6 @@ typedef struct list_data {
     float row_height;
     float content_height;
 } list_data;
-
-/* Enough for a build's name and the row's index. The name is capped so the
- * index suffix always survives: writing the whole name first could push the
- * `/%u` off the end, and two rows then intern the same key and reconcile
- * onto each other's slots. Truncating the name keeps every index distinct. */
-#define ROW_KEY_MAX 64u
 
 static void list_pointer(cf_event *event, void *user_data) {
     list_data *list = user_data;
@@ -103,17 +95,13 @@ cf_node cf_list(cf_ctx *ctx, const char *name, float viewport_height, float row_
         rows[i] = make_row(ctx, index, user_data);
         rows[i].style.height = CF_PX(row_height);
 
+        /* A row the factory left nameless is still one item of this list, and
+         * that is enough to be: the list's own key beside the row's index. No
+         * text is spelled out, so walking a thousand data items costs the one
+         * name the list was given rather than a thousand strings the interner
+         * would hold until it was destroyed. */
         if (rows[i].key == CF_NO_NAME) {
-            char text[ROW_KEY_MAX];
-            /* Leave the widest index a uint32 can print its own bytes plus the
-             * slash; the name fills the rest and truncates before the index. */
-            const int name_room = (int)(sizeof text - 12u);
-            int name_len = 0;
-            while (name_len < name_room && name[name_len] != '\0') {
-                ++name_len;
-            }
-            (void)snprintf(text, sizeof text, "%.*s/%u", name_len, name, index);
-            rows[i].key = cf_ctx_key(ctx, text);
+            rows[i].key = cf_item_key(data->key, index);
         }
     }
 

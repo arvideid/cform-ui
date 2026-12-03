@@ -5,12 +5,14 @@
 #include "node/internal.h"
 
 static uint32_t identity_hash(cf_name key, uint32_t depth) {
-    const uint64_t pair = ((uint64_t)key << 32) | depth;
-    return cf_hash_bytes(&pair, sizeof pair);
+    /* The two halves are folded rather than packed into one wider number: a key
+     * already spans the width a pair could be packed into, and folding needs no
+     * agreement about the padding a staged structure would carry. */
+    return cf_hash_fold(cf_hash_bytes(&depth, sizeof depth), &key, sizeof key);
 }
 
-/* The full identity of a keyed member. The staging bytes start zeroed so
- * the alignment gaps ride the same hash every frame. */
+/* The full identity of a keyed member. The staging bytes start zeroed so the
+ * members hash the same way whatever the compiler left between them. */
 static uint32_t member_hash(cf_name key, uint32_t depth, uint32_t ordinal) {
     struct {
         cf_name key;
