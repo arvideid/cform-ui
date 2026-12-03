@@ -106,6 +106,34 @@ static void cf_string_of_reads_a_nul_terminated_buffer(void) {
     CF_CHECK(memcmp(substring.chars, "cd", 2) == 0, "a length-carrying slice needs no terminator");
 }
 
+/*
+ * A key can be two numbers instead of a string: cf_item_key puts one value
+ * inside one owner. Nothing about the pair is retained, so it has no bytes to
+ * read back and no way to be mistaken for the name its owner was interned
+ * under, whichever values either half holds.
+ */
+static void an_item_key_names_no_text_and_never_a_name(void) {
+    cf_interner interner;
+    CF_CHECK(cf_interner_init(&interner, 8), "interner initializes");
+
+    const cf_name mail = cf_intern_text(&interner, "mail");
+    const cf_name third = cf_item_key(mail, 3u);
+
+    CF_CHECK(third != CF_NO_NAME, "a value under an owner is a key");
+    CF_CHECK(third == cf_item_key(mail, 3u), "composing it again asks for the same one");
+    CF_CHECK(third != mail, "and not the owner's own key");
+    CF_CHECK(third != cf_item_key(mail, 4u), "nor the row below it");
+    CF_CHECK(cf_item_key(cf_intern_text(&interner, "notes"), 3u) != third,
+             "the same value inside another owner is another key");
+    CF_CHECK(cf_interned(&interner, third).chars == NULL, "the pair has no text behind it");
+    CF_CHECK(cf_item_key(CF_NO_NAME, 3u) == CF_NO_NAME, "a value with no owner is no key");
+    /* An item key is not itself an owner: the number range a pair lives in is the
+     * range that says "no interned name", so one value cannot hold another. */
+    CF_CHECK(cf_item_key(third, 2u) == CF_NO_NAME, "and a value cannot own a value of its own");
+
+    cf_interner_free(&interner);
+}
+
 int main(void) {
     printf("intern\n");
     CF_RUN(interning_equal_text_returns_the_same_name);
@@ -114,5 +142,6 @@ int main(void) {
     CF_RUN(interned_text_is_owned_by_the_table);
     CF_RUN(names_survive_the_table_doubling);
     CF_RUN(cf_string_of_reads_a_nul_terminated_buffer);
+    CF_RUN(an_item_key_names_no_text_and_never_a_name);
     return CF_REPORT();
 }

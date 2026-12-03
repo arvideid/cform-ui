@@ -587,6 +587,104 @@ static void a_context_from_a_config_of_nothing_is_a_valid_start(void) {
     cf_ctx_free(ctx);
 }
 
+/*
+ * A row of a list is data rather than a word the build spelled, so its key is the
+ * list's name beside the row's index. The state door takes that pair the way it
+ * takes a name: the value holds its own block, its neighbours hold theirs, and the
+ * bytes outlive the frame that wrote them.
+ */
+static void a_value_holds_a_block_of_its_own(void) {
+    cf_ctx *ctx = context_of();
+
+    if (ctx == NULL) {
+        return;
+    }
+
+    const cf_name list = cf_ctx_key(ctx, "mail");
+    const cf_name third = cf_item_key(list, 3u);
+
+    cf_frame_begin(ctx);
+
+    int *owner = cf_state(ctx, list, sizeof *owner);
+    int *row = cf_state(ctx, third, sizeof *row);
+    const int *again = cf_state(ctx, third, sizeof *again);
+
+    CF_CHECK(owner != NULL && row != NULL, "the owner and one of its values are each served");
+    CF_CHECK(row == again, "two requests under one value answer the same bytes");
+    CF_CHECK(row != owner, "and a value is not a block holding its owner's bytes");
+
+    if (row != NULL) {
+        *row = 11;
+    }
+    if (owner != NULL) {
+        *owner = 5;
+    }
+
+    cf_frame_begin(ctx);
+
+    const int *kept = cf_state(ctx, third, sizeof *kept);
+    int *fourth = cf_state(ctx, cf_item_key(list, 4u), sizeof *fourth);
+
+    CF_CHECK(kept != NULL && *kept == 11, "the value's block carries what its frame wrote");
+    CF_CHECK(fourth != NULL && *fourth == 0, "the row below it starts empty, not carrying it");
+    CF_CHECK(cf_state(ctx, cf_item_key(CF_NO_NAME, 3u), sizeof *fourth) == NULL,
+             "a value with no owner is refused at the same door as no name at all");
+
+    /* The value's number is allowed to read as the owner's own - a list interned as
+     * the first name and a row asked for by that same number - and a key is still a
+     * whole value rather than one half of one compared on its own. */
+    const cf_name shadow = cf_item_key(list, (uint32_t)list);
+    const int *shadowed = cf_state(ctx, shadow, sizeof *shadowed);
+
+    CF_CHECK(shadow != list, "a pair is never the number of the name it is under");
+    CF_CHECK(shadowed != NULL && shadowed != owner,
+             "and it is served its own block rather than its owner's");
+
+    cf_ctx_free(ctx);
+}
+
+/*
+ * The count of values a page walks through is not a count of names it owns: the pair
+ * costs nothing to make and nothing to keep, so scrolling through five thousand rows
+ * leaves the interner holding exactly what it held before the wheel was turned.
+ */
+static void walking_many_values_interns_nothing(void) {
+    cf_ctx *ctx = context_of();
+
+    if (ctx == NULL) {
+        return;
+    }
+
+    const cf_name list = cf_ctx_key(ctx, "mail");
+    const cf_mem_stats started = cf_memory_of(ctx);
+    size_t held_peak = 0u;
+    bool served = true;
+
+    for (uint32_t round = 0u; round < 250u; ++round) {
+        cf_frame_begin(ctx);
+
+        for (uint32_t i = 0u; i < 20u; ++i) {
+            if (cf_state(ctx, cf_item_key(list, round * 20u + i), 32u) == NULL) {
+                served = false;
+            }
+        }
+
+        const size_t held = cf_state_bytes(ctx);
+
+        if (held > held_peak) {
+            held_peak = held;
+        }
+    }
+
+    const cf_mem_stats ended = cf_memory_of(ctx);
+
+    CF_CHECK(served, "every value is served a block");
+    CF_CHECK(ended.names == started.names, "five thousand values interned no text at all");
+    CF_CHECK(held_peak <= 2u * 20u * 32u, "and no round held past the two still on screen");
+
+    cf_ctx_free(ctx);
+}
+
 int main(void) {
     printf("node state\n");
 
@@ -606,6 +704,8 @@ int main(void) {
     CF_RUN(a_borrowed_pair_is_named_through_the_context);
     CF_RUN(a_context_created_from_a_config_answers_what_it_was_given);
     CF_RUN(a_context_from_a_config_of_nothing_is_a_valid_start);
+    CF_RUN(a_value_holds_a_block_of_its_own);
+    CF_RUN(walking_many_values_interns_nothing);
 
     return CF_REPORT();
 }
