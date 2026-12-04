@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "cf/backend.h"
 #include "cf/node.h"
 #include "cf/paint.h"
 #include "cf/text.h"
@@ -66,6 +67,10 @@ static const cf_text_content cell_text = {
 
 #define SURFACE_WIDTH 1280.0f
 #define SURFACE_HEIGHT 720.0f
+/* The output the roadmap's HUD raster budget names. A frame is timed on it as well as on the rig's
+ * own surface, because the budget is stated against this one. */
+#define BUDGET_WIDTH 1024u
+#define BUDGET_HEIGHT 720u
 
 typedef struct {
     const char *label;
@@ -242,6 +247,81 @@ static bool stream_matches_tier(const cf_command_list *list, uint32_t row_count,
            texts == expected_texts(row_count, cell_count);
 }
 
+/*
+ * One stream, one output size, the fastest submit of FRAMES. The renderer's own counters come back
+ * with the time because what a smaller output cut is part of the number: a raster measured on a
+ * frame the page overflows is measured on less work than the page asked for.
+ */
+static double raster_ms(const cf_command_list *list, uint32_t width, uint32_t height,
+                        uint32_t *drawn, uint32_t *skipped) {
+    cf_software frame = {0};
+    const cf_backend backend = cf_backend_software(&frame, &(cf_software_config){width, height});
+    double best = -1.0;
+
+    for (uint32_t i = 0u; i < FRAMES; ++i) {
+        struct timespec started;
+        struct timespec finished;
+
+        timespec_get(&started, TIME_UTC);
+        backend.submit(backend.user_data, list->commands, list->count);
+        timespec_get(&finished, TIME_UTC);
+
+        const double ms = elapsed_ms(&started, &finished);
+
+        if (best < 0.0 || ms < best) {
+            best = ms;
+        }
+    }
+
+    *drawn = frame.drawn;
+    *skipped = frame.skipped;
+    backend.destroy(backend.user_data);
+
+    return best;
+}
+
+/*
+ * The same stream turned into bytes by the reference renderer. The roadmap's HUD budget is a frame
+ * a host puts on screen, and a frame is a raster as much as a list, so the number belongs beside
+ * the paint number rather than in a program nobody runs. The whole surface is filled by the page's
+ * own box, which is why this costs a screenful of blending and not five hundred small ones: a HUD
+ * that clears its region pays for the region.
+ *
+ * Two outputs are timed: the rig's own 1280x720, which is the surface the tree was laid out for and
+ * so draws every command it emitted, and the 1024x720 the budget names, where the columns past the
+ * edge are cut - the pair is what lets a reader see that the smaller number is fewer pixels rather
+ * than a faster renderer.
+ */
+static void bench_raster(const char *label, const cf_command_list *list) {
+    uint32_t drawn = 0u;
+    uint32_t skipped = 0u;
+    const double full =
+        raster_ms(list, (uint32_t)SURFACE_WIDTH, (uint32_t)SURFACE_HEIGHT, &drawn, &skipped);
+
+    CF_CHECK(drawn == list->count && skipped == 0u,
+             "the tier's own stream reaches the output it was sized to");
+
+    uint32_t cut = 0u;
+    uint32_t kept = 0u;
+    const double target = raster_ms(list, BUDGET_WIDTH, BUDGET_HEIGHT, &kept, &cut);
+
+    CF_CHECK(kept + cut == list->count, "and every command of the budget pass was counted once");
+
+    char key[64];
+    snprintf(key, sizeof key, "%s_raster_ms", label);
+    bench_result(key, full, "ms");
+    snprintf(key, sizeof key, "%s_raster_ns_per_command", label);
+    bench_result(key, full * NS_PER_MS / (double)list->count, "ns");
+    snprintf(key, sizeof key, "%s_raster_pixels", label);
+    bench_result(key, (double)SURFACE_WIDTH * (double)SURFACE_HEIGHT, "count");
+    snprintf(key, sizeof key, "%s_raster_budget_ms", label);
+    bench_result(key, target, "ms");
+    snprintf(key, sizeof key, "%s_raster_budget_pixels", label);
+    bench_result(key, (double)BUDGET_WIDTH * (double)BUDGET_HEIGHT, "count");
+    snprintf(key, sizeof key, "%s_raster_budget_cut", label);
+    bench_result(key, (double)cut, "count");
+}
+
 static void bench_tier(cf_ctx *ctx, const paint_tier *tier) {
     build_tree(tier->rows, tier->cells);
     const size_t laid_out = lay_out(ctx);
@@ -302,6 +382,12 @@ static void bench_tier(cf_ctx *ctx, const paint_tier *tier) {
     bench_result(key, (double)last_bytes / 1024.0, "KiB");
     snprintf(key, sizeof key, "%s_ns_per_command", tier->label);
     bench_result(key, best * NS_PER_MS / (double)wanted, "ns");
+
+    /* The stream that was just timed is still standing in the arena: no rewind between the paint
+     * and the raster, so both numbers describe the same bytes. */
+    cf_arena_rewind(&scratch, laid_out);
+    const cf_command_list raster = paint(ctx, surface_viewport());
+    bench_raster(tier->label, &raster);
 }
 
 int main(void) {
