@@ -203,6 +203,49 @@ static void the_bar_is_wide_as_the_number_says(void) {
     cf_ctx_free(ctx);
 }
 
+/* A bar a page lines up beside its own blocks is handed nothing to stretch against, and two of the
+ * three boxes the widget builds state no length of their own: left to its content the bar is as
+ * wide as its mark, which is a ring with no track under it and a number with no room to be drawn
+ * in. The design system states a floor for exactly that page, and this is the frame that asks for
+ * it. */
+static cf_node build_beside(cf_ctx *ctx, void *user_data) {
+    page *seen = user_data;
+    cf_node bar = cf_slider(
+        ctx, "level", (cf_range){&seen->level, seen->low, seen->high, seen->step}, NULL, NULL);
+    cf_style line = cf_style_default();
+
+    line.direction = CF_DIRECTION_ROW;
+    line.align_items = CF_ALIGN_START;
+
+    return cf_row(ctx, line, &bar, 1u);
+}
+
+static void a_bar_nobody_sized_is_still_long_enough_to_aim_at(void) {
+    cf_ctx ctx;
+    page seen = {0};
+    cf_command_list stream = {0};
+
+    open_stepping(&seen);
+
+    if (!context_of(&ctx, true)) {
+        return;
+    }
+
+    cf_frame_run(&ctx, build_beside, &seen, (cf_size){.width = 240.0f, .height = 40.0f},
+                 1.0f / 60.0f, &stream);
+
+    CF_CHECK(about(bar_rect(&ctx).width, 160.0f), "the bar is drawn at the floor, not at its mark");
+    CF_CHECK(about(part_rect(&ctx, 1u).width, 18.0f), "while the mark keeps the width it states");
+    /* What is left of the bar once its edges and its mark are counted out is the whole room the
+     * number has to be spent in - the same arithmetic the 200-point frame above divides. */
+    CF_CHECK(about(part_rect(&ctx, 0u).width, (160.0f - 2.0f - 18.0f) * 0.4f),
+             "and the number still has a length to be spent along");
+    CF_CHECK(about(part_rect(&ctx, 2u).width, (160.0f - 2.0f - 18.0f) * 0.6f),
+             "with the rest of it waiting ahead of the mark");
+
+    cf_ctx_free(&ctx);
+}
+
 /* The mark's drawn centre is where the number says it is, and grabbing it there moves nothing: the
  * layout's ratio and the inverse a press reads off the pointer are the same arithmetic. A control
  * that jumped on a grab would be the complaint every real slider is made of. */
@@ -635,6 +678,7 @@ int main(void) {
     printf("widget slider\n");
 
     CF_RUN(the_bar_is_wide_as_the_number_says);
+    CF_RUN(a_bar_nobody_sized_is_still_long_enough_to_aim_at);
     CF_RUN(grabbing_the_mark_leaves_the_number_where_it_was_grabbed);
     CF_RUN(a_press_jumps_and_a_drag_past_the_end_stops_there);
     CF_RUN(the_arrows_take_one_step_counted_from_the_low_end);

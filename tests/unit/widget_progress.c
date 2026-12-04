@@ -198,6 +198,52 @@ static void the_bar_divides_its_width_by_the_number_the_page_holds(void) {
     cf_ctx_free(ctx);
 }
 
+/* The same bar in the shape a page actually drops it into: beside a button, in a row that stretches
+ * nothing. Two boxes with no length of their own and a number asking for a quarter of them add up
+ * to a bar of no width at all, so the well the theme paints is the only thing that can give the
+ * measurement a length. */
+static cf_node build_beside(cf_ctx *ctx, void *user_data) {
+    page *seen = user_data;
+    cf_node bar = cf_progress(
+        ctx, BAR, (cf_range){.value = &seen->done, .low = 0.0f, .high = 100.0f, .step = 0.0f});
+    cf_style line = cf_style_default();
+
+    line.direction = CF_DIRECTION_ROW;
+    line.align_items = CF_ALIGN_START;
+
+    return cf_row(ctx, line, &bar, 1u);
+}
+
+static cf_command_list step_beside(cf_ctx *ctx, page *seen) {
+    cf_command_list stream = {0};
+
+    cf_frame_run(ctx, build_beside, seen, (cf_size){.width = 240.0f, .height = 40.0f}, 1.0f / 60.0f,
+                 &stream);
+
+    return stream;
+}
+
+static void a_bar_nobody_sized_still_has_a_well_to_fill(void) {
+    cf_ctx ctx;
+    page seen = {.done = 25.0f};
+
+    if (!context_of(&ctx, true)) {
+        return;
+    }
+
+    cf_command_list stream = step_beside(&ctx, &seen);
+    cf_rect track = {0};
+    cf_rect fill = {0};
+
+    CF_CHECK(last_fill(&stream, TRACK_TONE, &track), "a page that sized nothing still got a well");
+    CF_CHECK(fabsf(track.width - 160.0f) < 0.5f, "at the length the theme states rather than none");
+    CF_CHECK(last_fill(&stream, INK_TONE, &fill), "and the work has somewhere to be drawn");
+    CF_CHECK(fabsf(fill.width - (track.width - 2.0f) * 0.25f) < 0.5f,
+             "a quarter of that length, which is what the number said");
+
+    cf_ctx_free(&ctx);
+}
+
 /*
  * A page whose measurement ran past the end it stated is drawn and announced at that end, and the
  * bar leaves the number alone: it is the one control here that is never asked to write anything
@@ -483,6 +529,7 @@ static void a_bar_that_was_handed_nothing_declares_nothing(void) {
 
 int main(void) {
     CF_RUN(the_bar_divides_its_width_by_the_number_the_page_holds);
+    CF_RUN(a_bar_nobody_sized_still_has_a_well_to_fill);
     CF_RUN(a_number_past_the_end_is_drawn_and_heard_at_the_end);
     CF_RUN(a_number_below_the_end_it_stated_is_drawn_and_heard_at_the_start);
     CF_RUN(a_bar_answers_no_hand_and_no_keyboard);

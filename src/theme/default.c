@@ -163,9 +163,18 @@ static const cf_theme
                      * already wears as an edge, and the filled part and the mark take the ink
                      * the page reads by. The height is the hit area as much as the paint - a
                      * person aims at a bar with a pointer and holds it, so it is wider than the
-                     * line they see on the way past. */
+                     * line they see on the way past.
+                     *
+                     * The length is a floor rather than a size. Two of the three boxes the
+                     * widget puts in the bar state no length of their own - they take the width
+                     * the bar is given, in the number's ratio - so a bar nobody sized is as long
+                     * as its mark, which is 18 points of ring and nothing to aim at. A floor is
+                     * what fixes that without a claim on the page's layout: `width` here would
+                     * win against the stretch a column hands the bar, and a bar that fills its
+                     * line is the answer a page usually wants. */
                     [CF_ROLE_SLIDER] =
                         {.base = {.height = PX(12.0f),
+                                  .min_width = PX(160.0f),
                                   .background = {.present = true, .value = RGBA(212, 212, 212)},
                                   .border = {PX(1.0f), PX(1.0f), PX(1.0f), PX(1.0f)},
                                   .border_color = {.present = true, .value = RGBA(212, 212, 212)},
@@ -222,24 +231,34 @@ static const cf_theme
                      * filled part and a ring's dot take, so the bar that carries the result of a
                      * decision and the controls that asked for it read as one system. No state
                      * edges it, because a person cannot reach a bar: the keyboard never stands on
-                     * it and a hand that points at it changes nothing about the work. */
-                    [CF_ROLE_PROGRESS] =
-                        {.base =
-                             {.height = PX(10.0f),
-                              .background = {.present = true, .value = RGBA(212, 212, 212)},
-                              .border_color = {.present = true, .value = RGBA(212, 212, 212)},
-                              .border = {PX(1.0f), PX(1.0f), PX(1.0f), PX(1.0f)},
-                              .margin = MARGINS,
-                              .flex_shrink = SHRINK,
-                              .radius = 5.0f},
-                         /* A page that paused its work says so on the bar, and the paused bar steps
-                          * back to #e5e5e5 - the tone every other family in this table wears when
-                          * it stops answering. It has to be a step back rather than a step forward:
-                          * a bar is measured by the ink inside it, so the well is the one part that
-                          * can carry the stopped look without competing with the mark. */
-                         .disabled =
-                             {.background = {.present = true, .value = RGBA(229, 229, 229)},
-                              .border_color = {.present = true, .value = RGBA(229, 229, 229)}}},
+                     * it and a hand that points at it changes nothing about the work.
+                     *
+                     * The floor is the range's, for the same reason and more so: at zero the
+                     * filled part asks for nothing at all, so a bar nobody sized has no width to
+                     * divide. */
+                    [CF_ROLE_PROGRESS] = {.base = {.height = PX(10.0f),
+                                                   .min_width = PX(160.0f),
+                                                   .background = {.present = true,
+                                                                  .value = RGBA(212, 212, 212)},
+                                                   .border_color = {.present = true,
+                                                                    .value = RGBA(212, 212, 212)},
+                                                   .border = {PX(1.0f),
+                                                              PX(1.0f), PX(1.0f), PX(1.0f)},
+                                                   .margin = MARGINS,
+                                                   .flex_shrink = SHRINK,
+                                                   .radius = 5.0f},
+                                          /* A page that paused its work says so on the bar, and the
+                                           * paused bar steps back to #e5e5e5 - the tone every other
+                                           * family in this table wears when it stops answering. It
+                                           * has to be a step back rather than a step forward: a bar
+                                           * is measured by the ink inside it, so the well is the
+                                           * one part that can carry the stopped look without
+                                           * competing with the mark. */
+                                          .disabled = {.background = {.present = true,
+                                                                      .value = RGBA(229, 229, 229)},
+                                                       .border_color = {.present = true,
+                                                                        .value =
+                                                                            RGBA(229, 229, 229)}}},
                 },
 };
 
