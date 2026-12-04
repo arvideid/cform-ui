@@ -23,6 +23,18 @@ static void record_submit(void *user_data, const cf_command *commands, uint32_t 
         return;
     }
 
+    /* The frame being replaced owns nothing but the store array, so the bytes it
+     * copied for its text come back here. A submit that only reset the count would
+     * pay for every frame out of what the session had left, and a session long
+     * enough would start answering with the commands that still fitted - the text
+     * going first, because a line is the biggest thing a frame carries. */
+    if (recorder->commands != NULL) {
+        const size_t array_start =
+            (size_t)((uint8_t *)recorder->commands - recorder->arena->memory);
+        const size_t array_bytes = (size_t)recorder->capacity * sizeof *recorder->commands;
+        cf_arena_rewind(recorder->arena, array_start + array_bytes);
+    }
+
     recorder->count = 0u;
 
     if (commands == NULL) {
