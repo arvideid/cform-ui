@@ -111,9 +111,11 @@ jobs:
       - name: Documentation drift
         run: python3 tools/check_docs.py
 
-      # Informational for one release: it prints the public names nothing in the tree
-      # calls, and it turns red only once that list has been worked through - a name
-      # nobody outside can reach is a name nobody has decided what it is for.
+      # Gating. It arrived informational so that the list of unexplained names could be worked
+      # through first, and it is now empty: every public name is either reached by a caller in the
+      # tree or carries a row in the allow-list saying who outside the tree calls it. A name that
+      # can say neither is a name nobody has decided what it is for, and this step is where it stops
+      # being allowed to ride along.
       - name: Public reachability
         run: python3 tools/check_reachability.py
 

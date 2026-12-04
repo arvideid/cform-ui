@@ -8,9 +8,10 @@ first adopter who needs it. Every public name should be reachable from the libra
 code, from an example, or from the consumer program that a CI job builds against an
 installed tree.
 
-Informational for one release, then gating. A rule that fires on ninety pre-existing rows
-the day it lands teaches people to silence it rather than to fix it, so the default exit
-code is zero and `--strict` is the day the list has been worked through.
+Gating. A rule that fired on ninety pre-existing rows the day it landed would teach people to
+silence it rather than to fix it, so it arrived informational and the list was worked through
+first: what is left below is not a backlog of exemptions but the set of names the tree can say
+are somebody else's call.
 
 The allow-list is not an escape hatch, it is the argument: every entry names why a symbol
 has no caller in the tree, and an entry that cannot say is a symbol to delete.
@@ -46,6 +47,14 @@ NAME = r"(?:cf_[a-z0-9_]+|CF_[A-Z0-9_]+)"
 CALL_OF = re.compile(r"\b(" + NAME + r")\s*\(")
 ADDRESS_OF = re.compile(r"&\s*(" + NAME + r")\b")
 
+# A name handed over as a value. C lets a caller take a function's address by writing its
+# name alone, so `view->open_url = cf_web_open_url;` passes the function over exactly as
+# `&cf_web_open_url` does - and a gate that reads only the second spelling reports a wired-up
+# callback as unreachable. The `=` or `.` before the name is also what keeps this off a
+# definition, which a type always precedes, so no line this matches excuses the symbol it is
+# looking at the way the call pattern has to be guarded.
+ASSIGNED = re.compile(r"(?:[=.])\s*(" + NAME + r")\s*(?:[,;})]|$)", re.M)
+
 # Symbols the host or the build calls, so no caller in this tree can exist.
 ALLOW = {
     # A port owns these: the frame driver hands them to the platform, the platform answers
@@ -55,6 +64,24 @@ ALLOW = {
     "cf_font_sdl": "a caller opens a face; the library only reads one",
     "cf_font_sdl_close": "the pair of cf_font_sdl, and the caller owns the handle",
     "cf_clipboard_sdl": "a host decides whether text leaves the window at all",
+
+    # The host's side of the library's own seams. Each row answers the question this gate
+    # really asks - who, outside a test, is meant to call this? - and a name whose answer is
+    # "nobody, I just never thought about it" is a name to delete rather than a row to add.
+    "cf_error_message": "why a boundary refused is asked by the program showing the page, not by the frame that refused",
+    "cf_state_bytes": "the number a host watches to learn a long run is not growing",
+    "cf_focus": "moving the keyboard by hand is a host's decision, not one a frame makes",
+    "cf_focused": "state asked by reference, from a handler holding an id rather than a slot",
+    "cf_hovered": "state asked by reference, from a handler holding an id rather than a slot",
+    "cf_hit_test": "what lies under a point is asked by the code that owns the point",
+    "cf_node_slot": "the reference-to-slot step for a caller holding an id across frames",
+    "cf_dirty_subtree": "a host invalidates what it changed behind the library's back",
+    "cf_text_measure": "named by cf_node::measure, so the box carrying it is a caller's to write",
+    "cf_image_measure": "named by cf_node::measure for a replaced element, as cf_text_measure is for a run",
+    "cf_interned": "the bytes behind a key, read back by whoever displays them",
+    "cf_use_clipboard": "cf_use_theme's twin: a host swaps the board between frames, and a field cuts into whatever it names",
+    "CF_CHILDREN": "what CF_COL and CF_ROW expand to, and a header is not a caller to this gate",
+    "CF_CHILD_COUNT": "counted by CF_CHILDREN, and spelled out by a host's own variadic builder",
 }
 
 # Declared for a caller that lives in another language or another repository.
@@ -93,7 +120,14 @@ def declared():
     return found
 
 
-COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+# Comments and literals come out before the search. A sentence that names a function is not a
+# call to it, and a documentation page that quotes a line of C is not a program that runs one -
+# which matters twice over here, because the site carries `(cf_node){.measure = cf_text_measure,`
+# as prose a reader copies out rather than as code the compiler sees. Letting either excuse an
+# unreachable API is how this gate would quietly stop meaning anything. One alternation, so a
+# quote inside a comment and a comment inside a string are each eaten by whichever owns them.
+PROSE = re.compile(
+    r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'', re.S)
 
 
 def sources():
@@ -102,11 +136,10 @@ def sources():
             continue
 
         for path in sorted(root.rglob("*.[ch]")):
-            # Comments come out before the search: a sentence that names a function is not
-            # a call to it, and letting prose excuse an unreachable API is how this gate
-            # would quietly stop meaning anything.
+            # Stripped before the search for the reason PROSE gives: what is left has to be
+            # code the compiler reads, not prose a reader copies.
             text = path.read_text(encoding="utf-8", errors="replace")
-            yield path, COMMENT.sub(" ", text)
+            yield path, PROSE.sub(" ", text)
 
 
 def used_names():
@@ -114,13 +147,14 @@ def used_names():
 
     A function body written in `src/` is the symbol existing, not the symbol being used:
     counting it would mark the whole library reachable and turn this into a report no
-    one has to read. A name taken as a value (`&cf_x`) counts, because something outside
-    the declaration is holding on to it.
+    one has to read. A name taken as a value (`&cf_x`, or `= cf_x` where a pointer field
+    is being filled) counts, because something outside the declaration is holding on to it.
     """
     used = set()
 
     for _, text in sources():
         used.update(match.group(1) for match in ADDRESS_OF.finditer(text))
+        used.update(match.group(1) for match in ASSIGNED.finditer(text))
 
         for match in CALL_OF.finditer(text):
             begin = text.rfind("\n", 0, match.start()) + 1
@@ -140,8 +174,7 @@ def used_names():
     return used
 
 
-def main(argv):
-    strict = "--strict" in argv
+def main():
     names = declared()
     used = used_names()
 
@@ -157,22 +190,17 @@ def main(argv):
           f"{len(orphans)} without a caller in src/, examples/ or tests/consumer/")
 
     for name, header in orphans:
-        excuse = "  <-- name it in the allow-list with a reason, or reach it"
-        print(f"  {name:<34} declared in include/cf/{header}{excuse}")
+        print(f"  {name:<34} declared in include/cf/{header}  <-- name it in the allow-list "
+              f"with a reason, or reach it")
 
     if orphans:
         print("\nAn API nothing in the tree calls has never had to work. Either a caller "
               "exists, or the allow-list says who outside the tree calls it, or the "
               "symbol goes.")
-
-        if strict:
-            return 1
-
-        print("Not gating yet: the rule turns red one release after it lands, once the "
-              "list above is either explained or emptied.")
+        return 1
 
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())
