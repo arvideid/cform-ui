@@ -81,28 +81,39 @@ typedef struct sdl_state {
  * is clamped to its rect - a radius past half the shorter extent would curl
  * the edges past each other - and a zero radius is a square corner whose arc
  * points all sit on it.
+ *
+ * The clamp is taken before the centers are placed, not after: a negative
+ * radius is a square corner, and a center worked out from the unclamped number
+ * would sit a quarter of its width outside the rect. The stroke between two
+ * perimeters is then no longer zero-area where a side was stated at nothing,
+ * and an uneven border paints a wedge along the edges it did not name.
  */
 static void rounded_perimeter(SDL_FRect rect, const float radii[4], SDL_FPoint *points) {
     const float half = (rect.w < rect.h ? rect.w : rect.h) * 0.5f;
+    float corner[4];
+
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        corner[i] = radii[i] < 0.0f ? 0.0f : (radii[i] > half ? half : radii[i]);
+    }
+
     const SDL_FPoint centers[4] = {
-        {rect.x + radii[0], rect.y + radii[0]},
-        {rect.x + rect.w - radii[1], rect.y + radii[1]},
-        {rect.x + rect.w - radii[2], rect.y + rect.h - radii[2]},
-        {rect.x + radii[3], rect.y + rect.h - radii[3]},
+        {rect.x + corner[0], rect.y + corner[0]},
+        {rect.x + rect.w - corner[1], rect.y + corner[1]},
+        {rect.x + rect.w - corner[2], rect.y + rect.h - corner[2]},
+        {rect.x + corner[3], rect.y + rect.h - corner[3]},
     };
     const float starts[4] = {180.0f, 270.0f, 0.0f, 90.0f};
 
     uint32_t at = 0u;
 
-    for (uint32_t corner = 0u; corner < 4u; ++corner) {
-        const float radius =
-            radii[corner] < 0.0f ? 0.0f : (radii[corner] > half ? half : radii[corner]);
+    for (uint32_t corner_index = 0u; corner_index < 4u; ++corner_index) {
+        const float radius = corner[corner_index];
 
         for (uint32_t step = 0u; step <= ARC_SEGMENTS; ++step) {
-            const float angle =
-                (starts[corner] + 90.0f * (float)step / (float)ARC_SEGMENTS) * SDL_PI_F / 180.0f;
-            points[at].x = centers[corner].x + radius * SDL_cosf(angle);
-            points[at].y = centers[corner].y + radius * SDL_sinf(angle);
+            const float angle = (starts[corner_index] + 90.0f * (float)step / (float)ARC_SEGMENTS) *
+                                SDL_PI_F / 180.0f;
+            points[at].x = centers[corner_index].x + radius * SDL_cosf(angle);
+            points[at].y = centers[corner_index].y + radius * SDL_sinf(angle);
             ++at;
         }
     }
