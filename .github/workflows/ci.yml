@@ -33,10 +33,12 @@ jobs:
         run: |
           # The example headers are part of the formatted set: a page shipped as a
           # header (the gallery, the host loop) is read by the tiers that include it,
-          # and an unformatted one is a diff every later edit has to walk around.
+          # and an unformatted one is a diff every later edit has to walk around. The
+          # one C++ tier is in it too - the compiled-C bridge is a claim the tree makes,
+          # and a file nobody formats is a file nobody keeps.
           mapfile -t sources < <(git ls-files \
-            'include/cf/*.h' 'src/*/*.[ch]' 'tests/*/*.[ch]' 'examples/*.[ch]' \
-            'examples/site/*.[ch]')
+            'include/cf/*.h' 'src/*/*.[ch]' 'tests/*/*.[ch]' 'tests/*/*.cpp' \
+            'examples/*.[ch]' 'examples/site/*.[ch]')
           clang-format --dry-run --Werror "${sources[@]}"
 
       - name: Layer graph
