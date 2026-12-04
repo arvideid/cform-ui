@@ -438,7 +438,9 @@ static void record_frame(cf_command_list *list) {
     /* The recorder keeps only what the last frame submitted: a case that
      * asks whether a chapter is on screen after a wheel means what the
      * eye sees now, not a history of every frame the session drew. The
-     * commands array grows once and stays; count resets, capacity holds. */
+     * commands array grows once and stays; the bytes the frame before it
+     * copied come back at each submit, so a walk of ninety steps reads a
+     * whole stream at the last one rather than the tail of it. */
     cf_recorder *recorder = shell_backend.user_data;
     recorder->count = 0u;
     shell_backend.submit(shell_backend.user_data, list->commands, list->count);
@@ -658,10 +660,14 @@ static bool tap(const char *name) {
  * would produce, just without the intermediate hit walk. The session stays open
  * at whichever step reached the needle, so the caller can tap it next. */
 #define REVEAL_STEP_PX 192.0f
-/* Enough steps to reach the last chapter a page of twenty-two prose rules runs to. The walk stops
- * at the needle, so a cap that is larger than the document costs nothing; one smaller than it turns
- * a chapter at the end into a case that reports its precondition instead of its claim. */
-#define REVEAL_MAX_STEPS 60u
+/* Enough steps to reach the last chapter a page of twenty-three prose rules runs to, counted in the
+ * tallest of the design systems the page can be built in: the walk stopped one step short of the
+ * chapter at the end twice, once when a chapter was added and once when the louder table - which
+ * states bigger marks and roomier pads than the scale it is checked against - grew the document
+ * past the old cap. The walk stops at the needle, so a cap larger than the document costs nothing;
+ * one smaller than it turns a chapter at the end into a case that reports its precondition instead
+ * of its claim. */
+#define REVEAL_MAX_STEPS 96u
 
 /* Move the page to a stated offset and repaint. Offsets past the document's
  * height clamp back to its end: the helper does not know the content height, so
@@ -2659,12 +2665,13 @@ static void a_bridge_hears_the_page_the_way_a_person_reads_it(void) {
                  entry->selection_start.value == 1u && entry->selection_end.value == 1u,
              "and where the caret is, as offsets into the bytes");
 
-    /* The five single-line boxes the page builds - chapter two's entry, chapter fourteen's
-     * signature, chapter fifteen's box to compose in, chapter twenty-one's blinking field and
-     * chapter twenty-two's value that reads from the other edge - beside the one field declared to
-     * break lines. Six is the whole page: a box that takes typed text and is not one of those is
-     * claiming something it does not do. */
-    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_TEXT_BOX) == 6u,
+    /* The six single-line boxes the page builds - chapter two's entry, chapter fourteen's
+     * signature, chapter fifteen's box to compose in, chapter twenty-one's blinking field,
+     * chapter twenty-two's value that reads from the other edge and chapter twenty-three's field
+     * the louder marks are looked for in - beside the one field declared to break lines. Seven is
+     * the whole page: a box that takes typed text and is not one of those is claiming something it
+     * does not do. */
+    CF_CHECK(count_of_access(spoken, spoken_count, CF_ACCESS_TEXT_BOX) == 7u,
              "every field the page builds answers, and no other box claims to take typed text");
     CF_CHECK(entry != NULL && entry->announce == CF_ANNOUNCE_NONE,
              "a field is not a news line: no region covers what a person is typing into");
@@ -2980,6 +2987,24 @@ static bool grey_is(cf_color tone, uint8_t value) {
     return tone.red == value && tone.green == value && tone.blue == value;
 }
 
+/* The tone the last frame stroked that rect's edge with: the other half of what a design system
+ * states about a box, and the half a table that separates surfaces by line rather than by fill
+ * lives on. */
+static bool painted_edge(cf_rect rect, cf_color *out) {
+    for (uint32_t i = recorded_count; i > 0u; --i) {
+        const cf_command command = recorded[i - 1u];
+
+        if (command.kind == CF_COMMAND_BORDER && fabsf(command.rect.x - rect.x) < 0.5f &&
+            fabsf(command.rect.width - rect.width) < 0.5f &&
+            fabsf(command.rect.height - rect.height) < 0.5f) {
+            *out = command.color;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /*
  * Chapter sixteen on the page a person would look at. The square is reached by the key its build
  * was given, its tone is read out of the stream the frame submitted, and the bit belongs to the
@@ -3194,6 +3219,123 @@ static void the_page_that_changes_its_mind_turns_whole_in_one_frame(void) {
     CF_CHECK(fabsf(back.width - 20.0f) < 0.5f, "and it wears the first size again");
     CF_CHECK(page_reads("built for a light page on 20-point squares"),
              "the line reads whichever table the frame is building from, both ways round");
+
+    end_session();
+}
+
+/*
+ * Chapter twenty-three on the page a person would look at. The second shipped table is reached by
+ * one bit, exactly as chapter seventeen's is, and the frame that reads it is drawn out of that
+ * table throughout: the square the family states, the line it separates its surfaces with, the well
+ * a field is filled with and the numbers the build writes under them. Where the table has no caller
+ * outside its own tier it is a fixture rather than a shipped system, so this is the case that makes
+ * the rest of them about a design a page can ask for.
+ */
+static void the_page_asked_louder_is_drawn_out_of_that_table(void) {
+    start_session((cf_size){WINDOW_WIDTH, WINDOW_HEIGHT});
+
+    /* The walk stops on the chapter's own line, whose first reading is the neutral scale's: 18.2:1
+     * between the page's tone and its text, 19.0:1 between a field's well and the edge the keyboard
+     * does not have to change to say it is there. Both figures are computed by the build, so the
+     * needle is the shipped table's number rather than a word someone typed in. */
+    if (!reveal_to("ink reads 18.2 on the page", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    /* Somewhere that answers nothing, so which system is being read does not depend on where a
+     * wheel happened to rest: a hovered box wears another fill in either table. */
+    step(move_to(current_viewport.x + 4.0f, current_viewport.y + 4.0f));
+
+    bool found = false;
+    const cf_rect ask = box_keyed("ask louder", &found);
+    CF_CHECK(found, "the box that asks for the louder table is laid out on its chapter");
+    CF_CHECK(fabsf(ask.width - 20.0f) < 0.5f, "and it wears the size the shipped scale states");
+
+    const cf_rect press = box_keyed("make it louder", &found);
+    CF_CHECK(found, "the button beside it is laid out as well");
+    cf_color tone = {0};
+    CF_CHECK(painted_tone(press, &tone), "and the frame filled it");
+    CF_CHECK(grey_is(tone, 23u), "with the accent the neutral scale has for it");
+
+    const cf_rect entry = box_keyed("loud-entry", &found);
+    CF_CHECK(found, "the field the marks are looked for in is laid out too");
+    CF_CHECK(painted_tone(entry, &tone), "and the frame filled it with the well its family states");
+    CF_CHECK(grey_is(tone, 250u), "the near-white of the scale the page starts in");
+    cf_color edge = {0};
+    CF_CHECK(painted_edge(entry, &edge), "and drew its edge");
+    CF_CHECK(grey_is(edge, 212u),
+             "a tone a hair off its own well, which is the separation the louder table gives up");
+
+    step(press_at(ask.x + ask.width / 2.0f, ask.y + ask.height / 2.0f));
+    step(release_at(ask.x + ask.width / 2.0f, ask.y + ask.height / 2.0f));
+    step(move_to(current_viewport.x + 4.0f, current_viewport.y + 4.0f));
+
+    /* A pointer moved again because the frame reflows: the box a hand let go of is not necessarily
+     * the same box, and a fill read under a press would say nothing about the table. */
+    const cf_theme *const loud = cf_theme_of(session);
+    CF_CHECK(loud == cf_theme_high_contrast(),
+             "the frame after the bit styles from the second shipped table");
+
+    const cf_rect struck = box_keyed("ask louder", &found);
+    CF_CHECK(found, "the box that asked is still the box the page keyed");
+    CF_CHECK(fabsf(struck.width - 24.0f) < 0.5f,
+             "and the louder family states a bigger square to strike");
+
+    const cf_rect button = box_keyed("make it louder", &found);
+    CF_CHECK(found && painted_tone(button, &tone),
+             "the same frame filled the button out of the new table");
+    CF_CHECK(grey_is(tone, 0u), "and the accent it wears is the darkest tone the table owns");
+
+    const cf_rect well = box_keyed("loud-entry", &found);
+    CF_CHECK(found && painted_tone(well, &tone), "and the field's well");
+    CF_CHECK(grey_is(tone, 255u),
+             "a page's own white, since a fill a hair off white is no boundary");
+    CF_CHECK(painted_edge(well, &edge), "while its edge is drawn as loudly as its fill is quiet");
+    CF_CHECK(grey_is(edge, 0u), "black, which is the separation this table chooses over tone");
+
+    CF_CHECK(page_reads("ink reads 21.0 on the page and the mark 6.6 on its well"),
+             "and the line under them reports the ratios of the table it was written from");
+
+    /* Ask for both systems at once and the contrast wins, because it is the ask made for a reason a
+     * hand cannot see around: the dark table is this page's own demonstration of a second system,
+     * and the frame that heard the other press is still built out of the louder one. */
+    if (!reveal_to("built for a light page", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    const cf_rect swap = box_keyed("other system", &found);
+    CF_CHECK(found, "the box that asks for the page's dark table is laid out on its chapter");
+    step(press_at(swap.x + swap.width / 2.0f, swap.y + swap.height / 2.0f));
+    step(release_at(swap.x + swap.width / 2.0f, swap.y + swap.height / 2.0f));
+
+    CF_CHECK(cf_theme_of(session) == loud,
+             "and the louder ask still holds the frame that heard it");
+
+    /* The ask is handed back from the chapter that made it, so the walk has to reach that line
+     * again before a pointer can be put on the box. */
+    if (!reveal_to("ink reads 21.0 on the page", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    const cf_rect off = box_keyed("ask louder", &found);
+    CF_CHECK(found, "the box that asked is still on the page two chapters later");
+    step(press_at(off.x + off.width / 2.0f, off.y + off.height / 2.0f));
+    step(release_at(off.x + off.width / 2.0f, off.y + off.height / 2.0f));
+
+    const cf_theme *const darker = cf_theme_of(session);
+    CF_CHECK(darker != NULL && darker != loud && darker->ink.red > 127u,
+             "and the page turns over to the table it had also been asked for");
+
+    if (!reveal_to("ink reads 20.1 on the page", REVEAL_MAX_STEPS)) {
+        end_session();
+        return;
+    }
+
+    CF_CHECK(page_reads("ink reads 20.1 on the page and the mark 19.0 on its well"),
+             "with the numbers of that third table in its line");
 
     end_session();
 }
@@ -4066,6 +4208,7 @@ int main(void) {
     CF_RUN(a_relation_names_the_box_the_page_carries);
     CF_RUN(the_switch_the_page_holds_moves_under_both_hands);
     CF_RUN(the_page_that_changes_its_mind_turns_whole_in_one_frame);
+    CF_RUN(the_page_asked_louder_is_drawn_out_of_that_table);
     CF_RUN(the_range_the_page_holds_moves_under_both_hands);
     CF_RUN(the_group_the_page_holds_is_one_answer_with_three_faces);
     CF_RUN(the_bar_the_page_holds_reports_the_work_and_answers_nobody);
