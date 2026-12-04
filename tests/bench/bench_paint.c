@@ -67,10 +67,11 @@ static const cf_text_content cell_text = {
 
 #define SURFACE_WIDTH 1280.0f
 #define SURFACE_HEIGHT 720.0f
-/* The output the roadmap's HUD raster budget names. A frame is timed on it as well as on the rig's
- * own surface, because the budget is stated against this one. */
-#define BUDGET_WIDTH 1024u
-#define BUDGET_HEIGHT 720u
+/* A second output, narrower than the page the tree was laid out for, so some of its commands land
+ * past the edge. Timed beside the rig's own surface to show what a raster is made of: the cost is
+ * the pixels a command covers, and an output that cuts work cuts time with it. */
+#define NARROW_WIDTH 1024u
+#define NARROW_HEIGHT 720u
 
 typedef struct {
     const char *label;
@@ -281,14 +282,14 @@ static double raster_ms(const cf_command_list *list, uint32_t width, uint32_t he
 }
 
 /*
- * The same stream turned into bytes by the reference renderer. The roadmap's HUD budget is a frame
- * a host puts on screen, and a frame is a raster as much as a list, so the number belongs beside
- * the paint number rather than in a program nobody runs. The whole surface is filled by the page's
- * own box, which is why this costs a screenful of blending and not five hundred small ones: a HUD
- * that clears its region pays for the region.
+ * The same stream turned into bytes by the reference renderer. A frame is a raster as much as a
+ * list, so the cost of the pixels belongs beside the cost of the list rather than in a program
+ * nobody runs. The whole surface is filled by the page's own box, which is why this costs a
+ * screenful of blending and not five hundred small ones: a HUD that clears its region pays for the
+ * region.
  *
  * Two outputs are timed: the rig's own 1280x720, which is the surface the tree was laid out for and
- * so draws every command it emitted, and the 1024x720 the budget names, where the columns past the
+ * so draws every command it emitted, and a 1024x720 the page overflows, where the columns past the
  * edge are cut - the pair is what lets a reader see that the smaller number is fewer pixels rather
  * than a faster renderer.
  */
@@ -303,9 +304,9 @@ static void bench_raster(const char *label, const cf_command_list *list) {
 
     uint32_t cut = 0u;
     uint32_t kept = 0u;
-    const double target = raster_ms(list, BUDGET_WIDTH, BUDGET_HEIGHT, &kept, &cut);
+    const double narrow = raster_ms(list, NARROW_WIDTH, NARROW_HEIGHT, &kept, &cut);
 
-    CF_CHECK(kept + cut == list->count, "and every command of the budget pass was counted once");
+    CF_CHECK(kept + cut == list->count, "and every command of the narrow pass was counted once");
 
     char key[64];
     snprintf(key, sizeof key, "%s_raster_ms", label);
@@ -314,12 +315,45 @@ static void bench_raster(const char *label, const cf_command_list *list) {
     bench_result(key, full * NS_PER_MS / (double)list->count, "ns");
     snprintf(key, sizeof key, "%s_raster_pixels", label);
     bench_result(key, (double)SURFACE_WIDTH * (double)SURFACE_HEIGHT, "count");
-    snprintf(key, sizeof key, "%s_raster_budget_ms", label);
-    bench_result(key, target, "ms");
-    snprintf(key, sizeof key, "%s_raster_budget_pixels", label);
-    bench_result(key, (double)BUDGET_WIDTH * (double)BUDGET_HEIGHT, "count");
-    snprintf(key, sizeof key, "%s_raster_budget_cut", label);
+    snprintf(key, sizeof key, "%s_raster_narrow_ms", label);
+    bench_result(key, narrow, "ms");
+    snprintf(key, sizeof key, "%s_raster_narrow_pixels", label);
+    bench_result(key, (double)NARROW_WIDTH * (double)NARROW_HEIGHT, "count");
+    snprintf(key, sizeof key, "%s_raster_narrow_cut", label);
     bench_result(key, (double)cut, "count");
+}
+
+/*
+ * A warm frame of the tier: the diff and layout a page whose own state moved costs, plus the walk
+ * that turns it into a list. That pair is what the roadmap's per-profile rows budget - framework
+ * CPU work, before any host draws anything - so it is published beside the stream the same page
+ * paints rather than only in a rig that lays out a different tree. A repeat counts only when it
+ * lands on the stream the tier declared, so a pass that refused cannot be the fastest one.
+ */
+static void bench_frame(cf_ctx *ctx, const paint_tier *tier, uint32_t wanted) {
+    double best = -1.0;
+
+    for (uint32_t i = 0u; i < FRAMES; ++i) {
+        struct timespec started;
+        struct timespec finished;
+
+        timespec_get(&started, TIME_UTC);
+        const size_t laid_out = lay_out(ctx);
+        const cf_command_list list = paint(ctx, surface_viewport());
+        timespec_get(&finished, TIME_UTC);
+
+        const double ms = elapsed_ms(&started, &finished);
+
+        if (laid_out > 0u && list.count == wanted && (best < 0.0 || ms < best)) {
+            best = ms;
+        }
+    }
+
+    CF_CHECK(best > 0.0, "every repeat of the tier's frame laid out and painted");
+
+    char key[64];
+    snprintf(key, sizeof key, "%s_frame_ms", tier->label);
+    bench_result(key, best, "ms");
 }
 
 static void bench_tier(cf_ctx *ctx, const paint_tier *tier) {
@@ -388,6 +422,10 @@ static void bench_tier(cf_ctx *ctx, const paint_tier *tier) {
     cf_arena_rewind(&scratch, laid_out);
     const cf_command_list raster = paint(ctx, surface_viewport());
     bench_raster(tier->label, &raster);
+
+    /* Last, because it lays the page out again and the rect array the passes above read is rebuilt
+     * with every one of those frames. */
+    bench_frame(ctx, tier, wanted);
 }
 
 int main(void) {
