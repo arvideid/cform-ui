@@ -21,8 +21,8 @@ Five rules, each printed as a sentence a stranger can act on:
   the coverage   every public header is named by at least one piece of prose
   the mirror     every page the text mirror links to is one the deploy publishes
   the pages      the site's prose agrees with the headers it lists, its route table agrees
-                 with its navigation table, one component page is written for every control
-                 the widget layer exports, and no page states a colour, a length or a radius
+                 with its navigation table, every control the widget layer exports is written
+                 up on a page, and no page states a colour, a length or a radius
                  that tokens.h has not been asked to own
 """
 
@@ -307,10 +307,11 @@ def check_widget_pages():
     The site used to carry one table of every exported symbol, and this check compared that
     table with the headers. The table is gone and the two ways it could be wrong are not: a
     page that names a function no header states is read as fact by the person it misleads, and
-    a control the layer exports with no page is one a reader is never told exists. The second
-    half is keyed on the file rather than on any prose, because a component page is named for
-    the function it documents. A type's name is not a control, and a scan broad enough to catch
-    `cf_node (*fn)(void)` takes it too - which would ask for a page for every struct in the API.
+    a control the layer exports with no page is one a reader is never told exists. The file named
+    for the function is where that is looked for, and a page that documents two controls together
+    is looked for by the call instead. A type's name is not a control, and a scan broad enough to
+    catch `cf_node (*fn)(void)` takes it too - which would ask for a page for every struct in the
+    API.
     """
     pages = sorted(SITE.glob("page_*.c"))
 
@@ -326,8 +327,18 @@ def check_widget_pages():
         page = SITE / f"page_{name[3:] if name.startswith('cf_') else name}.c"
 
         if not page.exists():
-            fail("include/cf/widget.h", f"{name} is a control the layer exports and no page is "
-                 "written for it")
+            # Two controls that only mean something next to each other are one page: a viewport
+            # that clips and the list that builds the rows to clip into it differ in what they
+            # declare per frame, and a reader sees that difference in one preview rather than in
+            # two files that look alike. The call, not the sentence, is what is asked for: a page
+            # that only names the control in prose has not shown anyone how to use it.
+            called = rf"\b{re.escape(name)}\s*\("
+            host = next((other for other in pages
+                         if re.search(called, other.read_text(encoding="utf-8"))), None)
+
+            if host is None:
+                fail("include/cf/widget.h", f"{name} is a control the layer exports and no page "
+                     "is written for it")
             continue
 
         if not re.search(rf"\b{re.escape(name)}\b", page.read_text(encoding="utf-8")):

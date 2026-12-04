@@ -103,8 +103,9 @@ static const char *const words[] = {
 
 static const char *const meanings[] = {
     "The context this frame is being declared into.",
-    "The field's name. It keys both the box and the history the undo key walks, so a field that "
-    "changes name between frames loses what it holds and what it could step back to.",
+    "The field's name. It keys the box, and the undo history is keyed under a name built from "
+    "it, so a field that changes name between frames loses what it holds and what it could step "
+    "back to. A page that keeps the value under this same name is never handed the field's block.",
     "The buffer and the marks over it: how much of it is written, where the caret stands, where "
     "the selection runs back to, how many runs it has refused for want of room, and which way its "
     "letters travel.",

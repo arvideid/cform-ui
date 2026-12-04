@@ -68,21 +68,16 @@ static const site_entry site_nav[] = {
      site_page_radio, "Components"},
     {"Slider", SITE_PREFIX "slider", "A number between two ends, kept in a float the build owns.",
      site_page_slider, "Components"},
-    {"Progress", SITE_PREFIX "progress",
-     "How far a piece of work has got, kept in a float the page moves.", site_page_progress,
-     "Components"},
     {"Field", SITE_PREFIX "field", "A box whose bytes a person types, edits and copies.",
      site_page_field, "Components"},
     {"Image", SITE_PREFIX "image",
      "A texture the backend uploaded, drawn into a box the layout "
      "placed.",
      site_page_image, "Components"},
-    {"List", SITE_PREFIX "list",
-     "A run of rows of one height, with only the visible ones "
-     "declared.",
-     site_page_list, "Components"},
-    {"Scroller", SITE_PREFIX "scroller", "A viewport that walks the boxes it holds.",
-     site_page_scroller, "Components"},
+    {"Scrolling", SITE_PREFIX "scrolling",
+     "A viewport that clips whatever it holds, and a list that declares only the rows it "
+     "shows.",
+     site_page_scrolling, "Components"},
 };
 
 #define SITE_NAV_COUNT (uint32_t)(sizeof site_nav / sizeof site_nav[0])

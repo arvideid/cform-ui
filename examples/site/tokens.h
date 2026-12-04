@@ -116,10 +116,22 @@ typedef enum site_face {
  */
 #define PREVIEW_HEIGHT 200.0f
 #define PREVIEW_BOX_WIDTH 160.0f
-#define PREVIEW_BOX_HEIGHT 136.0f
-/* One row of the list a component page runs: tall enough for a line of words and the
- * rule under it, which is what makes a column of them read as rows. */
-#define PREVIEW_ROW_HEIGHT 34.0f
+#define PREVIEW_BOX_HEIGHT 176.0f
+/* The measure a pane that holds prose is given. At the width above every sentence wraps to a
+ * dozen lines and the reader ends up scrolling the wrapping rather than the scroller, while a
+ * paragraph is what tells a column of mixed blocks apart from a column of equal rows. Still
+ * inside what a phone's document leaves over, so nothing runs off the narrow surface the headless
+ * tier checks as well. */
+#define PREVIEW_PANE_WIDTH 320.0f
+/* One row of the list a component page runs: tall enough for a line of words in a card and the
+ * air the card leaves the card under it, which is what makes a column of them read as rows rather
+ * than as lines. The pane above holds four of them exactly, so the wheel's first notch starts a
+ * row at the top rather than cutting one in half. */
+#define PREVIEW_ROW_HEIGHT 44.0f
+/* The air one row of that list leaves the row under it. It is taken out of the row's height rather
+ * than added to it, because the list owns the arithmetic of which rows are on screen and pads the
+ * box it was handed instead - a gap added on top would walk the offset past the rows it counted. */
+#define ROW_GAP 8.0f
 /*
  * How far one turn of the wheel walks the document. The scroller widget keeps its own
  * copy of this number; the bar above the pane has to repeat it because a notch that

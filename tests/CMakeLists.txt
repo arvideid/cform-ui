@@ -263,11 +263,9 @@ target_sources(site_headless PRIVATE
     "${CMAKE_SOURCE_DIR}/examples/site/page_checkbox.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_radio.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_slider.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_progress.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_field.c"
     "${CMAKE_SOURCE_DIR}/examples/site/page_image.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_list.c"
-    "${CMAKE_SOURCE_DIR}/examples/site/page_scroller.c"
+    "${CMAKE_SOURCE_DIR}/examples/site/page_scrolling.c"
     "${CMAKE_SOURCE_DIR}/src/backend/sdl/web_nav_none.c")
 
 target_include_directories(site_headless PRIVATE "${CMAKE_SOURCE_DIR}/examples/site")
