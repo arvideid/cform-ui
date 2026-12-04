@@ -163,6 +163,11 @@ typedef struct gallery_host {
     char blink_chars[48];
     cf_text_edit blink;
 
+    /* The buffer of the field the louder table is read in: the chapter is about marks a person
+     * looks for, so it needs a box of its own rather than a second reader of another's value. */
+    char loud_chars[48];
+    cf_text_edit loud;
+
     /* The buffer of the field that reads from the other edge. Its value is seeded below, because
      * the chapter is about where a line's ink comes from and an empty box states nothing about the
      * letters that would fill it. */
@@ -201,6 +206,9 @@ typedef struct gallery_host {
     /* The theme chapter's line: which table the frame was built from, read back out of that
      * table rather than from the bit that chose it. */
     char theme_bytes[64];
+    /* The louder table's line: the two ratios the table in force computes for the page's own text
+     * and for the mark a keyboard hand leaves in a field. */
+    char loud_bytes[96];
     /* The range chapter's line: how often the page was told a number moved, and which numbers
      * its own bars hold now. */
     char range_bytes[128];
@@ -346,6 +354,15 @@ static void gallery_host_open(gallery_host *host, cf_font body_font, cf_font tit
         (cf_text_edit){.chars = host->related_chars, .capacity = sizeof host->related_chars};
     host->blink = (cf_text_edit){.chars = host->blink_chars, .capacity = sizeof host->blink_chars};
 
+    /* Seeded once for the same reason chapter twenty-one's box is: a field with bytes in it shows
+     * the tone the table draws text in, which is the reading this chapter is about. */
+    const int loud_seeded = snprintf(host->loud_chars, sizeof host->loud_chars, "%s", "read me");
+
+    host->loud = (cf_text_edit){.chars = host->loud_chars,
+                                .capacity = sizeof host->loud_chars,
+                                .length = loud_seeded > 0 ? (uint32_t)loud_seeded : 0u,
+                                .caret = loud_seeded > 0 ? (uint32_t)loud_seeded : 0u};
+
     /* Written once, into the extent the host owns: the field edits these bytes in place, so what
      * the chapter shows is a value a person is adding to rather than one the frame keeps resetting.
      */
@@ -403,6 +420,12 @@ static bool *narrow_text(cf_ctx *ctx) {
  * read by the build that names the theme rather than written by a handler. */
 static bool *dark_page(cf_ctx *ctx) {
     return cf_state(ctx, cf_ctx_key(ctx, "dark"), sizeof(bool));
+}
+
+/* Whether the page was asked for the louder table: a second bit held the same way chapter
+ * seventeen's is, and read by the build that names the theme rather than written by a handler. */
+static bool *loud_page(cf_ctx *ctx) {
+    return cf_state(ctx, cf_ctx_key(ctx, "loud"), sizeof(bool));
 }
 
 static bool *badge_in_flow(cf_ctx *ctx) {
@@ -2237,11 +2260,55 @@ static cf_node make_reading_demo(gallery_host *host, cf_ctx *ctx) {
                        4u);
 }
 
+/*
+ * Chapter twenty-three: the same page, asked louder.
+ *
+ * A second shipped table is not a new kind of door - one bit names a different design system and
+ * the frame that reads it is drawn wholly out of that one - so what the chapter has to show is what
+ * the louder table states differently, and why one of its marks is louder in hue rather than in
+ * tone. The line under the boxes prints two ratios read off the table in force, which is what makes
+ * the claims reviewable as numbers instead of as an opinion about a swatch.
+ */
+static cf_node make_contrast_demo(gallery_host *host, cf_ctx *ctx) {
+    bool *const louder = loud_page(ctx);
+
+    /* Declared with nobody to tell, as chapter seventeen's swap is: the bit belongs to the build,
+     * and a handler that also asked for a frame would be a second door to the same act. */
+    cf_node ask = cf_checkbox(ctx, "ask louder", louder, NULL, NULL);
+    ask.name = cf_string_of("Ask for more contrast");
+
+    cf_node entry = cf_field(ctx, "loud-entry", &host->loud, &host->body, CF_FIELD_SINGLE);
+    entry.name = cf_string_of("Field to read in the louder table");
+    entry.style.width = CF_PERCENT(100.0f);
+    entry.style.height = CF_PX(FIELD_HEIGHT);
+    entry.style.align_items = CF_ALIGN_CENTER;
+
+    const cf_node press = make_button(host, ctx, "make it louder", count_click, NULL);
+
+    /* The ask the text clears on the page's own tone, and the mark the keyboard leaves standing in
+     * the field: two of the three figures the table is held to, computed as the page is built. */
+    const float text = cf_contrast(host->theme->ink, host->theme->page.background.value);
+    const float mark = cf_contrast(host->theme->variants[CF_ROLE_FIELD].focused.border_color.value,
+                                   host->theme->variants[CF_ROLE_FIELD].base.background.value);
+
+    const int length = snprintf(host->loud_bytes, sizeof host->loud_bytes,
+                                "ink reads %.1f on the page and the mark %.1f on its well",
+                                (double)text, (double)mark);
+
+    return demo_column(ctx, 8.0f,
+                       (cf_node[]){entry, make_switch_pair(host, ctx, ask, "ask for more contrast"),
+                                   press,
+                                   cf_label(ctx, (cf_string){host->loud_bytes, (uint32_t)length},
+                                            &host->body, host->theme->muted)},
+                       4u);
+}
+
 static cf_node make_header(gallery_host *host, cf_ctx *ctx) {
     const cf_node name =
         cf_label(ctx, cf_string_of("cform gallery"), &host->title, host->theme->ink);
-    const cf_node note = cf_label(ctx, cf_string_of("twenty-two rules, each with something to try"),
-                                  &host->body, host->theme->muted);
+    const cf_node note =
+        cf_label(ctx, cf_string_of("twenty-three rules, each with something to try"), &host->body,
+                 host->theme->muted);
 
     cf_style row = cf_style_default();
     row.justify_content = CF_JUSTIFY_SPACE_BETWEEN;
@@ -2293,13 +2360,19 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
      * frame that runs them is the one whose context they will find here. */
     host->ctx = ctx;
 
-    /* Chapter seventeen's swap, taken before a single box is declared: the widget reads the
-     * resting box of its family off the context, and the resolver reads the same table over every
-     * touched role after the build returns. Naming the theme here rather than in the handler is the
-     * whole of what changing one costs - no invalidation, because a resolved style lives in the
-     * frame that computed it, so the frame after the bit moved is drawn wholly in one system. */
+    /* The table this frame is built from, taken before a single box is declared: the widget reads
+     * the resting box of its family off the context, and the resolver reads the same table over
+     * every touched role after the build returns. Naming the theme here rather than in a handler is
+     * the whole of what changing one costs - no invalidation, because a resolved style lives in the
+     * frame that computed it, so the frame after a bit moved is drawn wholly in one system. Where
+     * both bits are on, the contrast ask wins: the dark table is this page's own demonstration of a
+     * second system, and the louder one is what a person asks for because they cannot read the
+     * other. */
     const bool *const switched = dark_page(ctx);
-    host->theme = (switched != NULL && *switched) ? &host->dense : cf_theme_default();
+    const bool *const louder = loud_page(ctx);
+    host->theme = (louder != NULL && *louder)       ? cf_theme_high_contrast()
+                  : (switched != NULL && *switched) ? &host->dense
+                                                    : cf_theme_default();
     cf_use_theme(ctx, host->theme);
 
     const cf_node chapters[] = {
@@ -2711,6 +2784,39 @@ static cf_node build(cf_ctx *ctx, void *user_data) {
             "What a bridge is handed stays the sentence: the bytes in the order they were written, "
             "with the direction kept for whoever draws them.",
             make_reading_demo(host, ctx)),
+        make_chapter(
+            host, ctx, "23", "The page asked louder",
+            "A second design system is not a new kind of door: one bit the page already holds "
+            "names "
+            "a different table, and the frame that reads the bit is drawn wholly out of it - the "
+            "square a family states, the button it pads, the ink the bytes are drawn in and the "
+            "ring "
+            "the keyboard leaves. What the louder table states differently is the ask rather than "
+            "the "
+            "palette: text at 7:1 instead of the 4.5 the shipped scale clears, surfaces edged in "
+            "black because a tone a hair apart is no boundary anyone can find, no rounded corner "
+            "except the ring that says one of a group, and marks big enough to strike. Press the "
+            "switch and read the line under the box: both of its numbers are computed off "
+            "whichever "
+            "table the frame was built in, so the line cannot disagree with the page it sits on. "
+            "Tab "
+            "to the field above it and look at the edge the keyboard leaves: it turns blue, and "
+            "that "
+            "is arithmetic rather than taste. The neutral scale's resting edge is already "
+            "near-black "
+            "on a near-white well, so no edge louder than that one exists on the same pair - and "
+            "no "
+            "single tone reads 4.5:1 on a black square, on a white one and on the grey between "
+            "them, "
+            "which is why the mark takes a hue on the light families and white on the dark accent. "
+            "The tier is where that grey is named and shown to fail, so the figure is a "
+            "computation "
+            "and not a claim. Ask for both systems at once and the contrast one wins, because it "
+            "is "
+            "the ask made for a reason a hand cannot see around. Nothing guesses any of it: a host "
+            "that knows its reader says so with cf_app_config.theme or cf_use_theme, exactly as it "
+            "names any other system, and a page that is never asked keeps the table it has.",
+            make_contrast_demo(host, ctx)),
         make_note(host, ctx,
                   "F12 lays the frame's numbers over the page - the nodes it built, the slots that "
                   "were dirty, the commands it painted, the offer it laid out against, the "
