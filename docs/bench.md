@@ -41,9 +41,9 @@ result measured_grid_balanced_calls_per_cell=12.0000 count
 desktop, MSYS2 UCRT64 GCC, against a 1280 × 720 space. Each run reports its
 fastest of 50 layouts, because on a shared machine most of the clock belongs to
 somebody else's process — the fastest pass is the one that describes the engine.
-Every number in the four rig tables comes from one machine in one session — the
-`0.2.1` release build; an absolute that moves when you change the machine is why
-the tables are read as ratios.
+Every table here comes from one machine, MSYS2 UCRT64 GCC on a Windows desktop, and
+each names the run it was printed from: an absolute that moves when you change the
+machine is what makes these numbers read as ratios.
 
 *Recorded at* `0.2.1`, on a Windows desktop with MSYS2 UCRT64 GCC 16.2.0. The
 bench log CI archives on every build (`bench-<os>-<type>.log`) is the current
@@ -89,10 +89,10 @@ why item 7 puts a text-preparation cache on the grid path first.
 
 `bench_node` reconciles a 10,000-box description through one context in five
 modes: cold build, idle, diff+layout, warm-change (half the widths shift) and
-churn (a different tree shape retires and rebuilds). `bench_paint` repaints a
-laid-out page at the three sizes Roadmap Section 6 names — a HUD, a desktop
-window, the 10,000-box stress tree — with one third of cells carrying a glyph
-and every fourth a stroke.
+churn (a different tree shape retires and rebuilds). `bench_paint` lays a page out at
+the three sizes Roadmap Section 6 names — a HUD, a desktop window, the 10,000-box
+stress tree — repaints it with one third of the cells carrying a glyph and every fourth
+a stroke, and turns the stream it emitted into bytes through the reference renderer.
 
 | step | what happens | time |
 |---|---|---|
@@ -112,13 +112,23 @@ square of the page's stateful widgets (roughly 52 ns at 50 keys and 859 ns at
 of a reviewer before anyone adds a hashed index.
 
 `bench_paint` prints one row per tier so a change to the paint walk shows up at
-HUD scale and stress scale at the same time (MSYS2 UCRT64 GCC 16.2.0):
+HUD scale and stress scale at the same time. *Recorded at* the `0.5.0` build of this
+tree, release, in the same session as the raster rows below (MSYS2 UCRT64 GCC 16.2.0):
 
-| tier | boxes | commands | per repaint | scratch | ns / command |
-|---|---|---|---|---|---|
-| hud | 506 | 801 | 0.025 ms | 207 KiB | 31.7 ns |
-| desktop | 1,011 | 1,601 | 0.038 ms | 420 KiB | 23.9 ns |
-| large | 10,000 | 15,841 | 0.452 ms | 3,427 KiB | 28.5 ns |
+| tier | boxes | commands | per repaint | whole frame | scratch | ns / command |
+|---|---|---|---|---|---|---|
+| hud | 506 | 801 | 0.029 ms | 0.50 ms | 222 KiB | 35.6 ns |
+| desktop | 1,011 | 1,601 | 0.063 ms | 0.98 ms | 452 KiB | 39.4 ns |
+| large | 10,000 | 15,841 | 0.709 ms | 11.75 ms | 3,682 KiB | 44.7 ns |
+
+`per repaint` is the paint walk alone over a tree that is already laid out.
+`whole frame` is what a host pays when the page's own state moved: the diff, the
+resolve, the layout and the walk together, which is the quantity Roadmap Section 6's
+per-profile rows budget. Its game-HUD row is a 500-node warm scene inside 1 ms p95 of
+framework CPU work, and the `hud` column is that scene's fastest of fifty frames here —
+0.50 ms. A percentile needs the named reference machine, so the rig reports the fastest
+run and the table is read beside that caveat; three further runs of the same build put
+the column between 0.50 and 0.55 ms.
 
 The per-command cost barely moves across a twenty-fold size range, which is
 what "linear in the boxes it visits" looks like in a table. A lost cull, an
@@ -127,11 +137,40 @@ each of those would show up as a step between rows before the aggregate wall
 time says anything. Roadmap Section 6 item 1 asked for small, medium and large
 realistic scenes rather than one aggregate number, and this is that table.
 
-Redrawing the largest tier needs 3,427 KiB of scratch, which is the number a
+Redrawing the largest tier needs 3,682 KiB of scratch, which is the number a
 shell sizes its memory pool against. Part of it tracks the deepest path and
 part tracks the node count: the content-measurement cache carries a row per
 node in the declaration, so the pool does not shrink just because the tree is
 shallow. See `cf_layout` in `cf/layout.h` for what `scratch` holds.
+
+### Turning the same stream into bytes
+
+Listing commands is only half of a frame, and the pixels are the half a host has to get
+right on its own clock. `bench_paint` hands each tier's stream to the reference renderer
+as well, so the cost of the list and the cost of the bytes come off one run:
+
+| tier | raster 1280x720 | raster 1024x720 | commands cut | ns / command |
+|---|---|---|---|---|
+| hud | 3.44 ms | 2.51 ms | 110 | 4 300 ns |
+| desktop | 3.54 ms | 2.92 ms | 220 | 2 211 ns |
+| large | 10.59 ms | 8.52 ms | 2,178 | 668 ns |
+
+The narrower column is the same renderer on the same stream at an output the page
+overflows: 110 of the HUD's 801 commands land past a 1024-wide edge and are cut before
+they ever blend, so the smaller number is fewer pixels rather than a faster renderer.
+What these rows are not is a budget the library claims to meet. The reference renderer
+exists to be repeatable — integer edges, nearest texel, one sign per grapheme cluster, no
+driver and no clock — and a host that ships a HUD puts its own rasterizer there. The
+figure is published so that swap has something measured against it.
+
+The per-command column falls as the page grows because a raster costs pixels and
+a command costs its own box: the HUD's first fill is the whole window, while the
+10,000-box tier spends its commands on cells a few points across. Same renderer,
+same surface, six times apart per command - which is why the
+per-command figure is only readable next to the tier it came from.
+Nothing in this section is a failing timing assertion: the rig checks that every
+command of a pass was either drawn or cut, that a frame lands on the stream its tree
+declares, and leaves the milliseconds to the table.
 
 ## What a page costs, and whether it grows
 

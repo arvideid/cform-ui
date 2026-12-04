@@ -245,18 +245,37 @@ dependencies again with `find_dependency`, and a consumer that asks for `cform::
 says nothing about SDL at all. CI walks that whole route and runs what it links under SDL's dummy
 video driver, so the proof needs no display.
 
-Before you write your own page, three examples are worth reading:
+Before you write your own page, four examples are worth reading:
 [`examples/gallery.c`](examples/gallery.c) uses every widget,
 [`examples/layout_only.c`](examples/layout_only.c) is the layout engine as a program that
-links nothing else, and [`examples/host_loop.c`](examples/host_loop.c) is the toolkit without
-its loop, for when you already have one.
+links nothing else, [`examples/host_loop.c`](examples/host_loop.c) is the toolkit without
+its loop, for when you already have one, and
+[`examples/game_host.c`](examples/game_host.c) puts the page over a scene the host draws
+itself: it fills a `cf_backend` by hand, keeps its own textures and its own target, and takes
+from the frame only the boxes the page asked to be laid over its art.
 
-That last one asks for its page-keeping the way the shell does: `cf_ctx_new` takes a small
+A host loop of its own asks for page-keeping the way the shell does: `cf_ctx_new` takes a small
 config — how big a frame may start, which theme, where copied text goes, whether less motion
 was asked for — and `cf_ctx_free` gives the whole thing back. The context is opaque, so a host
 keeps the pointer wherever it suits and reads the frame through the doors next to it:
 `cf_frame_tree` for the view, `cf_frame_rect` for one box, `cf_slot_named` for a name, and
 `cf_memory_of` for what the page is holding.
+
+A host that draws its own scene still wants the frame to arrive as something it can check, and so
+does a library before anyone claims to know what a screen looks like. That is what
+`cf_backend_software` is for: the same command stream turned into RGBA bytes by a renderer with
+no driver, no clock and no font in it, so a clip that cut a corner, a border that kept its ring
+and an image that was handed back all read as the same bytes on every machine. Nothing here
+floats past a rounded edge, and whether a letter looks like its letter stays SDL's to show and a
+person's to judge. The `soft_render` tier compares those bytes, and
+[docs/bench.md](docs/bench.md) publishes what drawing them costs.
+
+The same host comes in two spellings, and the second one is the point of the
+[`extern "C"` guards](https://en.cppreference.com/w/cpp/language/linkage) the public headers
+carry: [`tests/unit/game_host.c`](tests/unit/game_host.c) is C, and
+[`tests/unit/game_host_cxx.cpp`](tests/unit/game_host_cxx.cpp) is the same driver written as C++
+against the same headers. C++ has no compound literals, so the second one names its configs —
+which is what a supported C++ path costs, and why the headers do not claim more than it.
 
 ## Contributing
 
