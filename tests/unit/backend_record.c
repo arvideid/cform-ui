@@ -108,6 +108,52 @@ static void a_text_commands_bytes_move_into_the_recorders_arena(void) {
     CF_CHECK(recorder.commands[0].text.chars[8] == 'e', "the whole line moved");
 }
 
+/*
+ * A session and not a submit: every frame replaces the one before it, so the bytes a frame
+ * copies have to come back from the frame it replaced. A recorder that only reset its count
+ * would answer the first frames and then start truncating in the middle of a session, and the
+ * test reading a late frame would find a stream with the text fallen out of it.
+ */
+static void a_session_of_frames_keeps_the_whole_last_frame(void) {
+    cf_arena arena;
+    CF_CHECK(cf_arena_init(&arena, 8192u), "the case needs room for one frame and its lines");
+    cf_recorder recorder = {.arena = &arena};
+    const cf_backend backend = cf_backend_recorder(&recorder);
+
+    char bytes[] = "a line every frame copies again";
+    const cf_command stream[] = {
+        fill_at(0.0f, 0.0f, 10.0f, 10.0f, 1u),
+        {.kind = CF_COMMAND_TEXT,
+         .rect = {0.0f, 0.0f, 160.0f, 20.0f},
+         .color = {1u, 2u, 3u, 255u},
+         .text = {bytes, sizeof bytes - 1u},
+         .font = {0},
+         .ellipsis = false},
+    };
+    const uint32_t per_frame = 2u;
+
+    backend.submit(backend.user_data, stream, per_frame);
+    CF_CHECK(recorder.count == per_frame, "the first frame is held whole");
+    const size_t held = arena.used;
+
+    for (uint32_t frame = 1u; frame < 200u; ++frame) {
+        backend.submit(backend.user_data, stream, per_frame);
+    }
+
+    CF_CHECK(recorder.count == per_frame, "the last frame holds as many commands as the first");
+    CF_CHECK(recorder.commands[0u].color.red == 1u, "and begins where that frame began");
+    CF_CHECK(recorder.commands[1u].kind == CF_COMMAND_TEXT,
+             "the line is still the command the frame put there");
+    CF_CHECK(recorder.commands[1u].text.length == sizeof bytes - 1u,
+             "and still carries the length it was submitted with");
+    CF_CHECK(recorder.commands[1u].text.chars[0] == 'a' &&
+                 recorder.commands[1u].text.chars[30] == 'n',
+             "the whole line reads back out of the store");
+    CF_CHECK(arena.used == held, "the store costs one frame, not the session that used it");
+
+    cf_arena_free(&arena);
+}
+
 static void a_stream_that_does_not_fit_is_truncated_and_said_so(void) {
     cf_recorder recorder = {0};
     const cf_backend backend = cf_backend_recorder(&recorder);
@@ -241,13 +287,9 @@ static void the_recorder_keeps_the_candidate_box(void) {
  * test tells a shell that slept from one that spun, neither of them visible in the stream.
  */
 static void the_recorder_answers_a_wait_without_sleeping(void) {
-    /* Its own arena: by the time this case runs, the recorders before it have spent
-     * the shared store, and a submit that cannot allocate would say nothing about the
-     * wait it was meant to be read beside. */
-    cf_arena arena;
-    CF_CHECK(cf_arena_init(&arena, (size_t)FIRST_CAPACITY * sizeof(cf_command)),
-             "the case needs room for one frame's store");
-    cf_recorder recorder = {.arena = &arena};
+    /* The shared store, like every case above it: a submit costs the arena the frame it holds,
+     * so ten recorders over one store are ten frames' worth and not every frame they submitted. */
+    cf_recorder recorder = {.arena = &store};
     const cf_backend backend = cf_backend_recorder(&recorder);
 
     CF_CHECK(backend.wait != NULL, "the scripted device offers the wait slot");
@@ -269,18 +311,19 @@ static void the_recorder_answers_a_wait_without_sleeping(void) {
 
     CF_CHECK(!backend.wait(NULL, 1.0f), "a device that is not there cannot be waited on");
     CF_CHECK(recorder.waits == 2u, "and is not counted as having been asked");
-
-    cf_arena_free(&arena);
 }
 
 int main(void) {
     printf("backend record\n");
-    CF_CHECK(cf_arena_init(&store, 65536u), "the recorder needs an arena");
+    /* Room for one store array per case plus the doubling this tier asks for: a submit costs
+     * the arena the frame it holds, so nothing here grows with how many frames were run. */
+    CF_CHECK(cf_arena_init(&store, 262144u), "the recorder needs an arena");
 
     CF_RUN(a_recorder_holds_the_last_submitted_stream);
     CF_RUN(an_idle_frame_leaves_the_recorder_empty);
     CF_RUN(a_recorder_grows_its_store_by_doubling);
     CF_RUN(a_text_commands_bytes_move_into_the_recorders_arena);
+    CF_RUN(a_session_of_frames_keeps_the_whole_last_frame);
     CF_RUN(a_stream_that_does_not_fit_is_truncated_and_said_so);
     CF_RUN(a_backend_that_is_not_there_submits_nothing);
     CF_RUN(the_recorder_keeps_the_shape_it_was_asked_for);
