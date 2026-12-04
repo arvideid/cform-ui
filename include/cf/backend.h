@@ -8,6 +8,10 @@
 #include "cf/paint.h"
 #include "cf/text.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * The one boundary a renderer crosses to draw a frame. `abi_version` names the
  * stream layout the backend reads and the event struct it writes, and
@@ -195,6 +199,70 @@ typedef struct cf_recorder {
 cf_backend cf_backend_recorder(cf_recorder *recorder);
 
 /*
+ * The software reference renderer: it turns the stream into RGBA8 bytes with no platform, no
+ * driver and no clock, so a test can compare what a frame drew as data. It is a *reference*, not
+ * a fast path - the whole point is that two runs of one stream agree to the byte on any machine.
+ *
+ * Every rule it applies is stated where it is applied and bounded to integers, because a float
+ * that rounds the other way at an optimization level would make a byte comparison mean nothing:
+ * a rect covers the pixels its own span reaches, cutting a rounded corner by the distance from
+ * the corner's centre to a pixel's centre, a clip keeps the pixels its own span covers, and a
+ * texture is sampled at a pixel's centre, in the texel whose span that centre falls in. Alpha
+ * composites source-over in integer arithmetic. A frame is whatever the last submit drew, cleared
+ * to transparent black where nothing was painted - it is a layer, so a host that lays it over a
+ * scene of its own keeps what it drew where the page drew nothing - and an upload is copied: the
+ * buffer it came from is the caller's and dies when the caller says so.
+ *
+ * It draws no font. A text command becomes one sign per cluster the run carries, placed across
+ * the rect the measure paid for in the order the run travels, a sign's height being a whole
+ * number read out of that cluster's own bytes. That is what a byte comparison then proves: that
+ * the measure's runs reached the frame, in order, at the widths the measure charged for them.
+ * Whether a glyph looks like its letter is SDL's to show and a person's to judge.
+ *
+ * The zero state is an empty renderer that draws nothing and refuses uploads, and the destroy slot
+ * is what hands the bytes back - after it the pixel array is NULL, so a host that keeps drawing
+ * through a destroyed backend costs nothing and shows nothing.
+ */
+typedef struct cf_software {
+    /* The frame, RGBA8, row after row: `width` * `height` * 4 bytes the renderer owns until the
+     * backend is destroyed. Transparent where the last submit drew nothing. NULL before the first
+     * open and after the destroy. */
+    uint8_t *pixels;
+    uint32_t width;
+    uint32_t height;
+    /* The uploads, in the order the ids name them. Each slot is the renderer's own record, not
+     * the pixels: what a host may read is the number it was handed. A retired slot is NULL and its
+     * number may be handed out again, which is what makes a stale id draw nothing rather than
+     * crash, and the count is how many slots the table holds - one past the largest id ever
+     * issued, so a number a host is still holding never means a different texture. */
+    void **textures;
+    uint32_t texture_slots;
+    /* What the last submit did, so a test reads the frame rather than counting its own calls:
+     * commands drawn, and commands skipped for naming nothing the renderer could show. */
+    uint32_t drawn;
+    uint32_t skipped;
+    /* How often a frame was presented, and how many uploads the renderer is holding right now - a
+     * texture leaves this count when it is released and the whole set when the backend is
+     * destroyed, so a host that gave everything back reads zero rather than a number to chase. */
+    uint32_t presents;
+    uint32_t held;
+} cf_software;
+
+typedef struct cf_software_config {
+    uint32_t width;
+    uint32_t height;
+} cf_software_config;
+
+/*
+ * A renderer writing into `out`'s own bytes. An output of no extent, one whose side a buffer
+ * cannot hold, and a frame that cannot be allocated are all refused - `out` keeps no pixels and
+ * every slot answers without drawing - because a frame nobody can look at is a mistake rather
+ * than a small window. `out` left NULL answers a backend that draws nothing, the same way a NULL
+ * recorder records nothing.
+ */
+cf_backend cf_backend_software(cf_software *out, const cf_software_config *config);
+
+/*
  * The renderer backend, built when CFORM_WITH_SDL_BACKEND is on: it opens
  * its own window, answers the shell's polls with the device's events, and
  * draws the stream through SDL's GPU-accelerated renderer. A frame is
@@ -320,4 +388,7 @@ void cf_web_open_url(const char *url);
  */
 bool cf_web_offer_text(const char *utf8);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

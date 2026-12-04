@@ -186,6 +186,19 @@ add_library(cf_backend_headless STATIC
 
 target_link_libraries(cf_backend_headless PUBLIC cf_paint)
 
+# The software reference renderer: the same stream turned into RGBA8 bytes with no
+# window, no driver, no clock and no third party. It exists so a test can compare
+# what a frame drew as data rather than only what a frame said, and so a host with a
+# renderer of its own has something to copy. Being an ordinary target of the layer
+# graph is what keeps it honest: it links cf_paint and cf_text and nothing else, so
+# it cannot reach a platform by accident.
+add_library(cf_backend_soft STATIC
+    src/backend/soft/raster.c
+    src/backend/soft/draw.c
+)
+
+target_link_libraries(cf_backend_soft PUBLIC cf_paint cf_text)
+
 # The SDL renderer backend is off by default so a headless configure never
 # fetches or builds SDL; the machine that wants to see a frame turns it on.
 option(CFORM_WITH_SDL_BACKEND "Build the SDL renderer backend" OFF)
@@ -320,7 +333,7 @@ if(CFORM_WITH_SDL_BACKEND)
     endif()
 endif()
 
-set(CFORM_LAYER_TARGETS cf_base cf_style cf_theme cf_layout cf_text cf_paint cf_node cf_widget cf_app cf_backend_headless)
+set(CFORM_LAYER_TARGETS cf_base cf_style cf_theme cf_layout cf_text cf_paint cf_node cf_widget cf_app cf_backend_headless cf_backend_soft)
 
 if(CFORM_WITH_SDL_BACKEND)
     list(APPEND CFORM_LAYER_TARGETS cf_backend_sdl)
@@ -356,7 +369,7 @@ endforeach()
 # links its own renderer never sees a dependency it did not choose, which is
 # why the default stays off.
 set(CFORM_INSTALLED_TARGETS cf_base cf_style cf_theme cf_layout cf_text cf_paint cf_node cf_widget cf_app
-                            cf_backend_headless)
+                            cf_backend_headless cf_backend_soft)
 
 if(CFORM_INSTALL_SDL_BACKEND)
     list(APPEND CFORM_INSTALLED_TARGETS cf_backend_sdl)
