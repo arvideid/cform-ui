@@ -27,6 +27,41 @@ function(cf_add_layer_test name source)
     set_tests_properties(${name} PROPERTIES TIMEOUT 60)
 endfunction()
 
+# The compiled-C bridge is a claim about what a different compiler makes of the same headers, so it
+# is checked by that compiler. C++ is optional in the shape SDL is optional - where no C++ compiler
+# is on the machine the tier is absent rather than failing, and a host that wants the proof
+# configures where one exists. The library itself stays C-only; nothing here grows a dependency.
+include(CheckLanguage)
+check_language(CXX)
+
+if(CMAKE_CXX_COMPILER)
+    enable_language(CXX)
+
+    set(CMAKE_CXX_STANDARD 17)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_CXX_EXTENSIONS OFF)
+
+    function(cf_add_cxx_test name source)
+        add_executable(${name} ${source})
+
+        target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(${name} PRIVATE ${ARGN})
+
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+            target_compile_options(${name} PRIVATE -Wall -Wextra)
+        elseif(MSVC)
+            target_compile_options(${name} PRIVATE /W4)
+        endif()
+
+        set_property(TARGET ${name} PROPERTY RUNTIME_OUTPUT_DIRECTORY "${CFORM_TEST_OUTPUT_DIR}")
+
+        add_test(NAME ${name} COMMAND ${name})
+        set_tests_properties(${name} PROPERTIES TIMEOUT 60)
+    endfunction()
+else()
+    message(STATUS "no C++ compiler found: the compiled-C bridge tier is not built")
+endif()
+
 # The bench tier reports throughput rather than asserting it: a shared runner
 # cannot be trusted for a wall-clock number, so the rig checks that the tree
 # still lands where the spec says and prints what the machine managed.
@@ -81,6 +116,29 @@ cf_add_layer_test(text_cluster unit/text_cluster.c cf_text)
 cf_add_layer_test(text_layout unit/text_layout.c cf_layout cf_text)
 cf_add_layer_test(paint_emit unit/paint_emit.c cf_paint)
 cf_add_layer_test(backend_record unit/backend_record.c cf_backend_headless)
+
+# Where the recorder answers "which commands", this one answers "what did they look like": the same
+# stream turned into bytes and compared as data. No window, no driver, no clock, so it belongs to the
+# headless tiers a plain ctest run covers.
+cf_add_layer_test(soft_render unit/soft_render.c cf_backend_soft)
+
+# The route a host with a renderer of its own takes, asserted over the header the program runs: the
+# page in the host's target, the host's pass outside it, the id the host gave back and the bytes the
+# destroy handed over. Named like the gallery and site tiers so the program keeps the plain name.
+cf_add_layer_test(game_host_headless unit/game_host.c cf_widget cf_theme cf_backend_soft cf_base)
+
+target_include_directories(game_host_headless PRIVATE "${CMAKE_SOURCE_DIR}/examples")
+
+# The adapter is header-only, so the tier's source has to name it for a change there to rebuild it.
+set_source_files_properties(unit/game_host.c PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/examples/game_host.h")
+
+# The same renderer seen from the other side of the boundary: a host written in C++ that keeps its
+# own scene, its own frame order and its own resources, joined to a page through the C names the
+# library exports. Where no C++ compiler was found, the claim goes untested and the configure says so.
+if(COMMAND cf_add_cxx_test)
+    cf_add_cxx_test(game_host_cxx unit/game_host_cxx.cpp cf_widget cf_theme cf_backend_soft cf_base)
+endif()
 
 # The diff is the retained side of a frame: these cases drive two or more
 # declarations through one context and read which slot each node kept.
@@ -295,8 +353,9 @@ cf_add_bench(bench_node bench/bench_node.c cf_node)
 
 # The paint rig's budget is the stream a 10k page hands a device: the command
 # count is what the rig asserts, and the scratch it costs is what a host sizes
-# an arena against.
-cf_add_bench(bench_paint bench/bench_paint.c cf_node)
+# an arena against. It also rasterizes that stream through the reference renderer, so the row named
+# for the HUD budget covers the frame a host would actually present.
+cf_add_bench(bench_paint bench/bench_paint.c cf_node cf_backend_soft)
 
 # The question the time rigs cannot ask: whether a page that stays open grows.
 # The arena a 10k frame costs and the state a churning session holds are both
