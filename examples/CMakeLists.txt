@@ -21,6 +21,17 @@ if(CFORM_WARNINGS)
     target_compile_options(host_loop PRIVATE ${CFORM_WARNINGS})
 endif()
 
+# The third route: a host with a renderer of its own, drawing the page over its own scene through the
+# software reference renderer. It needs no window and no SDL either - the renderer writes memory, and
+# the program reads it back - so it sits beside host_loop rather than in the SDL block below.
+add_executable(game_host game_host.c)
+
+target_link_libraries(game_host PRIVATE cf_backend_soft cf_widget cf_theme)
+
+if(CFORM_WARNINGS)
+    target_compile_options(game_host PRIVATE ${CFORM_WARNINGS})
+endif()
+
 if(CFORM_WITH_SDL_BACKEND)
     # The gallery: every widget on one page, running on the app shell. It is the
     # program a human opens and the only proof the draw path exists, since the
