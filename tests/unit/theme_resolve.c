@@ -573,13 +573,20 @@ static float best_tone_contrast(const cf_theme *theme, cf_color fill) {
  * person commits to it. The walk runs over the table rather than over a list of pairs someone
  * picked, so a tone a theme states later is checked the frame it arrives in.
  */
-static void every_fill_the_table_states_carries_one_of_its_tones(void) {
-    const cf_theme *const theme = cf_theme_default();
+/*
+ * Every fill a table hands out carries readable text in at least one of the two tones the same
+ * table names, at the ask the table makes. 4.5 is WCAG-AA for body text, 7 its AAA, and a design
+ * system that clears the figure on a button's resting state and not on its pressed one has a label
+ * that goes unread at exactly the moment a person commits to it. The walk runs over the table
+ * rather than over a list of pairs someone picked, so a tone a theme states later is checked the
+ * frame it arrives in.
+ */
+static void fills_carry_text(const cf_theme *theme, float ask) {
     const cf_style *const surfaces[] = {&theme->page, &theme->bar, &theme->body};
 
     for (uint32_t i = 0u; i < sizeof surfaces / sizeof *surfaces; ++i) {
         CF_CHECK(surfaces[i]->background.present, "the shipped system paints all three surfaces");
-        CF_CHECK(best_tone_contrast(theme, surfaces[i]->background.value) >= 4.5f,
+        CF_CHECK(best_tone_contrast(theme, surfaces[i]->background.value) >= ask,
                  "and text reads on each of them");
     }
 
@@ -591,7 +598,7 @@ static void every_fill_the_table_states_carries_one_of_its_tones(void) {
         const cf_variants *const variants = &theme->variants[families[f]];
 
         if (variants->base.background.present) {
-            CF_CHECK(best_tone_contrast(theme, variants->base.background.value) >= 4.5f,
+            CF_CHECK(best_tone_contrast(theme, variants->base.background.value) >= ask,
                      "a family's resting fill carries one of the two tones");
         }
 
@@ -606,10 +613,15 @@ static void every_fill_the_table_states_carries_one_of_its_tones(void) {
                 continue;
             }
 
-            CF_CHECK(best_tone_contrast(theme, states[s]->background.value) >= 4.5f,
+            CF_CHECK(best_tone_contrast(theme, states[s]->background.value) >= ask,
                      "every fill a family can be painted in carries one of the two tones");
         }
     }
+}
+
+static void every_fill_the_table_states_carries_one_of_its_tones(void) {
+    const cf_theme *const theme = cf_theme_default();
+    fills_carry_text(theme, 4.5f);
 
     /* The refusal, on a table built to trip it. A walk that can only say yes is a fixture, so this
      * is the shape the rule has to refuse: two reading tones that both sit near the field's own
@@ -763,6 +775,204 @@ static void the_ratios_the_table_quotes_are_the_ones_it_computes(void) {
              "and the keyboard's edge on the same fill is 19.0:1");
 }
 
+/*
+ * The same walk at the stronger ask the second shipped table makes of itself: WCAG-AAA's 7:1 on
+ * every fill it owns, in every state a family can be painted in. It is the shared walk rather than
+ * a copy, so the claim is that this table clears a higher figure on the same set of fills - and an
+ * omitted state would fail here exactly as it would for the neutral scale.
+ */
+static void the_high_contrast_table_carries_text_at_aaa(void) {
+    fills_carry_text(cf_theme_high_contrast(), 7.0f);
+
+    /* The ask is not free. The neutral scale's muted #525252 sits 7.5:1 under its ink and the
+     * AAA table's #333333 sits 12.6, but the tone the *first* table carries over its accent
+     * (#fafafa on #171717) is 17.2 on a fill this table's secondary tone would not survive:
+     * the two reading tones are what makes 7:1 reachable on both a black accent and a white
+     * card, and a table that dropped one of them would fail the walk above on a fill rather
+     * than on a pair someone thought to check. */
+    const cf_theme *const hc = cf_theme_high_contrast();
+    CF_CHECK(cf_contrast(hc->muted, hc->body.background.value) >= 7.0f,
+             "and the secondary tone is not the pair that gets left behind");
+}
+
+/*
+ * The marks the second table leaves, at the ask it states: 4.5:1 for the keyboard's edge against
+ * the fill it borders - a third above the 3:1 the neutral scale asks - and 3:1 against every other
+ * fill that family can be wearing while the keyboard stands on it.
+ *
+ * No single tone clears 4.5:1 against black, against white and against the #f0f0f0 well at once:
+ * the luminance window for the first two is 0.175 to 0.183, which is one grey and a rounding, and
+ * that grey would sit 2.9:1 on the well. So the accent takes a white ring and the light families
+ * take the table's one blue, and each is checked against what it borders rather than against an
+ * idea of a ring that fits every box. The button's own silhouette is what separates it from the
+ * page - black on white, 21:1 - and the ring is the mark inside that edge.
+ */
+static void the_high_contrast_marks_clear_the_stronger_ask(void) {
+    const cf_theme *const hc = cf_theme_high_contrast();
+    const cf_role focusable[] = {CF_ROLE_BUTTON,   CF_ROLE_FIELD,  CF_ROLE_LIST,
+                                 CF_ROLE_CHECKBOX, CF_ROLE_SLIDER, CF_ROLE_RADIO};
+    /* The fills a family can be wearing under its ring, in the order the resolver stacks them.
+     * The button's rest is black, so its ring is the one tone in the table lighter than it; the
+     * light families wear white, a stepped well and - for the switch - a black answer. */
+    const cf_color light[] = {CF_COLOR(255, 255, 255), CF_COLOR(240, 240, 240)};
+    const cf_color dark[] = {CF_COLOR(0, 0, 0), CF_COLOR(51, 51, 51), CF_COLOR(77, 77, 77)};
+
+    for (uint32_t i = 0u; i < sizeof focusable / sizeof *focusable; ++i) {
+        const cf_variants *const variants = &hc->variants[focusable[i]];
+        CF_CHECK(variants->focused.border_color.present,
+                 "every box the keyboard reaches states a ring");
+        const bool accent = focusable[i] == CF_ROLE_BUTTON;
+        const cf_color *const grounds = accent ? dark : light;
+        const uint32_t count = accent ? 3u : 2u;
+
+        for (uint32_t g = 0u; g < count; ++g) {
+            CF_CHECK(cf_contrast(variants->focused.border_color.value, grounds[g]) >= 4.5f,
+                     "and it reads on every fill the family can be painted in");
+        }
+
+        /* The ring has to be a change, not a second name for the resting edge: a focused box whose
+         * edge is the tone it already wore would be the state nobody sees. */
+        if (variants->base.border_color.present) {
+            const cf_color resting = variants->base.border_color.value;
+            const cf_color ring = variants->focused.border_color.value;
+            CF_CHECK(ring.red != resting.red || ring.green != resting.green ||
+                         ring.blue != resting.blue,
+                     "and the keyboard's edge differs from the resting one");
+        }
+    }
+
+    /* The switch under the keyboard: its own mark is a black fill, and the blue ring that borders
+     * it clears the 3:1 a non-text mark asks rather than the 4.5 it clears on the box's rest. */
+    const cf_color ring = hc->variants[CF_ROLE_CHECKBOX].focused.border_color.value;
+    CF_CHECK(cf_contrast(ring, hc->variants[CF_ROLE_CHECKBOX].checked.background.value) >= 3.0f,
+             "a checked switch keeps a ring a person can find");
+
+    const cf_variant *const field = &hc->variants[CF_ROLE_FIELD].focused;
+    const cf_color well = hc->variants[CF_ROLE_FIELD].base.background.value;
+    CF_CHECK(cf_contrast(field->caret.value, well) >= 4.5f, "the caret reads on its own well");
+    CF_CHECK(cf_contrast(hc->ink, field->selection.value) >= 7.0f,
+             "chosen bytes stay AAA under the band they wear");
+    CF_CHECK(cf_contrast(field->marked.value, well) >= 3.0f, "a run still being decided is marked");
+    CF_CHECK(cf_contrast(hc->ink, field->marked.value) >= 3.0f, "and its letters stay legible");
+    CF_CHECK(field->selection.value.red != field->marked.value.red ||
+                 field->selection.value.green != field->marked.value.green ||
+                 field->selection.value.blue != field->marked.value.blue,
+             "and the two marks are not the same colour wearing two jobs");
+
+    /* The bar families have no edge the keyboard could find, so what has to read is the work
+     * inside the well - and here it is the page's own ink on a well of its own. */
+    CF_CHECK(cf_contrast(hc->ink, hc->variants[CF_ROLE_PROGRESS].base.background.value) >= 4.5f,
+             "a bar's filled part reads on its well");
+    CF_CHECK(cf_contrast(hc->ink, hc->variants[CF_ROLE_PROGRESS].disabled.background.value) >= 4.5f,
+             "and on the well a stopped bar steps back to");
+}
+
+/*
+ * What else the second table promises, stated as fields rather than as colours: surfaces are
+ * separated by edges, curves are only kept where a shape carries a meaning, the striking targets
+ * are bigger than the neutral scale's, and the bar families keep the width floor the neutral
+ * scale's page cannot supply.
+ */
+static void the_high_contrast_table_states_edges_not_curves(void) {
+    const cf_theme *const hc = cf_theme_high_contrast();
+
+    CF_CHECK(hc->page.radius == 0.0f, "the field is square");
+    CF_CHECK(hc->bar.radius == 0.0f, "the well is square");
+    CF_CHECK(hc->body.radius == 0.0f, "the card is square");
+    CF_CHECK(hc->variants[CF_ROLE_BUTTON].base.radius == 0.0f, "and so is the accent");
+    CF_CHECK(hc->variants[CF_ROLE_FIELD].base.radius == 0.0f, "and the box a person types in");
+
+    /* The one curve, kept because a ring is what says "one of a group" - and half the box, so the
+     * shape is a circle rather than a lens. */
+    const cf_style *const radio = &hc->variants[CF_ROLE_RADIO].base;
+    CF_CHECK(cf_length_resolve(radio->width, 0.0f) == cf_length_resolve(radio->height, 0.0f),
+             "the ring is as wide as it is tall");
+    CF_CHECK(radio->radius * 2.0f == cf_length_resolve(radio->width, 0.0f),
+             "and its curve is half of it, which makes it a circle");
+
+    /* Both squares are a step above the neutral scale's twenty points: the same table that makes
+     * a mark easier to see makes it easier to strike. */
+    CF_CHECK(cf_length_resolve(radio->width, 0.0f) >
+                 cf_length_resolve(cf_theme_default()->variants[CF_ROLE_RADIO].base.width, 0.0f),
+             "the ring is larger than the neutral scale's");
+    CF_CHECK(cf_length_resolve(hc->variants[CF_ROLE_CHECKBOX].base.width, 0.0f) ==
+                 cf_length_resolve(radio->width, 0.0f),
+             "and the switch is the same square, because they are struck at the same way");
+
+    /* A bar states no width of its own - its parts carry grow ratios - so a theme that wants one
+     * to survive a hugging row has to say how wide it is allowed to get. The neutral scale leaves
+     * this to the page; this table carries it, because the page that turns the contrast up is not
+     * a page that gets to re-check every container. */
+    CF_CHECK(!cf_length_is_auto(hc->variants[CF_ROLE_SLIDER].base.min_width),
+             "a range keeps a floor of its own");
+    CF_CHECK(!cf_length_is_auto(hc->variants[CF_ROLE_PROGRESS].base.min_width),
+             "and so does a bar");
+
+    /* Every surface and family fill is one of the table's own tones: no state arrives with a
+     * colour that only appeared once, which is how a scale turns into a palette. */
+    CF_CHECK(hc->body.background.value.red == hc->page.background.value.red,
+             "the card sits on the field in the same tone");
+    CF_CHECK(hc->bar.background.value.red == hc->page.background.value.red,
+             "and so does the well, because their edges do the separating");
+}
+
+/*
+ * The ratios src/theme/high_contrast.c quotes in its own comments and in the header note,
+ * computed - the same discipline the neutral scale's claims are held to, and for the same reason:
+ * a number in a comment about contrast is read as a checked number.
+ */
+static void the_high_contrast_ratios_are_the_ones_it_quotes(void) {
+    const cf_theme *const hc = cf_theme_high_contrast();
+    const cf_color white = CF_COLOR(255, 255, 255);
+
+    CF_CHECK(reads(cf_contrast(hc->ink, hc->body.background.value), 21.0f),
+             "the table's note: ink on a card is 21.0:1");
+    CF_CHECK(
+        reads(cf_contrast(hc->on_ink, hc->variants[CF_ROLE_BUTTON].base.background.value), 21.0f),
+        "and the card's tone on the accent is 21.0:1");
+    CF_CHECK(reads(cf_contrast(hc->muted, hc->body.background.value), 12.6f),
+             "the table's note: secondary text on a card is 12.6:1");
+    CF_CHECK(
+        reads(cf_contrast(hc->ink, hc->variants[CF_ROLE_FIELD].focused.selection.value), 19.6f),
+        "the field's note: ink on the selection band is 19.6:1");
+    CF_CHECK(reads(cf_contrast(hc->on_ink, hc->variants[CF_ROLE_BUTTON].hovered.background.value),
+                   12.6f),
+             "the accent's note: white on the hovered accent is 12.6:1");
+    CF_CHECK(reads(cf_contrast(hc->on_ink, hc->variants[CF_ROLE_BUTTON].pressed.background.value),
+                   8.45f),
+             "and 8.45:1 on the pressed one");
+    CF_CHECK(reads(cf_contrast(hc->ink, hc->variants[CF_ROLE_FIELD].base.background.value), 21.0f),
+             "the caret's note: the ink on the field's own well is 21.0:1");
+    CF_CHECK(reads(cf_contrast(hc->ink, hc->variants[CF_ROLE_SLIDER].base.background.value), 18.4f),
+             "the range's note: ink on the well is 18.4:1");
+    CF_CHECK(
+        reads(cf_contrast(hc->variants[CF_ROLE_SLIDER].focused.border_color.value, white), 6.6f),
+        "the header's note: the blue ring on white is 6.6:1");
+    CF_CHECK(reads(cf_contrast(hc->variants[CF_ROLE_CHECKBOX].focused.border_color.value,
+                               hc->variants[CF_ROLE_CHECKBOX].checked.background.value),
+                   3.2f),
+             "the header's note: the same ring on a checked switch is 3.2:1");
+    CF_CHECK(reads(cf_contrast(white, hc->variants[CF_ROLE_SCROLL].base.background.value), 8.45f),
+             "the scale's note: the track is the pressed accent, 8.45:1 under white");
+
+    /*
+     * The window the header's note describes, shown rather than asserted: a tone that clears
+     * 4.5:1 on black and on white at once has to hold a luminance between 0.175 and 0.183 - the
+     * grey every WCAG table prints as #767676 - and that same tone cannot reach 4.5:1 on the
+     * #f0f0f0 well the light families rest on. One ring tone for the whole table is therefore not
+     * a stylistic choice the table declined; it is arithmetically unavailable.
+     */
+    const cf_color between = CF_COLOR(118, 118, 118);
+    CF_CHECK(cf_contrast(between, CF_COLOR(0, 0, 0)) >= 4.5f,
+             "a grey in the window does read 4.5:1 on the accent");
+    CF_CHECK(cf_contrast(between, white) >= 4.5f, "and 4.5:1 on the field's white");
+    CF_CHECK(cf_contrast(between, CF_COLOR(240, 240, 240)) < 4.5f,
+             "and fails 4.5:1 on the well between them, which is why there are two ring tones");
+    CF_CHECK(reads(cf_contrast(hc->ink, hc->variants[CF_ROLE_PROGRESS].disabled.background.value),
+                   15.9f),
+             "the bar's note: ink on the well a stopped bar steps back to is 15.9:1");
+}
+
 int main(void) {
     printf("theme resolve\n");
     CF_RUN(a_variant_states_only_its_differences);
@@ -783,6 +993,10 @@ int main(void) {
     CF_RUN(every_fill_the_table_states_carries_one_of_its_tones);
     CF_RUN(the_marks_a_page_leaves_are_noticeable);
     CF_RUN(the_ratios_the_table_quotes_are_the_ones_it_computes);
+    CF_RUN(the_high_contrast_table_carries_text_at_aaa);
+    CF_RUN(the_high_contrast_marks_clear_the_stronger_ask);
+    CF_RUN(the_high_contrast_table_states_edges_not_curves);
+    CF_RUN(the_high_contrast_ratios_are_the_ones_it_quotes);
 
     return CF_REPORT();
 }
