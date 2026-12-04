@@ -207,6 +207,12 @@ that prints them and the machine they were printed on.
   character draws all of it. A reader who wants bigger letters changes the fonts the host holds, and
   the next frame is measured with them.
 - **Going where C goes**, browser tabs included.
+- **A page that can be asked to be louder.** Two theme tables ship: the default, and
+  `cf_theme_high_contrast()`, which trades tone for edge — a black border where the default keeps a
+  hairline a few tones off its own fill, a bigger square to strike, and ink that reads 21:1 against
+  its page. It is an ordinary `cf_theme`, so a host asks for it the same way it asks for any design:
+  `cf_use_theme`. The gallery's last chapter draws the same page out of both and prints the ratios it
+  was measured with.
 
 It is not a CSS engine, not a widget catalog, not an application framework. The widgets are
 the basic ones — label, button, checkbox, radio group, slider, progress bar, text field, image,
