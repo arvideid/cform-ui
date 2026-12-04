@@ -68,11 +68,13 @@ else()
     set(CFORM_PC_MATH "")
 endif()
 
-# cf_theme is the design system over the style vocabulary: the neutral scale
-# a build reads its surfaces from, and the per-state paint each widget family
-# resolves by. It is data, and the layers above it are its only readers.
+# cf_theme is the design system over the style vocabulary: the tables a build reads
+# its surfaces from, and the per-state paint each widget family resolves by. One
+# file per table, because a scale and its high-contrast twin move for different
+# reasons. It is data, and the layers above it are its only readers.
 add_library(cf_theme STATIC
     src/theme/default.c
+    src/theme/high_contrast.c
 )
 
 target_link_libraries(cf_theme PUBLIC cf_style)

@@ -441,4 +441,18 @@ float cf_contrast(cf_color foreground, cf_color background);
  */
 const cf_theme *cf_theme_default(void);
 
+/*
+ * The same page for a reader who asked for more contrast: white surfaces edged in black
+ * rather than separated by tone, text at WCAG's AAA figure (7:1) on every fill the table owns, no
+ * rounded corner except the ring that says "one of a group", and larger squares to strike.
+ * The keyboard's mark is one blue tone on the light families and white on the dark accent,
+ * because no single tone reads 4.5:1 on black, on white and on the well between them.
+ *
+ * Nothing chooses this table by itself. A platform's contrast setting, a media query and a
+ * person's own preference are all things a host reads and the library does not, so the word
+ * arrives through cf_app_config.theme or cf_use_theme like any other design system - and
+ * `theme_resolve` is where the ratios this note quotes are computed rather than asserted.
+ */
+const cf_theme *cf_theme_high_contrast(void);
+
 #endif
