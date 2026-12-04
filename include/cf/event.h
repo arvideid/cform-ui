@@ -6,6 +6,10 @@
 
 #include "cf/types.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum cf_event_type {
     CF_EVENT_POINTER_MOVE,
     CF_EVENT_POINTER_DOWN,
@@ -167,4 +171,7 @@ void cf_stop(cf_event *event);
  */
 void cf_capture(cf_event *event);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

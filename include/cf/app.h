@@ -4,6 +4,10 @@
 #include "cf/backend.h"
 #include "cf/widget.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * The shell a whole program fits in: the build that declares each frame's
  * page, the backend that reads its events and draws its stream, and the
@@ -63,4 +67,7 @@ typedef struct cf_app_config {
  */
 void cf_app_run(const cf_app_config *config);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

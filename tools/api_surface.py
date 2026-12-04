@@ -62,6 +62,13 @@ def block_class(header):
     return None
 
 
+# A C++ linkage guard says how what it wraps is compiled, not what it is. The declarations inside one
+# are the same surface a C caller already compiles against, so the block is read as if its braces were
+# not there - skipping it would quietly empty a guarded header, and an empty surface is not a pass: it
+# reports every name as a removal.
+LINKAGE = re.compile(r'^extern\s+"C"$')
+
+
 def statements(text):
     """The top-level pieces of a translation unit.
 
@@ -103,7 +110,10 @@ def statements(text):
                 buffer = []
                 block_body = "".join(body).strip()
                 if block_class(header) is None:
-                    found.append(("block", header, block_body, ""))
+                    if LINKAGE.match(normalize(header or "")):
+                        found.extend(statements(block_body))
+                    else:
+                        found.append(("block", header, block_body, ""))
                 else:
                     # The name after a closing brace arrives with the semicolon, so
                     # the block waits until it does rather than assuming a typedef.

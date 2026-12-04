@@ -4,6 +4,10 @@
 #include "cf/base.h"
 #include "cf/style.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * Content size of a node the engine cannot see into — text, an image, a
  * foreign subtree. `kind` says whether the caller wants the smallest the
@@ -69,4 +73,7 @@ typedef struct cf_tree {
 void cf_layout(cf_arena *scratch, const cf_tree *tree, uint32_t root, cf_available available,
                cf_point origin, cf_rect *rects);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

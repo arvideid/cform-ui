@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * Slot identity. The index addresses a component array; the generation rejects
  * ids handed out before that slot was recycled, so a stale id reads as absent
@@ -158,4 +162,7 @@ typedef struct cf_string {
     uint32_t length;
 } cf_string;
 
+#ifdef __cplusplus
+}
+#endif
 #endif

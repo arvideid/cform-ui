@@ -7,6 +7,10 @@
 #include "cf/paint.h"
 #include "cf/text.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * The node's handlers, one table rather than a field per event. The data
  * pointers are handed back unread and unchanged. They outlive the diff that
@@ -929,4 +933,7 @@ void cf_mark_composition(cf_ctx *ctx, cf_name key, cf_id box, cf_rect run);
  */
 void cf_release_composition(cf_ctx *ctx, cf_name key);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

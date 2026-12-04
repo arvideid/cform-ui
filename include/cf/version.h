@@ -1,6 +1,10 @@
 #ifndef CF_VERSION_H
 #define CF_VERSION_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * The version the library answers with, and the only place it is written down.
  * CMake parses these macros before project() so a package cannot carry a
@@ -27,4 +31,7 @@
  */
 const char *cf_version_string(void);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

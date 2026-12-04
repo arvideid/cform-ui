@@ -6,6 +6,10 @@
 #include "cf/style.h"
 #include "cf/text.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * The stream a backend draws. One kind per box the style states, in paint
  * order: a parent's box precedes its children and a border follows its own
@@ -121,4 +125,7 @@ cf_size cf_image_measure(void *content, cf_available available, cf_intrinsic kin
 void cf_paint(cf_arena *scratch, const cf_tree *tree, const cf_rect *rects, uint32_t root,
               cf_rect viewport, cf_command_list *out);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

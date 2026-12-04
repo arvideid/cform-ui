@@ -7,6 +7,10 @@
 
 #include "cf/types.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * A public symbol a caller should stop reaching for. The mark is a promise
  * rather than a hint: a deprecated symbol stays for one MAJOR and is named in
@@ -203,4 +207,7 @@ typedef void (*cf_log_sink)(cf_log_channel channel, const char *message, void *u
 void cf_log_install(cf_log_sink sink, void *user_data);
 void cf_logf(cf_log_channel channel, const char *format, ...);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

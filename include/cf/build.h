@@ -3,6 +3,10 @@
 
 #include "cf/node.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * Sugar over the declaration vocabulary. A macro is never the only way to say
  * something: every form here expands to a plain function whose arguments are
@@ -55,4 +59,7 @@ const cf_node *cf_children(cf_ctx *ctx, const cf_node *children, uint32_t child_
 cf_node cf_col(cf_ctx *ctx, cf_style style, const cf_node *children, uint32_t child_count);
 cf_node cf_row(cf_ctx *ctx, cf_style style, const cf_node *children, uint32_t child_count);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

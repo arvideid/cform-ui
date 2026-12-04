@@ -3,6 +3,10 @@
 
 #include "cf/base.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * U+2026 closes a capped walk's last line: a fixed codepoint keeps the
  * ellipsis a property of the layer instead of a string every caller carries.
@@ -313,4 +317,7 @@ typedef struct cf_clipboard {
     void *user_data;
 } cf_clipboard;
 
+#ifdef __cplusplus
+}
+#endif
 #endif

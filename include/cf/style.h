@@ -3,6 +3,10 @@
 
 #include "cf/types.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * Flex formatting context, CSS Flexible Box Layout §9.1. The four directions
  * are written in append-only order so a stored style from an earlier build
@@ -455,4 +459,7 @@ const cf_theme *cf_theme_default(void);
  */
 const cf_theme *cf_theme_high_contrast(void);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

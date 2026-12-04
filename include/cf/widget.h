@@ -5,6 +5,10 @@
 #include "cf/paint.h"
 #include "cf/text.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * The widgets are declaration-filling functions: each returns a cf_node whose
  * fields it has stated, so a build composes them like any other declaration
@@ -345,4 +349,7 @@ typedef cf_node (*cf_row_fn)(cf_ctx *ctx, uint32_t index, void *user_data);
 cf_node cf_list(cf_ctx *ctx, const char *name, float viewport_height, float row_height,
                 uint32_t row_count, cf_row_fn make_row, void *user_data);
 
+#ifdef __cplusplus
+}
+#endif
 #endif
