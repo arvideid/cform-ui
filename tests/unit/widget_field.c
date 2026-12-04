@@ -1614,6 +1614,102 @@ static void the_ring_holds_the_last_few_runs_and_no_more(void) {
     cf_ctx_free(ctx);
 }
 
+/* The shape a page naturally writes when it wants a field's value to outlive the frame: the
+ * bytes and the edit live in one block, asked for by the name the field was declared with. */
+typedef struct kept_value {
+    char bytes[64];
+    cf_text_edit edit;
+} kept_value;
+
+/*
+ * One frame of that pattern, and the reason the field keeps its history under a name the one it
+ * was declared with cannot reach: one name is one block, so the two layouts were written over
+ * each other - the field's preedit header landed on the first bytes of the page's value, and the
+ * ring's counters on the caret, the selection and the refusal count. A page then typed over a
+ * range it had never selected, and its caption reported the ring's walk as the value's length.
+ */
+static cf_text_edit *frame_holding_its_value(cf_ctx *ctx) {
+    cf_frame_begin(ctx);
+
+    kept_value *const kept = cf_state(ctx, cf_ctx_key(ctx, "entry"), sizeof *kept);
+
+    if (kept == NULL) {
+        return NULL;
+    }
+
+    /* The block arrives zeroed, and a buffer has to name its own bytes before a field can
+     * edit them - which a page does once, since the block outlives every frame after. */
+    if (kept->edit.chars == NULL) {
+        kept->edit =
+            (cf_text_edit){.chars = kept->bytes, .length = 0u, .capacity = sizeof kept->bytes};
+    }
+
+    const cf_text_stack stack = {.fonts = &mono, .count = 1u};
+    cf_node field = cf_field(ctx, "entry", &kept->edit, &stack, CF_FIELD_SINGLE);
+    field.style.height = CF_PX(20.0f);
+
+    const cf_node roots[] = {field};
+    cf_node root = {.style = cf_style_default()};
+    root.style.direction = CF_DIRECTION_COLUMN;
+    root.style.width = CF_PX(200.0f);
+    root.style.height = CF_PX(200.0f);
+    root.children = roots;
+    root.child_count = 1u;
+
+    cf_diff(ctx, &root);
+    cf_frame_resolve(ctx);
+    cf_frame_layout(ctx, (cf_available){.width = CF_PX(200.0f), .height = CF_PX(200.0f)},
+                    (cf_point){.x = 0.0f, .y = 0.0f});
+
+    return &kept->edit;
+}
+
+static void a_value_kept_under_the_fields_name_stays_the_pages(void) {
+    cf_ctx ctx;
+
+    if (!cf_ctx_init(&ctx, 64u * 1024u)) {
+        CF_CHECK(false, "the context starts");
+        return;
+    }
+
+    cf_use_theme(&ctx, cf_theme_default());
+
+    cf_text_edit *text = frame_holding_its_value(&ctx);
+
+    CF_CHECK(text != NULL, "the page's value is served");
+
+    if (text == NULL) {
+        cf_ctx_free(&ctx);
+        return;
+    }
+
+    press(&ctx, 10.0f, 10.0f);
+
+    /* One letter per frame, because the frame after a keystroke is the one that notes the
+     * state before it: a page sharing the block meets the ring there, not later. */
+    type(&ctx, "a", 1u);
+    text = frame_holding_its_value(&ctx);
+    type(&ctx, "b", 1u);
+    text = frame_holding_its_value(&ctx);
+    type(&ctx, "c", 1u);
+    text = frame_holding_its_value(&ctx);
+
+    CF_CHECK(text != NULL && text->length == 3u,
+             "three letters typed one per frame leave a value three bytes long");
+    CF_CHECK(text != NULL && memcmp(text->chars, "abc", 3u) == 0,
+             "and they are the letters that were typed, in the order they were typed");
+    CF_CHECK(text != NULL && text->caret == 3u && text->mark == 3u,
+             "the caret stands after the last of them with nothing selected");
+    CF_CHECK(text != NULL && text->refusals == 0u, "and a buffer with room refused nothing");
+
+    chord(&ctx, 'z', (uint32_t)CF_MOD_CONTROL);
+
+    CF_CHECK(text != NULL && text->length == 2u,
+             "the field still keeps the history the keys are after, beside the value");
+
+    cf_ctx_free(&ctx);
+}
+
 static void bytes_a_cut_took_come_back_with_their_selection(void) {
     char bytes[32] = {0};
     cf_text_edit text = {.chars = bytes, .length = 0u, .capacity = 32u};
@@ -3081,6 +3177,7 @@ int main(void) {
     CF_RUN(a_history_outlives_the_frame_that_wrote_it);
     CF_RUN(a_buffer_too_large_to_copy_keeps_no_history);
     CF_RUN(the_ring_holds_the_last_few_runs_and_no_more);
+    CF_RUN(a_value_kept_under_the_fields_name_stays_the_pages);
     CF_RUN(bytes_a_cut_took_come_back_with_their_selection);
     CF_RUN(a_word_key_steps_the_run_it_stands_in);
     CF_RUN(a_word_key_comes_back_over_the_same_runs);

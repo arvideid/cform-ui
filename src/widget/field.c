@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 
 #include "cf/widget.h"
@@ -32,11 +33,10 @@ typedef struct field_marked {
 
 /*
  * What a handler needs and the declaration does not carry: the context to read
- * the box's rect and the interaction off, the buffer to edit, the name the
- * history is keyed under, the fonts to lay the bytes in - the stack the build
- * handed the field, borrowed for as long as the field is declared, which is the
- * rule a label's stack already follows - and the mode that decides what Enter and
- * the vertical arrows are.
+ * the box's rect and the interaction off, the buffer to edit, the name the box is
+ * known by and the name its history is keyed under, the fonts to lay the bytes in - the stack the
+ * build handed the field, borrowed for as long as the field is declared, which is the rule a
+ * label's stack already follows - and the mode that decides what Enter and the vertical arrows are.
  *
  * `edited` is a fact about the key being served rather than about the box: the value
  * moves once per event however many runs the chord put in, so the edit sites note it and
@@ -50,6 +50,7 @@ typedef struct field_data {
     cf_ctx *ctx;
     cf_text_edit *text;
     cf_name key;
+    cf_name block;
     cf_text_stack stack;
     cf_field_mode mode;
     field_marked marked;
@@ -78,7 +79,8 @@ static void clamp_marks(cf_text_edit *text) {
 
 /*
  * The history a field keeps of its own buffer: whole images of the bytes and of the
- * two marks, in a ring the field's name keys and cf_state keeps across rebuilds.
+ * two marks, in a ring keyed under a name built from the field's own and kept across
+ * rebuilds by cf_state.
  * Images rather than the edits, because what one keystroke moved here is nobody's
  * guess - a paste over a selection, a backspace off the lead byte of a four-byte
  * rune - and an undo that has to know what the edit did is an undo that can get it
@@ -178,6 +180,29 @@ static size_t undo_bytes(uint32_t depth, uint32_t capacity) {
 }
 
 /*
+ * The block rides under a name built from the field's rather than under the field's own,
+ * because `cf_state` serves one block per name and the name a field is declared with is
+ * public: a page that keeps the box's value under the same name it declares the field with
+ * - the natural thing to do, and what every other control on a page does - would otherwise
+ * be handed the field's ring to write into, and the ring would write back over the caret.
+ * A field renamed between frames loses its history with its name, which is what a reader
+ * expects of what is to them a different box. The bytes come from the frame arena, as every
+ * other string a declaration hands to the run does.
+ */
+static cf_name history_key(cf_ctx *ctx, const char *name) {
+    const size_t needed = strlen(name) + sizeof("#field");
+    char *held = cf_frame_alloc(ctx, needed);
+
+    if (held == NULL) {
+        return CF_NO_NAME;
+    }
+
+    snprintf(held, needed, "%s#field", name);
+
+    return cf_ctx_key(ctx, held);
+}
+
+/*
  * The field's keyed block, sized for the buffer it rides beside, or NULL for a box with nothing to
  * keep. Asking for it is what keeps both halves alive: a name the builds stop requesting loses its
  * history and its preedit together, one frame later. `holding` is that word - whether this box is
@@ -188,11 +213,11 @@ static size_t undo_bytes(uint32_t depth, uint32_t capacity) {
 static field_state *field_hold(field_data *field, bool holding) {
     const uint32_t capacity = field->text->capacity;
 
-    if (field->key == CF_NO_NAME || (!holding && undo_depth(capacity) == 0u)) {
+    if (field->block == CF_NO_NAME || (!holding && undo_depth(capacity) == 0u)) {
         return NULL;
     }
 
-    return cf_state(field->ctx, field->key,
+    return cf_state(field->ctx, field->block,
                     field_head() + undo_bytes(undo_depth(capacity), capacity));
 }
 
@@ -222,7 +247,7 @@ static void marked_read(field_data *field, field_state *state) {
 }
 
 /*
- * The block under the field's own name, laid out for the buffer it rides beside. False is the
+ * The block under the field's private name, laid out for the buffer it rides beside. False is the
  * answer for a field with no name to key it under, no budget that pays for two images, or a
  * heap that said no - and a field with no history serves no undo.
  */
@@ -1247,6 +1272,7 @@ cf_node cf_field(cf_ctx *ctx, const char *name, cf_text_edit *text, const cf_tex
     *data = (field_data){.ctx = ctx,
                          .text = text,
                          .key = node.key,
+                         .block = history_key(ctx, name),
                          .stack = stack != NULL ? *stack : (cf_text_stack){0},
                          .mode = mode};
 

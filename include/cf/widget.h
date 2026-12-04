@@ -281,8 +281,10 @@ typedef enum cf_field_mode { CF_FIELD_SINGLE, CF_FIELD_MULTILINE } cf_field_mode
  * puts both marks on the ends of the value, which is the state those three and the
  * next key typed are after. Z walks back over the field's own edits, and Y, or shift
  * with Z, walks them forward again. That history is a ring of whole copies of the
- * buffer with its marks, keyed by the field's name and kept for as long as the field
- * is declared. It holds sixteen copies inside four KiB, so a field over a long value
+ * buffer with its marks, kept for as long as the field is declared. The ring rides under
+ * a name built from the field's own rather than under the field's name, so a page that
+ * keeps the value under that name is not handed the field's block to edit its bytes in.
+ * It holds sixteen copies inside four KiB, so a field over a long value
  * walks back through fewer steps and one over a buffer past about two KiB keeps no
  * history at all, leaving those two keys where it leaves the others it cannot serve.
  *
