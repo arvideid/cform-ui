@@ -9,6 +9,14 @@ pixels, without the HTML parser, the stylesheet engine, or 100 MB of runtime.
 
 **Docs:** <https://arvideid.github.io/cform-ui/>
 
+**Status:** 0.6.0 is feature-complete and the API is frozen. Everything under `include/cf/` is
+what a host compiles against; a name is there because a program outside this tree is meant to call
+it, and CI fails a build that adds one without saying who. What can still break is the line between
+minor versions — while the major is 0, `0.N → 0.N+1` is the break boundary, and 0.6.0 moved 99
+items over the last tag. What will not happen is scope creep: the things a desktop toolkit owes and
+this one does not are listed under [what it isn't](#what-its-good-at-and-what-it-isnt), and they are
+not coming.
+
 ## Why this exists
 
 Choosing a GUI for a C project usually means picking between a framework ten times the size

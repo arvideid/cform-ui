@@ -201,8 +201,8 @@ static void bench_flat_grid(cf_available offer, uint32_t wanted_columns, const c
  * A leaf's measure callback is the one place the engine asks a caller for
  * content it cannot compute: text width from a font, image size from a file.
  * Counting the calls from the callback's side shows whether a layout memoises
- * the answer or asks the same leaf again - Roadmap Section 6 item 3 wants the
- * number before anyone tunes the cache.
+ * the answer or asks the same leaf again - the number has to be in front of
+ * anyone tuning the cache.
  */
 static cf_size counted_measure(void *user_data, cf_available available, cf_intrinsic kind) {
     (void)available;
@@ -274,8 +274,8 @@ static void bench_measured_page(cf_available offer) {
  * every item on both axes and twice per axis (min-content floor, then the
  * intrinsic mode the container is being sized at). Cells carry a callback
  * instead of a stated height, and the ratio reports what the grid sizing walk
- * actually asks for - Roadmap Section 6 item 3 wants that pass counted, not
- * inferred from milliseconds.
+ * actually asks for - the pass has to be counted rather than inferred from
+ * milliseconds.
  */
 static void build_measured_grid(uint32_t wanted_columns) {
     for (uint32_t column = 0u; column < wanted_columns; ++column) {

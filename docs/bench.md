@@ -28,9 +28,9 @@ meta rig=bench_layout workload=10k-deep-flex+flat-grid-3-column-extremes+measure
 meta c_std=201710
 meta bits=64
 meta compiler=16.2.0
-result deep_flex_10000_ms=21.0282 ms
-result flat_grid_balanced_ms=6.4587 ms
-result measured_10000_ms=2.2560 ms
+result deep_flex_10000_ms=23.3143 ms
+result flat_grid_balanced_ms=8.0402 ms
+result measured_10000_ms=3.5655 ms
 result measured_10000_calls_per_leaf=3.0000 count
 result measured_grid_balanced_calls_per_cell=12.0000 count
 ```
@@ -45,28 +45,28 @@ Every table here comes from one machine, MSYS2 UCRT64 GCC on a Windows desktop, 
 each names the run it was printed from: an absolute that moves when you change the
 machine is what makes these numbers read as ratios.
 
-*Recorded at* `0.2.1`, on a Windows desktop with MSYS2 UCRT64 GCC 16.2.0. The
+*Recorded at* `0.6.0`, on a Windows desktop with MSYS2 UCRT64 GCC 16.2.0. The
 bench log CI archives on every build (`bench-<os>-<type>.log`) is the current
 answer, and the release workflow keeps one named per version, so a reviewer
-compares `0.2.1` against `0.3.0` instead of arguing from a table that stopped
+compares `0.6.0` against `0.4.0` instead of arguing from a table that stopped
 being true quietly.
 
 | shape of the tree | boxes | per layout | per box |
 |---|---|---|---|
-| nested rows and columns | 1,250 | 1.12 ms | 896 ns |
-| nested rows and columns | 2,500 | 3.80 ms | 1 520 ns |
-| nested rows and columns | 5,000 | 8.85 ms | 1 769 ns |
-| nested rows and columns | 10,000 | 21.0 ms | 2 103 ns |
-| one flat grid of 100 columns | 10,000 | 6.46 ms | 646 ns |
-| column of auto-sized leaves carrying a callback | 10,000 | 2.26 ms | 226 ns |
-| one flat grid of auto-sized leaves carrying a callback | 10,000 | 8.89 ms | 889 ns |
+| nested rows and columns | 1,250 | 1.07 ms | 855 ns |
+| nested rows and columns | 2,500 | 3.82 ms | 1 528 ns |
+| nested rows and columns | 5,000 | 9.50 ms | 1 900 ns |
+| nested rows and columns | 10,000 | 23.3 ms | 2 331 ns |
+| one flat grid of 100 columns | 10,000 | 8.04 ms | 804 ns |
+| column of auto-sized leaves carrying a callback | 10,000 | 3.57 ms | 357 ns |
+| one flat grid of auto-sized leaves carrying a callback | 10,000 | 16.0 ms | 1 601 ns |
 
 The nested tree is a complete binary tree of alternating rows and columns, a third
 of the branches growing into the leftover space and a seventh claiming half the
 width.
 
-**The target is 2 ms for 10,000 boxes.** Flex misses it by 19.0 ms and the grid by
-4.5 ms, so the goal is still open. Cost per box rises 2.3× across three doublings,
+**The target is 2 ms for 10,000 boxes.** Flex misses it by 21.3 ms and the grid by
+6.0 ms, so the goal is still open. Cost per box rises 2.7× across three doublings,
 which is the shape of a search rather than a walk: the time stays near linear in the
 boxes and the per-box figure is what finding the answer costs.
 
@@ -81,61 +81,61 @@ about 1.2×. Measuring a whole nested tree again at every level instead cost 30�
 engine cannot see inside. In the grid every cell answers twelve -
 `collect_contributions` sweeps items once per
 axis and once per intrinsic mode, and the arrangement pass re-reads them.
-That ratio, not the wall clock, is what Roadmap Section 6 item 3 asked for;
-it will show a measure-cache regression before a millisecond does, and it is
-why item 7 puts a text-preparation cache on the grid path first.
+That ratio, not the wall clock, is the number worth watching: it
+will show a measure-cache regression before a millisecond does, and it is
+why a text-preparation cache belongs on the grid path first.
 
 ## Building a screen and drawing it
 
 `bench_node` reconciles a 10,000-box description through one context in five
 modes: cold build, idle, diff+layout, warm-change (half the widths shift) and
 churn (a different tree shape retires and rebuilds). `bench_paint` lays a page out at
-the three sizes Roadmap Section 6 names — a HUD, a desktop window, the 10,000-box
+the three sizes the rig names — a HUD, a desktop window, the 10,000-box
 stress tree — repaints it with one third of the cells carrying a glyph and every fourth
 a stroke, and turns the stream it emitted into bytes through the reference renderer.
 
 | step | what happens | time |
 |---|---|---|
-| cold build | the description is seen for the first time | 7.50 ms |
-| idle diff | the same description again, nothing changed | 5.75 ms |
-| diff and layout | one whole frame of it | 7.96 ms |
-| warm-change | half the cell widths moved, then diff+layout | 7.62 ms |
-| churn | a structurally different tree replaces it | 5.92 ms |
-| state-key lookup, 50 keys | a page with 50 widgets that keep a block each | 0.0026 ms |
-| state-key lookup, 250 keys | 0.053 ms |
-| state-key lookup, 1000 keys | 0.86 ms |
+| cold build | the description is seen for the first time | 9.07 ms |
+| idle diff | the same description again, nothing changed | 6.82 ms |
+| diff and layout | one whole frame of it | 9.65 ms |
+| warm-change | half the cell widths moved, then diff+layout | 9.04 ms |
+| churn | a structurally different tree replaces it | 7.91 ms |
+| state-key lookup, 50 keys | a page with 50 widgets that keep a block each | 0.0032 ms |
+| state-key lookup, 250 keys | the same page grown to 250 stateful widgets | 0.066 ms |
+| state-key lookup, 1000 keys | and to 1 000 | 1.16 ms |
 
 The state-lookup numbers show what `entry_of_key` currently costs: the sweep is
 linear in the number of live entries, so the per-key time grows with the
-square of the page's stateful widgets (roughly 52 ns at 50 keys and 859 ns at
-1 000 in the same run). Roadmap Section 6 item 4 wants this number in front
-of a reviewer before anyone adds a hashed index.
+square of the page's stateful widgets (roughly 64 ns at 50 keys and 1 157 ns at
+1 000 in the same run). This is the number to put in front of a reviewer before
+anyone adds a hashed index.
 
 `bench_paint` prints one row per tier so a change to the paint walk shows up at
-HUD scale and stress scale at the same time. *Recorded at* the `0.5.0` build of this
+HUD scale and stress scale at the same time. *Recorded at* the `0.6.0` build of this
 tree, release, in the same session as the raster rows below (MSYS2 UCRT64 GCC 16.2.0):
 
 | tier | boxes | commands | per repaint | whole frame | scratch | ns / command |
 |---|---|---|---|---|---|---|
-| hud | 506 | 801 | 0.029 ms | 0.50 ms | 222 KiB | 35.6 ns |
-| desktop | 1,011 | 1,601 | 0.063 ms | 0.98 ms | 452 KiB | 39.4 ns |
-| large | 10,000 | 15,841 | 0.709 ms | 11.75 ms | 3,682 KiB | 44.7 ns |
+| hud | 506 | 801 | 0.037 ms | 0.55 ms | 222 KiB | 45.7 ns |
+| desktop | 1,011 | 1,601 | 0.073 ms | 1.10 ms | 452 KiB | 45.8 ns |
+| large | 10,000 | 15,841 | 0.708 ms | 14.11 ms | 3,682 KiB | 44.7 ns |
 
 `per repaint` is the paint walk alone over a tree that is already laid out.
 `whole frame` is what a host pays when the page's own state moved: the diff, the
-resolve, the layout and the walk together, which is the quantity Roadmap Section 6's
-per-profile rows budget. Its game-HUD row is a 500-node warm scene inside 1 ms p95 of
+resolve, the layout and the walk together, which is the quantity a host budgets a
+profile against. Its game-HUD row is a 500-node warm scene inside 1 ms p95 of
 framework CPU work, and the `hud` column is that scene's fastest of fifty frames here —
-0.50 ms. A percentile needs the named reference machine, so the rig reports the fastest
-run and the table is read beside that caveat; three further runs of the same build put
-the column between 0.50 and 0.55 ms.
+0.55 ms. A percentile needs the named reference machine, so the rig reports the fastest
+run and the table is read beside that caveat; nine runs of this build put the column
+between 0.55 and 0.93 ms.
 
 The per-command cost barely moves across a twenty-fold size range, which is
 what "linear in the boxes it visits" looks like in a table. A lost cull, an
 allocation added to a hot path, a semantic call the walk did not make before —
 each of those would show up as a step between rows before the aggregate wall
-time says anything. Roadmap Section 6 item 1 asked for small, medium and large
-realistic scenes rather than one aggregate number, and this is that table.
+time says anything. Small, medium and large realistic scenes rather than one aggregate
+number is what this table is for, and that is what it is.
 
 Redrawing the largest tier needs 3,682 KiB of scratch, which is the number a
 shell sizes its memory pool against. Part of it tracks the deepest path and
@@ -151,9 +151,9 @@ as well, so the cost of the list and the cost of the bytes come off one run:
 
 | tier | raster 1280x720 | raster 1024x720 | commands cut | ns / command |
 |---|---|---|---|---|
-| hud | 3.44 ms | 2.51 ms | 110 | 4 300 ns |
-| desktop | 3.54 ms | 2.92 ms | 220 | 2 211 ns |
-| large | 10.59 ms | 8.52 ms | 2,178 | 668 ns |
+| hud | 3.17 ms | 2.75 ms | 110 | 3 960 ns |
+| desktop | 3.68 ms | 3.13 ms | 220 | 2 300 ns |
+| large | 11.23 ms | 9.17 ms | 2,178 | 709 ns |
 
 The narrower column is the same renderer on the same stream at an output the page
 overflows: 110 of the HUD's 801 commands land past a 1024-wide edge and are cut before
@@ -180,8 +180,8 @@ screen holds, and whether a page left open accrues them.
 
 | what is measured | bytes |
 |---|---|
-| one 10,000-box frame, built and painted | 6,327 KiB of arena |
-| the same frame run 1,000 times | 6,327 KiB |
+| one 10,000-box frame, built and painted | 6,711 KiB of arena |
+| the same frame run 1,000 times | 6,711 KiB |
 | 200 rounds of 40 state keys never asked before | 5 KiB held at the peak |
 | the page stops asking | 0 KiB |
 
@@ -227,8 +227,8 @@ overhead, plain and simple.
 
 | rig | before | after |
 |---|---|---|
-| flat grid, 10,000 boxes | ~300 ms | 6.5 ms |
-| nested flex, 10,000 boxes | 18–20 ms | 17.5 ms, then 21.0 ms |
+| flat grid, 10,000 boxes | ~300 ms | 8.0 ms |
+| nested flex, 10,000 boxes | 18–20 ms | 17.5 ms, then 23.3 ms |
 
 The grid restarted its search for a free cell at the top of the occupancy map for
 every item; it now continues where it left off. The flex tree re-asked every
@@ -236,7 +236,8 @@ ancestor for a size a child had already answered; it now remembers. The "before"
 column comes from the machines those fixes were made on and the "after" column from
 this one, so each gap is wider than the engine actually moved. The nested-flex row
 gives two numbers because the second is the price of measuring a shrunk item again:
-17.5 ms is where this machine had the rig before that measure existed.
+17.5 ms is where this machine had the rig before that measure existed, and 23.3 ms
+is where it stands at `0.6.0`.
 
 ## Why no number is a failing test
 
