@@ -224,14 +224,15 @@ static cf_command_list step_beside(cf_ctx *ctx, page *seen) {
 }
 
 static void a_bar_nobody_sized_still_has_a_well_to_fill(void) {
-    cf_ctx ctx;
     page seen = {.done = 25.0f};
 
-    if (!context_of(&ctx, true)) {
+    cf_ctx *ctx = context_of(true);
+
+    if (ctx == NULL) {
         return;
     }
 
-    cf_command_list stream = step_beside(&ctx, &seen);
+    cf_command_list stream = step_beside(ctx, &seen);
     cf_rect track = {0};
     cf_rect fill = {0};
 
@@ -241,7 +242,7 @@ static void a_bar_nobody_sized_still_has_a_well_to_fill(void) {
     CF_CHECK(fabsf(fill.width - (track.width - 2.0f) * 0.25f) < 0.5f,
              "a quarter of that length, which is what the number said");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /*

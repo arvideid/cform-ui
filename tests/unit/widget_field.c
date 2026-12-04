@@ -1665,34 +1665,34 @@ static cf_text_edit *frame_holding_its_value(cf_ctx *ctx) {
 }
 
 static void a_value_kept_under_the_fields_name_stays_the_pages(void) {
-    cf_ctx ctx;
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
 
-    if (!cf_ctx_init(&ctx, 64u * 1024u)) {
+    if (ctx == NULL) {
         CF_CHECK(false, "the context starts");
         return;
     }
 
-    cf_use_theme(&ctx, cf_theme_default());
+    cf_use_theme(ctx, cf_theme_default());
 
-    cf_text_edit *text = frame_holding_its_value(&ctx);
+    cf_text_edit *text = frame_holding_its_value(ctx);
 
     CF_CHECK(text != NULL, "the page's value is served");
 
     if (text == NULL) {
-        cf_ctx_free(&ctx);
+        cf_ctx_free(ctx);
         return;
     }
 
-    press(&ctx, 10.0f, 10.0f);
+    press(ctx, 10.0f, 10.0f);
 
     /* One letter per frame, because the frame after a keystroke is the one that notes the
      * state before it: a page sharing the block meets the ring there, not later. */
-    type(&ctx, "a", 1u);
-    text = frame_holding_its_value(&ctx);
-    type(&ctx, "b", 1u);
-    text = frame_holding_its_value(&ctx);
-    type(&ctx, "c", 1u);
-    text = frame_holding_its_value(&ctx);
+    type(ctx, "a", 1u);
+    text = frame_holding_its_value(ctx);
+    type(ctx, "b", 1u);
+    text = frame_holding_its_value(ctx);
+    type(ctx, "c", 1u);
+    text = frame_holding_its_value(ctx);
 
     CF_CHECK(text != NULL && text->length == 3u,
              "three letters typed one per frame leave a value three bytes long");
@@ -1702,12 +1702,12 @@ static void a_value_kept_under_the_fields_name_stays_the_pages(void) {
              "the caret stands after the last of them with nothing selected");
     CF_CHECK(text != NULL && text->refusals == 0u, "and a buffer with room refused nothing");
 
-    chord(&ctx, 'z', (uint32_t)CF_MOD_CONTROL);
+    chord(ctx, 'z', (uint32_t)CF_MOD_CONTROL);
 
     CF_CHECK(text != NULL && text->length == 2u,
              "the field still keeps the history the keys are after, beside the value");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 static void bytes_a_cut_took_come_back_with_their_selection(void) {

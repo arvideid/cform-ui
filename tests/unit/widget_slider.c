@@ -221,29 +221,30 @@ static cf_node build_beside(cf_ctx *ctx, void *user_data) {
 }
 
 static void a_bar_nobody_sized_is_still_long_enough_to_aim_at(void) {
-    cf_ctx ctx;
     page seen = {0};
     cf_command_list stream = {0};
 
     open_stepping(&seen);
 
-    if (!context_of(&ctx, true)) {
+    cf_ctx *ctx = context_of(true);
+
+    if (ctx == NULL) {
         return;
     }
 
-    cf_frame_run(&ctx, build_beside, &seen, (cf_size){.width = 240.0f, .height = 40.0f},
+    cf_frame_run(ctx, build_beside, &seen, (cf_size){.width = 240.0f, .height = 40.0f},
                  1.0f / 60.0f, &stream);
 
-    CF_CHECK(about(bar_rect(&ctx).width, 160.0f), "the bar is drawn at the floor, not at its mark");
-    CF_CHECK(about(part_rect(&ctx, 1u).width, 18.0f), "while the mark keeps the width it states");
+    CF_CHECK(about(bar_rect(ctx).width, 160.0f), "the bar is drawn at the floor, not at its mark");
+    CF_CHECK(about(part_rect(ctx, 1u).width, 18.0f), "while the mark keeps the width it states");
     /* What is left of the bar once its edges and its mark are counted out is the whole room the
      * number has to be spent in - the same arithmetic the 200-point frame above divides. */
-    CF_CHECK(about(part_rect(&ctx, 0u).width, (160.0f - 2.0f - 18.0f) * 0.4f),
+    CF_CHECK(about(part_rect(ctx, 0u).width, (160.0f - 2.0f - 18.0f) * 0.4f),
              "and the number still has a length to be spent along");
-    CF_CHECK(about(part_rect(&ctx, 2u).width, (160.0f - 2.0f - 18.0f) * 0.6f),
+    CF_CHECK(about(part_rect(ctx, 2u).width, (160.0f - 2.0f - 18.0f) * 0.6f),
              "with the rest of it waiting ahead of the mark");
 
-    cf_ctx_free(&ctx);
+    cf_ctx_free(ctx);
 }
 
 /* The mark's drawn centre is where the number says it is, and grabbing it there moves nothing: the
