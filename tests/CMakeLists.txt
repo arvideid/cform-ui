@@ -22,8 +22,9 @@ function(cf_add_layer_test name source)
 
     add_test(NAME ${name} COMMAND ${name})
     # A pass that cannot finish is a hang, and a hang in a suite nobody is
-    # watching is a build that never reports. These tiers run in milliseconds,
-    # so a minute is a verdict rather than a wait.
+    # watching is a build that never reports. Most tiers run in milliseconds,
+    # so a minute is a verdict rather than a wait; a tier that costs more than
+    # a minute says so where it is registered, with the number it costs.
     set_tests_properties(${name} PROPERTIES TIMEOUT 60)
 endfunction()
 
@@ -238,6 +239,16 @@ cf_add_layer_test(gallery_headless unit/gallery_headless.c
     cf_app cf_widget cf_theme cf_backend_headless cf_base)
 
 target_include_directories(gallery_headless PRIVATE "${CMAKE_SOURCE_DIR}/examples")
+
+# This tier is not the millisecond case the function's minute was written for. Every case rebuilds,
+# lays out and paints a page that now runs to twenty-three chapters, and reaches the chapter it is
+# about by stepping the scroller until a frame carries the line it asked for - so the tier's cost
+# grows with the document, not with the number of assertions. Measured on a Windows desktop, MSYS2
+# UCRT64 GCC, Debug: 112 s across forty-three cases, the deepest case 14 s, and the sanitizer build
+# runs the same tier two to three times slower. A bound under that cost reports a loaded machine as a
+# broken framework, which is worse than a slow build; the bound here is still a verdict, because a
+# pass that never ends is caught in ten minutes with nobody watching it.
+set_tests_properties(gallery_headless PROPERTIES TIMEOUT 600)
 
 # The page is header-only, so the test's own source has to name it for a
 # change there to rebuild the tier.
