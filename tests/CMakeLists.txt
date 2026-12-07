@@ -333,7 +333,8 @@ if(CFORM_WITH_SDL_BACKEND)
     if(WIN32)
         set(CFORM_SDL_DLL_PATH
             "PATH=path_list_prepend:$<TARGET_FILE_DIR:SDL3::SDL3>"
-            "PATH=path_list_prepend:$<TARGET_FILE_DIR:SDL3_ttf::SDL3_ttf>")
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:SDL3_ttf::SDL3_ttf>"
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:SDL3_image::SDL3_image>")
         set_tests_properties(text_sdl_font PROPERTIES
             ENVIRONMENT_MODIFICATION "${CFORM_SDL_DLL_PATH}")
     endif()
@@ -344,8 +345,11 @@ if(CFORM_WITH_SDL_BACKEND)
     # a teardown may not touch.
     cf_add_layer_test(sdl_lifecycle unit/sdl_lifecycle.c cf_backend_sdl cf_backend_headless)
     # The drawn-word case rasterizes through a real face, so it reads the file the
-    # font case reads and skips itself where the download never landed.
-    target_compile_definitions(sdl_lifecycle PRIVATE CFORM_FONT_PATH="${CFORM_FONT_FILE}")
+    # font case reads and skips itself where the download never landed. The decode
+    # case reads the picture the same way: both are the build's fetched assets, and a
+    # machine with no network gets a skipped case rather than a failed one.
+    target_compile_definitions(sdl_lifecycle PRIVATE CFORM_FONT_PATH="${CFORM_FONT_FILE}"
+        CFORM_IMAGE_PATH="${CFORM_IMAGE_FILE}")
     set_tests_properties(sdl_lifecycle PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
 
     if(WIN32)

@@ -315,6 +315,47 @@ static void an_rtl_run_hands_the_face_back_as_it_was_found(const cf_backend *bac
     cf_font_sdl_close(&font);
 }
 
+/*
+ * The decoder is the other half of the image slot: a path goes in and comes back as a texture and
+ * an extent, and a file that is not there answers false without touching what the caller brought.
+ * Run against the picture the build fetched rather than a file written here, because the promise is
+ * about a format SDL core cannot read on its own - and where the download never landed the case
+ * says so and leaves, the way the font case does with its face.
+ */
+static void a_decoded_file_lands_as_a_texture_and_an_extent(const cf_backend *backend) {
+#ifndef CFORM_IMAGE_PATH
+    printf("      skipped: no picture named for this build\n");
+    return;
+#else
+    cf_image_content refused = {.texture = 7u, .width = 1.0f, .height = 1.0f};
+
+    /* The same promise the widget tier checks through a fake: a refusal says nothing else, or a
+     * caller keeps a texture number no device ever issued. */
+    CF_CHECK(!backend->load_image(backend->user_data, "no-such-file-.jpg", &refused) &&
+                 refused.texture == 7u,
+             "a path with no file behind it answers false and fills nothing");
+
+    FILE *probe = fopen(CFORM_IMAGE_PATH, "rb");
+
+    if (probe == NULL) {
+        printf("      skipped: the picture was never fetched\n");
+        return;
+    }
+    fclose(probe);
+
+    cf_image_content photo = {0};
+    CF_CHECK(backend->load_image(backend->user_data, CFORM_IMAGE_PATH, &photo),
+             "the fetched picture decodes through the backend");
+    /* The extent is the one the layout counts, so a file's pixels reach the page divided by the
+     * density it was read at - never as zero, which would size a box nothing can be seen in. */
+    CF_CHECK(photo.texture != 0u && photo.width > 0.0f && photo.height > 0.0f,
+             "and lands as a texture with an extent in points");
+
+    draw_texture(backend, photo.texture);
+    backend->release_texture(backend->user_data, photo.texture);
+#endif
+}
+
 /* Every ask that names nothing the backend holds: a host should not have to know
  * which of these it is, and none of them may reach a texture to destroy. */
 static void a_release_naming_nothing_changes_nothing(cf_backend *backend) {
@@ -394,6 +435,7 @@ int main(void) {
 
     a_released_upload_leaves_its_number_behind(&backend);
     an_upload_that_cannot_be_described_is_refused(&backend);
+    a_decoded_file_lands_as_a_texture_and_an_extent(&backend);
     a_release_naming_nothing_changes_nothing(&backend);
     asking_for_a_shape_survives_a_desk_that_has_none(&backend);
     the_keyboard_takes_both_asks(&backend);
