@@ -1,20 +1,24 @@
 #include "internal.h"
 
+#include <SDL3_image/SDL_image.h>
+
 #include "cf/backend.h"
 
 /*
- * The decoder this backend ships with: BMP, which SDL reads inside the library
- * it already links. Anything wider - PNG, JPEG, WebP - is a dependency this
- * repository hands to the host rather than to every build, and the load_image
- * slot is exactly where a host puts its own decoder: what arrives above this
- * file is pixels either way, and nothing can tell who made them.
+ * The decoder this backend ships with: whatever SDL3_image reads, which is a BMP from
+ * SDL itself and a JPEG or a PNG from the sources that library vendors. Anything wider -
+ * WebP, a file over HTTP - is a dependency this repository hands to the host rather than
+ * to every build, and the load_image slot is exactly where a host puts its own decoder:
+ * what arrives above this file is pixels either way, and nothing can tell who made them.
  */
 bool sdl_load_image(void *user_data, const char *path, cf_image_content *out) {
     if (path == NULL || out == NULL) {
         return false;
     }
 
-    SDL_Surface *loaded = SDL_LoadBMP(path);
+    /* The decoder picks the format from the bytes rather than the name, so a file called
+     * .jpg that holds a BMP still loads, and one that holds nothing loads as false. */
+    SDL_Surface *loaded = IMG_Load(path);
 
     if (loaded == NULL) {
         cf_logf(CF_LOG_BACKEND, "backend: no image at %s: %s", path, SDL_GetError());

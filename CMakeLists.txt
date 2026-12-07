@@ -227,6 +227,7 @@ if(CFORM_WITH_SDL_BACKEND)
     if(CFORM_INSTALL_SDL_BACKEND)
         find_package(SDL3 CONFIG REQUIRED)
         find_package(SDL3_ttf CONFIG REQUIRED)
+        find_package(SDL3_image CONFIG REQUIRED)
     else()
         include(FetchContent)
 
@@ -263,6 +264,30 @@ if(CFORM_WITH_SDL_BACKEND)
             GIT_SHALLOW TRUE
         )
         FetchContent_MakeAvailable(sdl3_ttf)
+
+        # The decoder that reads a picture somebody actually has: SDL core loads a BMP and
+        # nothing else, which is no decoder at all for a screenshot or a photograph. JPEG and PNG
+        # come from the stb sources SDL3_image carries in its own tree, so the fetch asks for no
+        # submodules and the formats that would need one (AVIF, TIFF, WebP, JXL) are switched off
+        # rather than left to go looking for a library this build cannot name. Vendoring the rest
+        # of SDL's stack is pinned here for the same reason the shaping stack above is: a system
+        # libjpeg is a different version per machine, and a page should not depend on which one a
+        # build happened to find.
+        set(SDLIMAGE_VENDORED OFF CACHE BOOL "" FORCE)
+        set(SDLIMAGE_SAMPLES OFF CACHE BOOL "" FORCE)
+        set(SDLIMAGE_TESTS OFF CACHE BOOL "" FORCE)
+        set(SDLIMAGE_AVIF OFF CACHE BOOL "" FORCE)
+        set(SDLIMAGE_JXL OFF CACHE BOOL "" FORCE)
+        set(SDLIMAGE_TIF OFF CACHE BOOL "" FORCE)
+        set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
+
+        FetchContent_Declare(sdl3_image
+            GIT_REPOSITORY https://github.com/libsdl-org/SDL_image.git
+            GIT_TAG release-3.2.4
+            GIT_SHALLOW TRUE
+            GIT_SUBMODULES ""
+        )
+        FetchContent_MakeAvailable(sdl3_image)
     endif()
 
     # The stream's first real draw path: it owns the window until the app shell
@@ -292,7 +317,8 @@ if(CFORM_WITH_SDL_BACKEND)
         )
     endif()
 
-    target_link_libraries(cf_backend_sdl PUBLIC cf_paint cf_text SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+    target_link_libraries(cf_backend_sdl PUBLIC cf_paint cf_text SDL3::SDL3 SDL3_ttf::SDL3_ttf
+                        SDL3_image::SDL3_image)
 
     # The one font the examples and the font adapter read is fetched, not
     # committed: the repository carries no binary it can download. Both read
@@ -330,6 +356,21 @@ if(CFORM_WITH_SDL_BACKEND)
             "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexmono/IBMPlexMono-Regular.ttf"
             "${CFORM_FONT_MONO_FILE}"
             STATUS CFORM_FONT_MONO_STATUS)
+    endif()
+
+    # The picture the documentation site's Image page shows, fetched the way both faces are and
+    # for the same reason: the repository keeps no binary it can download. A desktop build reads
+    # this file, a browser build reads the copy embedded in the module, and where the fetch got
+    # nothing the page uploads the pattern it has always made - a demo that needs an asset it
+    # cannot ship is a demo that does not run.
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/images")
+    set(CFORM_IMAGE_FILE "${CMAKE_BINARY_DIR}/images/example.jpg")
+
+    if(NOT EXISTS "${CFORM_IMAGE_FILE}")
+        file(DOWNLOAD
+            "https://i.pinimg.com/736x/ff/d1/a1/ffd1a103de1fdc43d896516e6c37597c.jpg"
+            "${CFORM_IMAGE_FILE}"
+            STATUS CFORM_IMAGE_STATUS)
     endif()
 endif()
 

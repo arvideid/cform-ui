@@ -445,7 +445,7 @@ jobs:
       # export a target whose dependency is a build-tree target rather than an imported
       # one, so the packaging build takes SDL from package files, and the only way to
       # have them is to install SDL once first (its own install rules are off when it is
-      # fetched, hence the two -D flags). Then a project whose only instruction is
+      # fetched, hence the three -D flags). Then a project whose only instruction is
       # find_package(cform-ui) configures, builds, and runs. Running it is the half a
       # display would normally be needed for: the dummy video driver answers the same
       # hooks a desk does, so a window that exists nowhere is opened, measured through
@@ -455,7 +455,8 @@ jobs:
           {
             cmake -S . -B build-sdl-fetch -DCMAKE_BUILD_TYPE=Release \
               -DCFORM_WITH_SDL_BACKEND=ON -DCFORM_BUILD_TESTS=OFF \
-              -DCFORM_BUILD_EXAMPLES=OFF -DSDL_INSTALL=ON -DSDLTTF_INSTALL=ON
+              -DCFORM_BUILD_EXAMPLES=OFF -DSDL_INSTALL=ON -DSDLTTF_INSTALL=ON \
+              -DSDLIMAGE_INSTALL=ON
             cmake --build build-sdl-fetch --parallel
             cmake --install build-sdl-fetch --prefix "$GITHUB_WORKSPACE/stage-sdl"
             cmake -S . -B build-pkg-sdl -DCMAKE_BUILD_TYPE=Release \
