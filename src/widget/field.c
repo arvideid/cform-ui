@@ -1326,6 +1326,27 @@ cf_node cf_field(cf_ctx *ctx, const char *name, cf_text_edit *text, const cf_tex
             node.measure = cf_text_measure;
             node.measure_data = content;
         }
+
+        /* The measure sizes the box from the bytes, and an empty value has none to size it with:
+         * it answers nothing, and the field keeps its padding and border alone. A person who
+         * clears a box then watches the layout close over the caret still standing in it, and the
+         * single-line mode has already promised one row's height whatever the field holds. So the
+         * field states that row here rather than asking the text layer to measure what is not
+         * there, on whichever box its own style says `height` means. A build that says a height
+         * after this call says the last word, as it always does. */
+        const cf_font *primary = &stack->fonts[0];
+
+        if (text->length == 0u && data->marked.length == 0u &&
+            node.style.height.kind == CF_LENGTH_AUTO && primary->ops != NULL) {
+            const float row = primary->ops->metrics(primary->handle).line_height;
+            const cf_edges insets = cf_box_resolve(node.style.padding, 0.0f);
+            const cf_edges stroke = cf_box_resolve(node.style.border, 0.0f);
+
+            node.style.height =
+                CF_PX(node.style.box_sizing == CF_BOX_CONTENT
+                          ? row
+                          : row + insets.top + insets.bottom + stroke.top + stroke.bottom);
+        }
     }
 
     return node;

@@ -2289,6 +2289,48 @@ static void a_multiline_field_asks_for_the_height_its_rows_need(void) {
 }
 
 /*
+ * The row a field owes an empty buffer. The measure sizes the box from the bytes and nothing
+ * holds bytes, so left to it the field keeps its padding and border alone: the box closes over
+ * the caret a person still has to type into, and the layout jumps on the first key. One row is
+ * what a field always lays, so the empty one asks for the height a single character gives it -
+ * and a build that states a height of its own is still the one that decides the box.
+ */
+static void an_empty_field_keeps_one_row_and_a_stated_height_the_last_word(void) {
+    char open_bytes[64] = {0};
+    char told_bytes[64] = {0};
+    cf_text_edit open = {.chars = open_bytes, .length = 0u, .capacity = 64u};
+    cf_text_edit told = {.chars = told_bytes, .length = 0u, .capacity = 64u};
+    cf_ctx *ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
+        CF_CHECK(false, "the context starts");
+        return;
+    }
+
+    cf_use_theme(ctx, cf_theme_default());
+    const float empty = field_box_height(ctx, &open, CF_FIELD_SINGLE, 0.0f, "");
+    const float one = field_box_height(ctx, &open, CF_FIELD_SINGLE, 0.0f, "a");
+
+    cf_ctx_free(ctx);
+
+    ctx = cf_ctx_new((cf_ctx_config){.frame_bytes = 64u * 1024u});
+
+    if (ctx == NULL) {
+        CF_CHECK(false, "the context starts again");
+        return;
+    }
+
+    cf_use_theme(ctx, cf_theme_default());
+    const float stated = field_box_height(ctx, &told, CF_FIELD_SINGLE, 20.0f, "");
+
+    cf_ctx_free(ctx);
+
+    CF_CHECK(empty == one, "an empty field asks the height one character gives it");
+    CF_CHECK(empty > 20.0f, "which is a row over the insets, not the insets alone");
+    CF_CHECK(stated == 20.0f, "and the height the build states still sizes the box");
+}
+
+/*
  * The whole difference between the two modes on one key. A single-line field leaves Enter
  * unstopped, which is how a form's save handler hears the value is done with; a multiline
  * one writes the break the rows are made of and stops, so the same keystroke never both
@@ -3191,6 +3233,7 @@ int main(void) {
     CF_RUN(cutting_pasting_and_stepping_the_history_move_the_value);
     CF_RUN(the_change_door_answers_the_box_whose_value_moved);
     CF_RUN(a_multiline_field_asks_for_the_height_its_rows_need);
+    CF_RUN(an_empty_field_keeps_one_row_and_a_stated_height_the_last_word);
     CF_RUN(enter_writes_a_row_in_one_mode_and_asks_in_the_other);
     CF_RUN(the_vertical_arrows_belong_to_the_mode_and_not_the_page);
     CF_RUN(a_pasted_break_lands_where_the_mode_puts_rows);
