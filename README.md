@@ -9,7 +9,7 @@ pixels, without the HTML parser, the stylesheet engine, or 100 MB of runtime.
 
 **Docs:** <https://arvideid.github.io/cform-ui/>
 
-**Status:** 0.6.0 is feature-complete and the API is frozen. Everything under `include/cf/` is
+**Status:** feature-complete since 0.6.0, and the API is frozen. Everything under `include/cf/` is
 what a host compiles against; a name is there because a program outside this tree is meant to call
 it, and CI fails a build that adds one without saying who. What can still break is the line between
 minor versions — while the major is 0, `0.N → 0.N+1` is the break boundary, and 0.6.0 moved 99
