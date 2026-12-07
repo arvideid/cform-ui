@@ -86,8 +86,7 @@ if(CFORM_WITH_SDL_BACKEND)
         site/page_radio.c
         site/page_slider.c
         site/page_field.c
-        site/page_image.c
-        site/page_scrolling.c)
+        site/page_image.c)
 
     target_link_libraries(site PRIVATE cf_backend_sdl cf_app cf_theme)
     target_include_directories(site PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/site)

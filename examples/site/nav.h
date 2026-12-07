@@ -74,10 +74,6 @@ static const site_entry site_nav[] = {
      "A texture the backend uploaded, drawn into a box the layout "
      "placed.",
      site_page_image, "Components"},
-    {"Scrolling", SITE_PREFIX "scrolling",
-     "A viewport that clips whatever it holds, and a list that declares only the rows it "
-     "shows.",
-     site_page_scrolling, "Components"},
 };
 
 #define SITE_NAV_COUNT (uint32_t)(sizeof site_nav / sizeof site_nav[0])
