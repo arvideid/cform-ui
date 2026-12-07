@@ -22,26 +22,36 @@ static cf_node image_demo(cf_ctx *ctx, const site_view *view) {
     cf_node box = cf_image(ctx, IMAGE_KEY, view->image);
     /* A picture says nothing to a person who cannot see it, and a file's name is not the
      * sentence. The words are the box's name, and that is what the semantic tree reports. */
-    box.name = cf_string_of("The cform mark");
+    box.name = cf_string_of("A photograph the backend decoded and uploaded");
+
+    /* The file comes in with the extent it has, and a photograph is wider than the measure this
+     * column is set in. One axis is stated and the ratio the picture carries settles the other:
+     * a box that stated both would squash the file, and one that stated neither would push the
+     * page past its own width. */
+    if (view->image->height > 0.0f) {
+        box.style.width = CF_PT(PREVIEW_BOX_WIDTH);
+        box.style.aspect_ratio = view->image->width / view->image->height;
+    }
 
     return box;
 }
 
 static const char *const shown[] = {
     "/* the driver loads once, at startup, and keeps the answer */",
-    "cf_image_content logo;",
-    "backend.load_image(backend.user_data, \"mark.png\", &logo);",
+    "cf_image_content photo;",
+    "backend.load_image(backend.user_data, \"example.jpg\", &photo);",
     "",
-    "cf_node box = cf_image(ctx, \"logo\", &logo);",
-    "box.name = cf_string_of(\"The cform mark\");",
+    "cf_node box = cf_image(ctx, \"photo\", &photo);",
+    "box.name = cf_string_of(\"A photograph the backend decoded\");",
 };
 
 static const char *const sized[] = {
     "/* the content's own extent sizes the box unless the build states one */",
     "box.style.width = CF_PT(64.0f);",
-    "box.style.height = CF_PT(64.0f);",
-    "/* the device maps the whole texture into the rect the layout placed, so the",
-    " * box is the crop */",
+    "box.style.aspect_ratio = content->width / content->height;",
+    "/* one axis stated and the ratio settles the other, the way CSS's aspect-ratio does; the",
+    " * device maps the whole texture into the rect the layout placed, so a box that stated both",
+    " * axes would squash the picture into it */",
 };
 
 static const char *const words[] = {
@@ -66,7 +76,10 @@ cf_node site_page_image(cf_ctx *ctx, const site_view *view) {
                    "An image box paints what the backend issued when the pixels were uploaded. "
                    "Reading the file and uploading it are the backend's job: a path goes through "
                    "its decoder and comes back as a texture and an extent, and a format it cannot "
-                   "read answers false and leaves the box with nothing to draw."),
+                   "read answers false and leaves the box with nothing to draw. The picture on "
+                   "this page is a file the build fetched rather than one the repository keeps, "
+                   "and where a machine got nothing the page falls back to a pattern it uploads "
+                   "by hand - the box is the same box either way."),
             site_panel(ctx, view, sized, SITE_COUNT(sized)),
             site_aside(ctx, view,
                        "Upload once and keep the answer. An upload per frame is a texture per "

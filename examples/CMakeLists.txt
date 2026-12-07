@@ -113,6 +113,14 @@ if(CFORM_WITH_SDL_BACKEND)
 
         set_target_properties(site PROPERTIES SUFFIX ".html")
 
+        # The picture goes in the same way, under the path the driver names by default. Embedded
+        # only where the fetch landed: --embed-file asks the linker to read a file, and a path it
+        # cannot open stops the page from building at all, which is a harsher answer to an offline
+        # machine than the checker the driver uploads when the load fails.
+        if(EXISTS "${CFORM_IMAGE_FILE}")
+            target_link_options(site PRIVATE "--embed-file=${CFORM_IMAGE_FILE}@/example.jpg")
+        endif()
+
         # The shell file is read at link time and is not a source, so nothing would
         # notice it changing: LINK_DEPENDS is what makes editing the HTML rebuild the
         # page instead of leaving the old one in the build tree.
@@ -122,6 +130,13 @@ if(CFORM_WITH_SDL_BACKEND)
         target_compile_definitions(site PRIVATE
             CFORM_SITE_FONT="${CFORM_FONT_FILE}"
             CFORM_SITE_FONT_MONO="${CFORM_FONT_MONO_FILE}")
+
+        # The desktop reads the file the configure step fetched, and where that fetch got nothing
+        # the define is left out: the driver keeps its virtual path, the load fails, and the page
+        # falls back to the pattern it uploads by hand.
+        if(EXISTS "${CFORM_IMAGE_FILE}")
+            target_compile_definitions(site PRIVATE CFORM_SITE_IMAGE="${CFORM_IMAGE_FILE}")
+        endif()
     endif()
 
     if(CFORM_WARNINGS)

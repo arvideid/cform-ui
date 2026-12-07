@@ -68,6 +68,13 @@
 #define CFORM_SITE_FONT_MONO "/IBMPlexMono-Regular.ttf"
 #endif
 
+/* The picture the Image page shows, named by the build that fetched it. Left to itself the path is
+ * the one the browser build embeds the file under, and where the fetch got nothing the load below
+ * answers false and the checker is uploaded instead. */
+#ifndef CFORM_SITE_IMAGE
+#define CFORM_SITE_IMAGE "/example.jpg"
+#endif
+
 /*
  * The address the reader is on, in the keyed block a page keeps its own state in.
  *
@@ -348,14 +355,25 @@ int main(int argc, char **argv) {
     uint8_t checker[CHECKER_SIDE * CHECKER_SIDE * 4u];
     cf_image_content logo = {0};
 
-    if (backend.create_texture != NULL) {
+    /* The fetched file first, through the backend's own decoder: a picture that came out of a
+     * file shows something the pattern cannot, that the texture was mapped into the rect the
+     * layout placed. A backend with no decoder, a download that never landed and a file the
+     * decoder refused all leave the texture at zero, and the pattern goes up instead - the same
+     * answer the gallery gives a run with no path named for it. */
+    if (backend.load_image != NULL &&
+        !backend.load_image(backend.user_data, CFORM_SITE_IMAGE, &logo)) {
+        logo = (cf_image_content){0};
+    }
+
+    if (logo.texture == 0u && backend.create_texture != NULL) {
         fill_checker(checker);
         logo = (cf_image_content){.texture = backend.create_texture(backend.user_data, CHECKER_SIDE,
                                                                     CHECKER_SIDE, checker),
                                   .width = IMAGE_SIDE,
                                   .height = IMAGE_SIDE};
-        view.image = logo.texture != 0u ? &logo : NULL;
     }
+
+    view.image = logo.texture != 0u ? &logo : NULL;
 
     cf_app_run(&(cf_app_config){.build = build,
                                 .build_user_data = &view,
