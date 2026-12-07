@@ -191,11 +191,11 @@ def notes_for(tag, previous, revision_range, url, site_url):
     if site_url:
         page = site_url.rstrip("/") + "/" + GALLERY_PATH
         lines += ["## See it move", "",
-                  "[`%s`](%s) is this release's gallery compiled to WebAssembly: chapter nine "
-                  "aims a tween and the build steps it across frames, and every chapter beside "
-                  "it answers a press in the same tab. No clip is attached, because the page "
-                  "that moves is the artifact and the repository keeps no binaries." %
-                  (page, page), ""]
+                  "[`%s`](%s) is the gallery this release builds, compiled to WebAssembly: "
+                  "chapter nine aims a tween and the build steps it across frames, and the "
+                  "chapters beside it are the same engine laying out, painting and keeping its "
+                  "own state in the tab. No clip is attached, because the page that moves is the "
+                  "artifact and the repository keeps no binaries." % (page, page), ""]
 
     if breaking:
         lines += ["## Breaking", "",
