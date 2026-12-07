@@ -119,15 +119,38 @@ def backend_facts():
 def claims(path):
     """(line, text) pairs a number can be claimed on.
 
-    Markdown is read line by line, whole. A C page says what its string literals say - its
-    code is another file's business and its comments are addressed to whoever edits it next -
-    and a run of literals split across source lines is joined back into the one sentence a
-    reader is shown. The line reported is where that sentence starts.
+    Markdown and the mirror's HTML are read a paragraph at a time. A sentence that wraps at
+    column eighty in the file is still one sentence to a reader, so a scan that stopped at the
+    line break could never see "eleven" and its noun on opposite sides of it - which is how a
+    stale count lived in the noscript paragraph this check claimed to cover.
+
+    A C page says what its string literals say - its code is another file's business and its
+    comments are addressed to whoever edits it next - and a run of literals split across source
+    lines is joined back into the one sentence a reader is shown. The line reported is where
+    that sentence starts.
     """
     lines = path.read_text(encoding="utf-8").splitlines()
 
     if path.suffix not in (".c", ".h"):
-        return list(enumerate(lines, 1))
+        rows = []
+        paragraph = []
+        start = 0
+
+        for number, line in enumerate(lines, 1):
+            if line.strip():
+                if not paragraph:
+                    start = number
+                paragraph.append(line)
+                continue
+
+            if paragraph:
+                rows.append((start, " ".join(" ".join(paragraph).split())))
+                paragraph = []
+
+        if paragraph:
+            rows.append((start, " ".join(" ".join(paragraph).split())))
+
+        return rows
 
     rows = []
 
