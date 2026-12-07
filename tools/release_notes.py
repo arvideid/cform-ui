@@ -9,7 +9,8 @@ JSON the published releases page and any outside tool reads.
 
 Run it
     python3 tools/release_notes.py --tag v0.2.0 \
-        --notes release.md --index releases.json --repo <repository url>
+        --notes release.md --index releases.json --repo <repository url> \
+        --site-url <site root>
 
 With no tag to describe against yet - the first release, or a dry run over the
 commits sitting unpushed on main - name the range yourself: `--range origin/main..`.
@@ -22,7 +23,9 @@ What it takes seriously:
 - the backend ABI number is reported when it moved in the range, since a driver
   author reads that line before any other;
 - the conformance and bench records are named when their files changed, so a
-  number that moved can be traced to the commit that moved it.
+  number that moved can be traced to the commit that moved it;
+- the published gallery is linked when a site root is given, because the moving
+  page is the artifact a release can point at and the repository keeps no binaries.
 """
 
 import argparse
@@ -70,6 +73,11 @@ VERSION_TAG = re.compile(r"^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 DATE_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 FIELD, RECORD = "\x1e", "\x1f"
+
+# Where the published gallery sits under the site root. The Pages bundle carries it at
+# this path (release.yml's bundle job copies it in and the required-file check names it),
+# so a release body can promise a frame that moves without shipping a recording.
+GALLERY_PATH = "playground/gallery.html"
 
 
 def git(*arguments):
@@ -159,7 +167,7 @@ def touched(revision_range, wanted):
     return bool(listing and listing.strip())
 
 
-def notes_for(tag, previous, revision_range, url):
+def notes_for(tag, previous, revision_range, url, site_url):
     """The release body: what a reader would ask in the order they would ask it."""
     listed = commits(revision_range)
     breaking = [one for one in listed if one["breaking"]]
@@ -179,6 +187,15 @@ def notes_for(tag, previous, revision_range, url):
 
     if url:
         lines += ["Built from the tree at [`%s`](%s)." % (tag, url), ""]
+
+    if site_url:
+        page = site_url.rstrip("/") + "/" + GALLERY_PATH
+        lines += ["## See it move", "",
+                  "[`%s`](%s) is this release's gallery compiled to WebAssembly: chapter nine "
+                  "aims a tween and the build steps it across frames, and every chapter beside "
+                  "it answers a press in the same tab. No clip is attached, because the page "
+                  "that moves is the artifact and the repository keeps no binaries." %
+                  (page, page), ""]
 
     if breaking:
         lines += ["## Breaking", "",
@@ -272,6 +289,8 @@ def main():
                         help="this tag's page, for the body's link")
     parser.add_argument("--repo", default="",
                         help="the repository root, for the index links")
+    parser.add_argument("--site-url", default="",
+                        help="the published site's root, for the gallery link")
     parser.add_argument("--range", dest="revision_range", help=""
                         "the commit range to read instead of the one the tags describe")
     arguments = parser.parse_args()
@@ -291,7 +310,8 @@ def main():
               % arguments.tag, file=sys.stderr)
         return 1
 
-    body, _ = notes_for(arguments.tag, previous, revision_range, arguments.url)
+    body, _ = notes_for(arguments.tag, previous, revision_range,
+                        arguments.url, arguments.site_url)
 
     if arguments.notes:
         destination = pathlib.Path(arguments.notes)

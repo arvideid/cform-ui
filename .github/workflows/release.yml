@@ -357,7 +357,8 @@ jobs:
           python3 tools/release_notes.py --tag "$GITHUB_REF_NAME" \
             --repo "https://github.com/${GITHUB_REPOSITORY}" \
             --url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
-            --notes release.md --index releases.json
+            --notes release.md --index releases.json \
+            --site-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
           cat release.md
 
       - name: Upload
