@@ -16,12 +16,12 @@ extern "C" {
  */
 #define CF_VERSION_MAJOR 0
 #define CF_VERSION_MINOR 6
-#define CF_VERSION_PATCH 0
+#define CF_VERSION_PATCH 1
 
 /* The three numbers as one string. Kept beside them rather than assembled by
  * the preprocessor so the literal a caller prints is the literal a release
  * names; cmake/cform_version.cmake fails a build where the two disagree. */
-#define CF_VERSION_STRING "0.6.0"
+#define CF_VERSION_STRING "0.6.1"
 
 /*
  * CF_VERSION_STRING as a call rather than a macro, for whoever needs the
